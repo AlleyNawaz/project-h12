@@ -1,0 +1,31 @@
+{
+  "name": "project-h12",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PROJECT H-12 — One Campus. An Entire World. Browser-native 3D open-world game inspired by Sector H-12, Islamabad.",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @h12/web dev",
+    "build": "pnpm --filter @h12/web build",
+    "start": "pnpm --filter @h12/web start",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint apps packages tests",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:gis": "python3 -m unittest discover -s tools/gis -p \"test_*.py\" -v",
+    "gis:build": "python3 tools/gis/build_world.py",
+    "spec:index": "python3 tools/spec/extract_requirements.py"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "playwright": "1.66.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2"
+  }
+}

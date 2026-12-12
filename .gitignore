@@ -17,6 +17,9 @@ test-results/
 
 # Raw external GIS extracts (reproducible via tools/gis/fetch_osm.py)
 tools/gis/raw/
+__pycache__/
+*.pyc
+*.pyo
 
 # Environment & local secrets
 .env

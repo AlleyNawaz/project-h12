@@ -1,0 +1,256 @@
+import { z } from "zod";
+
+export const ObjectiveTypeSchema = z.enum([
+  "reach_location",
+  "talk_npc",
+  "enter_vehicle",
+  "photo_capture",
+  "checkpoint_sequence",
+]);
+export type ObjectiveType = z.infer<typeof ObjectiveTypeSchema>;
+
+export const MissionObjectiveSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  hint: z.string(),
+  type: ObjectiveTypeSchema,
+  targetPosition: z.tuple([z.number(), z.number(), z.number()]),
+  radiusM: z.number().positive(),
+  targetNpcId: z.string().optional(),
+  targetVehicleId: z.string().optional(),
+  timeLimitSeconds: z.number().positive().optional(),
+});
+export type MissionObjective = z.infer<typeof MissionObjectiveSchema>;
+
+export const MissionCategorySchema = z.enum(["story", "side"]);
+export type MissionCategory = z.infer<typeof MissionCategorySchema>;
+
+export const MissionDefSchema = z.object({
+  id: z.string(),
+  version: z.number().int().positive(),
+  chapter: z.number().int().nonnegative(),
+  category: MissionCategorySchema,
+  title: z.string(),
+  summary: z.string(),
+  giverNpcId: z.string(),
+  prerequisites: z.array(z.string()),
+  objectives: z.array(MissionObjectiveSchema).min(1),
+  rewardCredits: z.number().int().nonnegative(),
+  rewardUnlockId: z.string().optional(),
+  repeatable: z.boolean(),
+});
+export type MissionDef = z.infer<typeof MissionDefSchema>;
+
+export const MISSION_CATALOG: readonly MissionDef[] = MissionDefSchema.array().parse([
+  {
+    id: "m01_orientation",
+    version: 1,
+    chapter: 1,
+    category: "story",
+    title: "First Day on Sector H-12",
+    summary:
+      "Get your bearings across the central academic spine, meet Tariq outside Knowledge Commons, inspect Civic Hall Plaza, and test-drive the Potohar Touring Sedan.",
+    giverNpcId: "npc_tariq",
+    prerequisites: [],
+    objectives: [
+      {
+        id: "obj_talk_tariq",
+        title: "Speak with Tariq by Knowledge Commons",
+        hint: "Approach Tariq on the east plaza and press E to talk.",
+        type: "talk_npc",
+        targetPosition: [218.0, 0.0, 314.0],
+        radiusM: 5.5,
+        targetNpcId: "npc_tariq",
+      },
+      {
+        id: "obj_civic_plaza",
+        title: "Walk to Sector H-12 Civic Hall Plaza",
+        hint: "Follow Scholar Avenue north toward the grand colonnade.",
+        type: "reach_location",
+        targetPosition: [222.0, 0.0, 252.0],
+        radiusM: 16.0,
+      },
+      {
+        id: "obj_drive_sedan",
+        title: "Board the Potohar Touring Sedan",
+        hint: "Walk up to the parked sandstone sedan and press F to drive.",
+        type: "enter_vehicle",
+        targetPosition: [216.0, 0.0, 304.0],
+        radiusM: 10.0,
+        targetVehicleId: "h12-sedan",
+      },
+      {
+        id: "obj_concordia_east",
+        title: "Drive north to Concordia Commons East",
+        hint: "Follow the yellow waypoint on your minimap along Scholar Avenue.",
+        type: "reach_location",
+        targetPosition: [-12.0, 0.0, -162.0],
+        radiusM: 22.0,
+      },
+    ],
+    rewardCredits: 250,
+    rewardUnlockId: "outfit_windbreaker",
+    repeatable: false,
+  },
+  {
+    id: "m02_circuit_blueprint",
+    version: 1,
+    chapter: 1,
+    category: "story",
+    title: "The Circuit Blueprint",
+    summary:
+      "Assist Dr. Saima at Computing & Circuits Hall by picking up an environmental sensor enclosure from the Design Atelier and deploying it overlooking the Auditorium lawn.",
+    giverNpcId: "npc_saima",
+    prerequisites: ["m01_orientation"],
+    objectives: [
+      {
+        id: "obj_meet_saima",
+        title: "Meet Dr. Saima at Computing & Circuits Hall",
+        hint: "Head southwest along Indus Loop toward Computing & Circuits Hall.",
+        type: "talk_npc",
+        targetPosition: [-10.0, 0.0, 266.0],
+        radiusM: 6.0,
+        targetNpcId: "npc_saima",
+      },
+      {
+        id: "obj_atelier_pickup",
+        title: "Collect Sensor Case at Design & Architecture Atelier",
+        hint: "Travel northwest to the cantilevered studio courtyard.",
+        type: "reach_location",
+        targetPosition: [-136.0, 0.0, -124.0],
+        radiusM: 18.0,
+      },
+      {
+        id: "obj_auditorium_deploy",
+        title: "Deploy Telemetry Node near Margalla Grand Auditorium",
+        hint: "Place the unit on the open north terrace facing the hills.",
+        type: "reach_location",
+        targetPosition: [232.0, 0.0, 174.0],
+        radiusM: 18.0,
+      },
+    ],
+    rewardCredits: 400,
+    rewardUnlockId: "outfit_engineer_jacket",
+    repeatable: false,
+  },
+  {
+    id: "m03_festival_prep",
+    version: 1,
+    chapter: 1,
+    category: "story",
+    title: "Autumn Festival Stage Prep",
+    summary:
+      "Coordinate sound checks and lighting plans with Zara across Concordia Pavilion West, the Athletics Pavilion, and Civic Hall before sunset.",
+    giverNpcId: "npc_zara",
+    prerequisites: ["m02_circuit_blueprint"],
+    objectives: [
+      {
+        id: "obj_meet_zara",
+        title: "Check in with Zara at Concordia Pavilion West",
+        hint: "Speak with Zara outside the circular student pavilion.",
+        type: "talk_npc",
+        targetPosition: [-202.0, 0.0, 194.0],
+        radiusM: 6.5,
+        targetNpcId: "npc_zara",
+      },
+      {
+        id: "obj_athletics_check",
+        title: "Deliver Lighting Rig List to Athletics Pavilion",
+        hint: "Drive east across central campus toward the sports grounds.",
+        type: "reach_location",
+        targetPosition: [236.0, 0.0, -8.0],
+        radiusM: 20.0,
+      },
+      {
+        id: "obj_civic_signoff",
+        title: "Confirm Main Lawn Schedule at Civic Hall",
+        hint: "Return south along Scholar Avenue to Civic Hall steps.",
+        type: "reach_location",
+        targetPosition: [222.0, 0.0, 252.0],
+        radiusM: 18.0,
+      },
+    ],
+    rewardCredits: 550,
+    rewardUnlockId: "outfit_studio_coat",
+    repeatable: false,
+  },
+  {
+    id: "side_indus_trial",
+    version: 1,
+    chapter: 0,
+    category: "side",
+    title: "Indus Loop Time Trial",
+    summary:
+      "Complete a brisk driving loop through four campus road gates around Scholar Avenue and Indus Loop.",
+    giverNpcId: "npc_hamza",
+    prerequisites: [],
+    objectives: [
+      {
+        id: "obj_gate_1",
+        title: "Checkpoint 1: Humanities Avenue",
+        hint: "Pass through the amber gate north along Scholar Avenue.",
+        type: "reach_location",
+        targetPosition: [214.0, 0.0, 56.0],
+        radiusM: 16.0,
+        timeLimitSeconds: 95,
+      },
+      {
+        id: "obj_gate_2",
+        title: "Checkpoint 2: Concordia North Bend",
+        hint: "Swing west toward Concordia Commons East.",
+        type: "reach_location",
+        targetPosition: [-10.0, 0.0, -155.0],
+        radiusM: 18.0,
+      },
+      {
+        id: "obj_gate_3",
+        title: "Checkpoint 3: Atelier Straight",
+        hint: "Cut south past the Design Atelier courtyard.",
+        type: "reach_location",
+        targetPosition: [-140.0, 0.0, 40.0],
+        radiusM: 18.0,
+      },
+      {
+        id: "obj_gate_4",
+        title: "Finish Gate: Knowledge Commons Curve",
+        hint: "Sweep east past Computing Hall back to Knowledge Commons.",
+        type: "reach_location",
+        targetPosition: [196.0, 0.0, 305.0],
+        radiusM: 18.0,
+      },
+    ],
+    rewardCredits: 300,
+    repeatable: true,
+  },
+  {
+    id: "side_photo_walk",
+    version: 1,
+    chapter: 0,
+    category: "side",
+    title: "Margalla Light Photography Walk",
+    summary:
+      "Frame two signature Sector H-12 vistas using Photo Mode (press P to open camera and capture).",
+    giverNpcId: "npc_bilal",
+    prerequisites: [],
+    objectives: [
+      {
+        id: "obj_photo_commons",
+        title: "Photograph Knowledge Commons Facade",
+        hint: "Stand near Knowledge Commons Plaza, press P for Photo Mode, and snap a shot.",
+        type: "photo_capture",
+        targetPosition: [204.0, 0.0, 310.0],
+        radiusM: 35.0,
+      },
+      {
+        id: "obj_photo_atelier",
+        title: "Photograph Design & Architecture Atelier",
+        hint: "Head northwest to the Atelier plaza and capture a photo.",
+        type: "photo_capture",
+        targetPosition: [-136.0, 0.0, -124.0],
+        radiusM: 38.0,
+      },
+    ],
+    rewardCredits: 320,
+    repeatable: true,
+  },
+]);
