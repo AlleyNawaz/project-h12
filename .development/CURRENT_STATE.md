@@ -1,14 +1,10 @@
 # Current Development State
 
 - **Date:** 2026-12-13
-- **Active Phase:** M0 (Bootstrap, Research, GIS Pipeline, Monorepo)
+- **Active Phase:** M4 / M5 (UI, Editorial Website, QA & Verification)
 - **Git Branch:** `main` -> `https://github.com/AlleyNawaz/project-h12.git`
 - **Completed:**
-  - Workspace, runtime, hardware, and GitHub authentication verified.
-  - Real-world research on Sector H-12 Islamabad, open-data licenses, and npm package versions completed.
-  - Public OpenStreetMap 0.6 XML extract fetched for central H-12 (`33.6405..33.6495 N`, `72.9850..72.9960 E`, SHA-256 verified).
-  - Governance docs, `docs/requirements-index.json` (100 modules, 1,000 features), `docs/SOURCES.md`, and `assets-manifests/sources.json` generated.
-  - Offline Python GIS pipeline (`tools/gis/projection.py`, `fetch_osm.py`, `build_world.py`, `test_gis.py`) implemented and verified (4/4 unit tests passing).
-  - Deterministic H-12 world dataset generated (`packages/content/src/world/h12-world.json`, 62 public buildings, 115 roads, 150 footways, 25 green zones, 8 pitches, 1 pond, 566 trees, 65 tiles, 32 private/sensitive ways filtered).
-- **In Progress:** Scaffolding strict TypeScript pnpm monorepo, Next.js 16 app, Vitest, ESLint, and GitHub Actions CI.
+  - M0: Workspace, runtime, hardware, requirements index (100 modules / 1,000 features), OSM H-12 GIS pipeline (62 buildings, 115 roads, 150 footways, 566 trees, 65 tiles), strict TypeScript pnpm monorepo, and GitHub Actions CI.
+  - M1–M3: `@h12/content`, `@h12/gameplay` (8/8 Vitest unit tests passing), and `@h12/engine` (WebGPU + WebGL 2 renderer, procedural PBR textures, Rapier3D physics + kinematic player + 4-wheel raycast vehicles, H-12 world + Margalla Hills, instanced native vegetation, dynamic sky/weather/monsoon rain, Story NPCs, pedestrian walkers, campus traffic, spatial Web Audio, rolling performance profiler).
+- **In Progress:** Implementing `@h12/ui` (HUD, interactive vector minimap, pause/settings/missions/wardrobe/save drawer, photo mode, dev telemetry) and `apps/web` editorial Next.js 16 website & `/play` experience.
 - **Blockers:** `overpass-api.de` blocked client queries; resolved using OSM API 0.6 (`api.openstreetmap.org`).
