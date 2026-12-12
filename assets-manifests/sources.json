@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "PROJECT H-12",
+  "updatedAt": "2026-12-13",
+  "sources": [
+    {
+      "id": "SRC-OSM-H12",
+      "title": "OpenStreetMap Sector H-12 Islamabad Central Extract",
+      "url": "https://api.openstreetmap.org/api/0.6/map?bbox=72.9850,33.6405,72.9960,33.6495",
+      "accessDate": "2026-12-13",
+      "datasetVersion": "OSM API 0.6 live snapshot 2026-12-13",
+      "creator": "OpenStreetMap contributors",
+      "licenseUrl": "https://www.openstreetmap.org/copyright",
+      "licenseName": "ODbL 1.0",
+      "attributionRequired": true,
+      "attributionText": "© OpenStreetMap contributors",
+      "permittedUse": "Offline filtered extraction of public roads, pathways, green spaces, water bodies, and generalized exterior building footprints for fictionalized 3D world and vector minimap.",
+      "localPath": "tools/gis/raw/osm_h12_central.xml",
+      "checksumSha256": "b4fb4f341cade99b1b34b38067ad347cd46a8e61a2b39dacf6e039cdd606e508",
+      "processingNotes": "Converted WGS84 -> EPSG:32643 UTM 43N -> local metric origin (313650E, 3724720N). Security/barrier/private-residence tags stripped.",
+      "accuracyLimits": "2D footprints only; building heights, facade details, and micro-elevation are inferred or fictionalized."
+    },
+    {
+      "id": "SRC-PROC-PBR",
+      "title": "PROJECT H-12 Deterministic Procedural PBR Material Suite",
+      "url": "local://packages/engine/src/materials/ProceduralPBR.ts",
+      "accessDate": "2026-12-13",
+      "datasetVersion": "1.0.0",
+      "creator": "PROJECT H-12 Contributors",
+      "licenseUrl": "local://LICENSE",
+      "licenseName": "MIT",
+      "attributionRequired": false,
+      "attributionText": "Original procedural assets",
+      "permittedUse": "Unrestricted original game rendering (albedo, normal, roughness, AO maps).",
+      "localPath": "packages/engine/src/materials/ProceduralPBR.ts",
+      "checksumSha256": "generated-at-runtime-deterministic-seed",
+      "processingNotes": "Seeded deterministic canvas generation for concrete, brick, travertine, weathered asphalt, road stripes, foliage, and water normal maps.",
+      "accuracyLimits": "Stylized photorealistic approximations tuned for Islamabad architecture."
+    }
+  ]
+}

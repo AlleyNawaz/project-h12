@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+.next/
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Testing & QA outputs
+coverage/
+playwright-report/
+test-results/
+.qa-artifacts/
+
+# Raw external GIS extracts (reproducible via tools/gis/fetch_osm.py)
+tools/gis/raw/
+
+# Environment & local secrets
+.env
+.env.local
+.env.*.local
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+npm-debug.log*
+pnpm-debug.log*
