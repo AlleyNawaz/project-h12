@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+:root {
+  --h12-charcoal: #141614;
+  --h12-surface: #1c201c;
+  --h12-stone: #f3efe6;
+  --h12-stone-muted: #c8c2b6;
+  --h12-olive: #495b45;
+  --h12-amber: #d4923a;
+}
+
+@layer base {
+  html {
+    background-color: var(--h12-charcoal);
+    color: var(--h12-stone);
+  }
+
+  body {
+    background-color: var(--h12-charcoal);
+    color: var(--h12-stone);
+    font-family: var(--font-sans), system-ui, sans-serif;
+    overflow-x: hidden;
+  }
+
+  a[href],
+  button:not(:disabled),
+  summary,
+  select,
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--h12-amber);
+    outline-offset: 2px;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-editorial), Georgia, serif;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
