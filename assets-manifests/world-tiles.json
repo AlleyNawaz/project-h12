@@ -1,0 +1,1190 @@
+{
+  "schemaVersion": "1.0.0",
+  "worldVersion": "h12-central-v1",
+  "tileSizeMeters": 128.0,
+  "contentHash": "e416a62261878ba80516f7b21fd9ffab879eea61d2f17c5c07cd9e58f410cf80",
+  "sourceRef": "SRC-OSM-H12",
+  "attribution": "\u00a9 OpenStreetMap contributors (ODbL 1.0)",
+  "stats": {
+    "buildings": 62,
+    "roads": 115,
+    "footways": 150,
+    "greenZones": 25,
+    "sportsPitches": 8,
+    "waterBodies": 1,
+    "trees": 566,
+    "tiles": 65,
+    "filteredPrivateWays": 32
+  },
+  "tiles": [
+    {
+      "tileId": "tile_-4_-4",
+      "gridX": -4,
+      "gridZ": -4,
+      "boundsLocalMeters": {
+        "minX": -512.0,
+        "maxX": -384.0,
+        "minZ": -512.0,
+        "maxZ": -384.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 13
+    },
+    {
+      "tileId": "tile_-4_-3",
+      "gridX": -4,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": -512.0,
+        "maxX": -384.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 16
+    },
+    {
+      "tileId": "tile_-4_-2",
+      "gridX": -4,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": -512.0,
+        "maxX": -384.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1494421373"
+      ],
+      "treeCount": 11
+    },
+    {
+      "tileId": "tile_-4_-1",
+      "gridX": -4,
+      "gridZ": -1,
+      "boundsLocalMeters": {
+        "minX": -512.0,
+        "maxX": -384.0,
+        "minZ": -128.0,
+        "maxZ": 0.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1494421375",
+        "road_260876121"
+      ],
+      "treeCount": 11
+    },
+    {
+      "tileId": "tile_-4_0",
+      "gridX": -4,
+      "gridZ": 0,
+      "boundsLocalMeters": {
+        "minX": -512.0,
+        "maxX": -384.0,
+        "minZ": 0.0,
+        "maxZ": 128.0
+      },
+      "buildingIds": [
+        "bld_208960114"
+      ],
+      "roadIds": [
+        "road_209669355",
+        "road_209863351"
+      ],
+      "treeCount": 3
+    },
+    {
+      "tileId": "tile_-4_1",
+      "gridX": -4,
+      "gridZ": 1,
+      "boundsLocalMeters": {
+        "minX": -512.0,
+        "maxX": -384.0,
+        "minZ": 128.0,
+        "maxZ": 256.0
+      },
+      "buildingIds": [
+        "bld_1213729205",
+        "bld_1213729206",
+        "bld_1213729207"
+      ],
+      "roadIds": [
+        "road_1213729195",
+        "road_1213729201"
+      ],
+      "treeCount": 9
+    },
+    {
+      "tileId": "tile_-4_2",
+      "gridX": -4,
+      "gridZ": 2,
+      "boundsLocalMeters": {
+        "minX": -512.0,
+        "maxX": -384.0,
+        "minZ": 256.0,
+        "maxZ": 384.0
+      },
+      "buildingIds": [
+        "bld_1481032812"
+      ],
+      "roadIds": [
+        "road_1213687813"
+      ],
+      "treeCount": 3
+    },
+    {
+      "tileId": "tile_-4_3",
+      "gridX": -4,
+      "gridZ": 3,
+      "boundsLocalMeters": {
+        "minX": -512.0,
+        "maxX": -384.0,
+        "minZ": 384.0,
+        "maxZ": 512.0
+      },
+      "buildingIds": [
+        "bld_1213729220",
+        "bld_209189592"
+      ],
+      "roadIds": [
+        "road_1213729221",
+        "road_1213729222"
+      ],
+      "treeCount": 1
+    },
+    {
+      "tileId": "tile_-3_-4",
+      "gridX": -3,
+      "gridZ": -4,
+      "boundsLocalMeters": {
+        "minX": -384.0,
+        "maxX": -256.0,
+        "minZ": -512.0,
+        "maxZ": -384.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 15
+    },
+    {
+      "tileId": "tile_-3_-3",
+      "gridX": -3,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": -384.0,
+        "maxX": -256.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 17
+    },
+    {
+      "tileId": "tile_-3_-2",
+      "gridX": -3,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": -384.0,
+        "maxX": -256.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [
+        "bld_1213411464"
+      ],
+      "roadIds": [
+        "road_1494421374"
+      ],
+      "treeCount": 8
+    },
+    {
+      "tileId": "tile_-3_-1",
+      "gridX": -3,
+      "gridZ": -1,
+      "boundsLocalMeters": {
+        "minX": -384.0,
+        "maxX": -256.0,
+        "minZ": -128.0,
+        "maxZ": 0.0
+      },
+      "buildingIds": [
+        "bld_1359811158"
+      ],
+      "roadIds": [
+        "road_1494421372",
+        "road_1494421376",
+        "road_1494421377",
+        "road_1494421378",
+        "road_1494421379",
+        "road_209668233"
+      ],
+      "treeCount": 4
+    },
+    {
+      "tileId": "tile_-3_0",
+      "gridX": -3,
+      "gridZ": 0,
+      "boundsLocalMeters": {
+        "minX": -384.0,
+        "maxX": -256.0,
+        "minZ": 0.0,
+        "maxZ": 128.0
+      },
+      "buildingIds": [
+        "bld_209668231"
+      ],
+      "roadIds": [
+        "road_1213729192",
+        "road_1213729198",
+        "road_1213729199",
+        "road_1213729200"
+      ],
+      "treeCount": 9
+    },
+    {
+      "tileId": "tile_-3_1",
+      "gridX": -3,
+      "gridZ": 1,
+      "boundsLocalMeters": {
+        "minX": -384.0,
+        "maxX": -256.0,
+        "minZ": 128.0,
+        "maxZ": 256.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213729196"
+      ],
+      "treeCount": 13
+    },
+    {
+      "tileId": "tile_-3_2",
+      "gridX": -3,
+      "gridZ": 2,
+      "boundsLocalMeters": {
+        "minX": -384.0,
+        "maxX": -256.0,
+        "minZ": 256.0,
+        "maxZ": 384.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 19
+    },
+    {
+      "tileId": "tile_-3_3",
+      "gridX": -3,
+      "gridZ": 3,
+      "boundsLocalMeters": {
+        "minX": -384.0,
+        "maxX": -256.0,
+        "minZ": 384.0,
+        "maxZ": 512.0
+      },
+      "buildingIds": [
+        "bld_1152605115"
+      ],
+      "roadIds": [
+        "road_1213687807",
+        "road_1213687808"
+      ],
+      "treeCount": 8
+    },
+    {
+      "tileId": "tile_-2_-4",
+      "gridX": -2,
+      "gridZ": -4,
+      "boundsLocalMeters": {
+        "minX": -256.0,
+        "maxX": -128.0,
+        "minZ": -512.0,
+        "maxZ": -384.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 14
+    },
+    {
+      "tileId": "tile_-2_-3",
+      "gridX": -2,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": -256.0,
+        "maxX": -128.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_209842087",
+        "road_709384786"
+      ],
+      "treeCount": 12
+    },
+    {
+      "tileId": "tile_-2_-2",
+      "gridX": -2,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": -256.0,
+        "maxX": -128.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [
+        "bld_1213411460",
+        "bld_1213411463",
+        "bld_208827279",
+        "bld_738027653"
+      ],
+      "roadIds": [
+        "road_1209823149",
+        "road_1209823150",
+        "road_209843785"
+      ],
+      "treeCount": 1
+    },
+    {
+      "tileId": "tile_-2_-1",
+      "gridX": -2,
+      "gridZ": -1,
+      "boundsLocalMeters": {
+        "minX": -256.0,
+        "maxX": -128.0,
+        "minZ": -128.0,
+        "maxZ": 0.0
+      },
+      "buildingIds": [
+        "bld_1253900709"
+      ],
+      "roadIds": [
+        "road_1494421380",
+        "road_208960115",
+        "road_848044703"
+      ],
+      "treeCount": 5
+    },
+    {
+      "tileId": "tile_-2_0",
+      "gridX": -2,
+      "gridZ": 0,
+      "boundsLocalMeters": {
+        "minX": -256.0,
+        "maxX": -128.0,
+        "minZ": 0.0,
+        "maxZ": 128.0
+      },
+      "buildingIds": [
+        "bld_208969441"
+      ],
+      "roadIds": [
+        "road_1213729191",
+        "road_209668791",
+        "road_848044704"
+      ],
+      "treeCount": 4
+    },
+    {
+      "tileId": "tile_-2_1",
+      "gridX": -2,
+      "gridZ": 1,
+      "boundsLocalMeters": {
+        "minX": -256.0,
+        "maxX": -128.0,
+        "minZ": 128.0,
+        "maxZ": 256.0
+      },
+      "buildingIds": [
+        "bld_209650351"
+      ],
+      "roadIds": [
+        "road_1213729189",
+        "road_209652811",
+        "road_993911292",
+        "road_993911293"
+      ],
+      "treeCount": 11
+    },
+    {
+      "tileId": "tile_-2_2",
+      "gridX": -2,
+      "gridZ": 2,
+      "boundsLocalMeters": {
+        "minX": -256.0,
+        "maxX": -128.0,
+        "minZ": 256.0,
+        "maxZ": 384.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213411440",
+        "road_709355858"
+      ],
+      "treeCount": 16
+    },
+    {
+      "tileId": "tile_-2_3",
+      "gridX": -2,
+      "gridZ": 3,
+      "boundsLocalMeters": {
+        "minX": -256.0,
+        "maxX": -128.0,
+        "minZ": 384.0,
+        "maxZ": 512.0
+      },
+      "buildingIds": [
+        "bld_1213729217"
+      ],
+      "roadIds": [],
+      "treeCount": 0
+    },
+    {
+      "tileId": "tile_-1_-4",
+      "gridX": -1,
+      "gridZ": -4,
+      "boundsLocalMeters": {
+        "minX": -128.0,
+        "maxX": 0.0,
+        "minZ": -512.0,
+        "maxZ": -384.0
+      },
+      "buildingIds": [
+        "bld_1213411469",
+        "bld_1213411470"
+      ],
+      "roadIds": [],
+      "treeCount": 16
+    },
+    {
+      "tileId": "tile_-1_-3",
+      "gridX": -1,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": -128.0,
+        "maxX": 0.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213411466",
+        "road_209844121"
+      ],
+      "treeCount": 12
+    },
+    {
+      "tileId": "tile_-1_-2",
+      "gridX": -1,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": -128.0,
+        "maxX": 0.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [
+        "bld_208966900"
+      ],
+      "roadIds": [
+        "road_848044705"
+      ],
+      "treeCount": 8
+    },
+    {
+      "tileId": "tile_-1_-1",
+      "gridX": -1,
+      "gridZ": -1,
+      "boundsLocalMeters": {
+        "minX": -128.0,
+        "maxX": 0.0,
+        "minZ": -128.0,
+        "maxZ": 0.0
+      },
+      "buildingIds": [
+        "bld_1479505164"
+      ],
+      "roadIds": [],
+      "treeCount": 5
+    },
+    {
+      "tileId": "tile_-1_0",
+      "gridX": -1,
+      "gridZ": 0,
+      "boundsLocalMeters": {
+        "minX": -128.0,
+        "maxX": 0.0,
+        "minZ": 0.0,
+        "maxZ": 128.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_208963767"
+      ],
+      "treeCount": 13
+    },
+    {
+      "tileId": "tile_-1_1",
+      "gridX": -1,
+      "gridZ": 1,
+      "boundsLocalMeters": {
+        "minX": -128.0,
+        "maxX": 0.0,
+        "minZ": 128.0,
+        "maxZ": 256.0
+      },
+      "buildingIds": [
+        "bld_1213729183",
+        "bld_1213729185"
+      ],
+      "roadIds": [
+        "road_1213729186",
+        "road_1213729187",
+        "road_1213729188",
+        "road_1384131047",
+        "road_209652812",
+        "road_209668232"
+      ],
+      "treeCount": 4
+    },
+    {
+      "tileId": "tile_-1_2",
+      "gridX": -1,
+      "gridZ": 2,
+      "boundsLocalMeters": {
+        "minX": -128.0,
+        "maxX": 0.0,
+        "minZ": 256.0,
+        "maxZ": 384.0
+      },
+      "buildingIds": [
+        "bld_661630148"
+      ],
+      "roadIds": [],
+      "treeCount": 10
+    },
+    {
+      "tileId": "tile_0_-4",
+      "gridX": 0,
+      "gridZ": -4,
+      "boundsLocalMeters": {
+        "minX": 0.0,
+        "maxX": 128.0,
+        "minZ": -512.0,
+        "maxZ": -384.0
+      },
+      "buildingIds": [
+        "bld_1213411473",
+        "bld_1213411478",
+        "bld_1213411479"
+      ],
+      "roadIds": [
+        "road_1213411474",
+        "road_1213411475",
+        "road_1213411477"
+      ],
+      "treeCount": 8
+    },
+    {
+      "tileId": "tile_0_-3",
+      "gridX": 0,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": 0.0,
+        "maxX": 128.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213411476",
+        "road_209844122",
+        "road_848044706",
+        "road_848044707"
+      ],
+      "treeCount": 11
+    },
+    {
+      "tileId": "tile_0_-2",
+      "gridX": 0,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": 0.0,
+        "maxX": 128.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 13
+    },
+    {
+      "tileId": "tile_0_-1",
+      "gridX": 0,
+      "gridZ": -1,
+      "boundsLocalMeters": {
+        "minX": 0.0,
+        "maxX": 128.0,
+        "minZ": -128.0,
+        "maxZ": 0.0
+      },
+      "buildingIds": [
+        "bld_1213442953"
+      ],
+      "roadIds": [
+        "road_1213411451",
+        "road_1213411452",
+        "road_1213411453",
+        "road_208963710",
+        "road_709385312"
+      ],
+      "treeCount": 8
+    },
+    {
+      "tileId": "tile_0_0",
+      "gridX": 0,
+      "gridZ": 0,
+      "boundsLocalMeters": {
+        "minX": 0.0,
+        "maxX": 128.0,
+        "minZ": 0.0,
+        "maxZ": 128.0
+      },
+      "buildingIds": [
+        "bld_1213442946"
+      ],
+      "roadIds": [
+        "road_1213411448",
+        "road_1213411449",
+        "road_1213411450"
+      ],
+      "treeCount": 11
+    },
+    {
+      "tileId": "tile_0_1",
+      "gridX": 0,
+      "gridZ": 1,
+      "boundsLocalMeters": {
+        "minX": 0.0,
+        "maxX": 128.0,
+        "minZ": 128.0,
+        "maxZ": 256.0
+      },
+      "buildingIds": [
+        "bld_1213729184",
+        "bld_209836754",
+        "bld_661630147"
+      ],
+      "roadIds": [],
+      "treeCount": 8
+    },
+    {
+      "tileId": "tile_0_2",
+      "gridX": 0,
+      "gridZ": 2,
+      "boundsLocalMeters": {
+        "minX": 0.0,
+        "maxX": 128.0,
+        "minZ": 256.0,
+        "maxZ": 384.0
+      },
+      "buildingIds": [
+        "bld_670473305"
+      ],
+      "roadIds": [],
+      "treeCount": 7
+    },
+    {
+      "tileId": "tile_1_-4",
+      "gridX": 1,
+      "gridZ": -4,
+      "boundsLocalMeters": {
+        "minX": 128.0,
+        "maxX": 256.0,
+        "minZ": -512.0,
+        "maxZ": -384.0
+      },
+      "buildingIds": [
+        "bld_1035942966",
+        "bld_1213411472",
+        "bld_1213411484",
+        "bld_1214392839"
+      ],
+      "roadIds": [
+        "road_1213411481",
+        "road_1213411485"
+      ],
+      "treeCount": 6
+    },
+    {
+      "tileId": "tile_1_-3",
+      "gridX": 1,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": 128.0,
+        "maxX": 256.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [
+        "bld_1214392840"
+      ],
+      "roadIds": [
+        "road_208963708"
+      ],
+      "treeCount": 13
+    },
+    {
+      "tileId": "tile_1_-2",
+      "gridX": 1,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": 128.0,
+        "maxX": 256.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 11
+    },
+    {
+      "tileId": "tile_1_-1",
+      "gridX": 1,
+      "gridZ": -1,
+      "boundsLocalMeters": {
+        "minX": 128.0,
+        "maxX": 256.0,
+        "minZ": -128.0,
+        "maxZ": 0.0
+      },
+      "buildingIds": [
+        "bld_1364559421",
+        "bld_209832837"
+      ],
+      "roadIds": [
+        "road_1213442948",
+        "road_208961064",
+        "road_208963974",
+        "road_760452108",
+        "road_760452109"
+      ],
+      "treeCount": 6
+    },
+    {
+      "tileId": "tile_1_0",
+      "gridX": 1,
+      "gridZ": 0,
+      "boundsLocalMeters": {
+        "minX": 128.0,
+        "maxX": 256.0,
+        "minZ": 0.0,
+        "maxZ": 128.0
+      },
+      "buildingIds": [
+        "bld_1473385368",
+        "bld_536942055"
+      ],
+      "roadIds": [],
+      "treeCount": 5
+    },
+    {
+      "tileId": "tile_1_1",
+      "gridX": 1,
+      "gridZ": 1,
+      "boundsLocalMeters": {
+        "minX": 128.0,
+        "maxX": 256.0,
+        "minZ": 128.0,
+        "maxZ": 256.0
+      },
+      "buildingIds": [
+        "bld_209141896",
+        "bld_209836876"
+      ],
+      "roadIds": [
+        "road_260070668"
+      ],
+      "treeCount": 9
+    },
+    {
+      "tileId": "tile_1_2",
+      "gridX": 1,
+      "gridZ": 2,
+      "boundsLocalMeters": {
+        "minX": 128.0,
+        "maxX": 256.0,
+        "minZ": 256.0,
+        "maxZ": 384.0
+      },
+      "buildingIds": [
+        "bld_1056118368"
+      ],
+      "roadIds": [
+        "road_1213442936",
+        "road_1213442937"
+      ],
+      "treeCount": 6
+    },
+    {
+      "tileId": "tile_1_3",
+      "gridX": 1,
+      "gridZ": 3,
+      "boundsLocalMeters": {
+        "minX": 128.0,
+        "maxX": 256.0,
+        "minZ": 384.0,
+        "maxZ": 512.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213450033"
+      ],
+      "treeCount": 9
+    },
+    {
+      "tileId": "tile_2_-4",
+      "gridX": 2,
+      "gridZ": -4,
+      "boundsLocalMeters": {
+        "minX": 256.0,
+        "maxX": 384.0,
+        "minZ": -512.0,
+        "maxZ": -384.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213411480"
+      ],
+      "treeCount": 9
+    },
+    {
+      "tileId": "tile_2_-3",
+      "gridX": 2,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": 256.0,
+        "maxX": 384.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 18
+    },
+    {
+      "tileId": "tile_2_-2",
+      "gridX": 2,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": 256.0,
+        "maxX": 384.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213411486",
+        "road_1213411487"
+      ],
+      "treeCount": 9
+    },
+    {
+      "tileId": "tile_2_-1",
+      "gridX": 2,
+      "gridZ": -1,
+      "boundsLocalMeters": {
+        "minX": 256.0,
+        "maxX": 384.0,
+        "minZ": -128.0,
+        "maxZ": 0.0
+      },
+      "buildingIds": [
+        "bld_1213453953"
+      ],
+      "roadIds": [
+        "road_1213453955",
+        "road_1213453956"
+      ],
+      "treeCount": 11
+    },
+    {
+      "tileId": "tile_2_0",
+      "gridX": 2,
+      "gridZ": 0,
+      "boundsLocalMeters": {
+        "minX": 256.0,
+        "maxX": 384.0,
+        "minZ": 0.0,
+        "maxZ": 128.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1159186151",
+        "road_1213442934",
+        "road_1213442941",
+        "road_1213442942",
+        "road_1213442943",
+        "road_1213453950",
+        "road_1213453951",
+        "road_1213453952"
+      ],
+      "treeCount": 7
+    },
+    {
+      "tileId": "tile_2_1",
+      "gridX": 2,
+      "gridZ": 1,
+      "boundsLocalMeters": {
+        "minX": 256.0,
+        "maxX": 384.0,
+        "minZ": 128.0,
+        "maxZ": 256.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213442940",
+        "road_1213442944",
+        "road_1213442945",
+        "road_997601213",
+        "road_997601214"
+      ],
+      "treeCount": 4
+    },
+    {
+      "tileId": "tile_2_2",
+      "gridX": 2,
+      "gridZ": 2,
+      "boundsLocalMeters": {
+        "minX": 256.0,
+        "maxX": 384.0,
+        "minZ": 256.0,
+        "maxZ": 384.0
+      },
+      "buildingIds": [
+        "bld_1213442924",
+        "bld_1256889785"
+      ],
+      "roadIds": [
+        "road_1213442938",
+        "road_1213442939",
+        "road_273360485"
+      ],
+      "treeCount": 7
+    },
+    {
+      "tileId": "tile_2_3",
+      "gridX": 2,
+      "gridZ": 3,
+      "boundsLocalMeters": {
+        "minX": 256.0,
+        "maxX": 384.0,
+        "minZ": 384.0,
+        "maxZ": 512.0
+      },
+      "buildingIds": [
+        "bld_1159186156",
+        "bld_1213450034",
+        "bld_1213450035",
+        "bld_1213450036"
+      ],
+      "roadIds": [
+        "road_1180531485",
+        "road_1180531486"
+      ],
+      "treeCount": 3
+    },
+    {
+      "tileId": "tile_3_-4",
+      "gridX": 3,
+      "gridZ": -4,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": -512.0,
+        "maxZ": -384.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 9
+    },
+    {
+      "tileId": "tile_3_-3",
+      "gridX": 3,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [
+        "bld_1150520234"
+      ],
+      "roadIds": [
+        "road_1303739684",
+        "road_1333045965",
+        "road_1333045966",
+        "road_1333045968"
+      ],
+      "treeCount": 9
+    },
+    {
+      "tileId": "tile_3_-2",
+      "gridX": 3,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [
+        "bld_1213411488"
+      ],
+      "roadIds": [],
+      "treeCount": 14
+    },
+    {
+      "tileId": "tile_3_-1",
+      "gridX": 3,
+      "gridZ": -1,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": -128.0,
+        "maxZ": 0.0
+      },
+      "buildingIds": [
+        "bld_1159186153",
+        "bld_1159186154"
+      ],
+      "roadIds": [
+        "road_1213453973"
+      ],
+      "treeCount": 10
+    },
+    {
+      "tileId": "tile_3_0",
+      "gridX": 3,
+      "gridZ": 0,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": 0.0,
+        "maxZ": 128.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1213442933"
+      ],
+      "treeCount": 12
+    },
+    {
+      "tileId": "tile_3_1",
+      "gridX": 3,
+      "gridZ": 1,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": 128.0,
+        "maxZ": 256.0
+      },
+      "buildingIds": [
+        "bld_1213442925",
+        "bld_1213442926"
+      ],
+      "roadIds": [
+        "road_1213442927",
+        "road_1213442928",
+        "road_1213442929",
+        "road_1213442930",
+        "road_208963487"
+      ],
+      "treeCount": 6
+    },
+    {
+      "tileId": "tile_3_2",
+      "gridX": 3,
+      "gridZ": 2,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": 256.0,
+        "maxZ": 384.0
+      },
+      "buildingIds": [
+        "bld_1152789399",
+        "bld_1153465311"
+      ],
+      "roadIds": [],
+      "treeCount": 5
+    },
+    {
+      "tileId": "tile_3_3",
+      "gridX": 3,
+      "gridZ": 3,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": 384.0,
+        "maxZ": 512.0
+      },
+      "buildingIds": [],
+      "roadIds": [],
+      "treeCount": 11
+    },
+    {
+      "tileId": "tile_3_4",
+      "gridX": 3,
+      "gridZ": 4,
+      "boundsLocalMeters": {
+        "minX": 384.0,
+        "maxX": 512.0,
+        "minZ": 512.0,
+        "maxZ": 640.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_209858866"
+      ],
+      "treeCount": 0
+    },
+    {
+      "tileId": "tile_4_-3",
+      "gridX": 4,
+      "gridZ": -3,
+      "boundsLocalMeters": {
+        "minX": 512.0,
+        "maxX": 640.0,
+        "minZ": -384.0,
+        "maxZ": -256.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1333045969"
+      ],
+      "treeCount": 0
+    },
+    {
+      "tileId": "tile_4_-2",
+      "gridX": 4,
+      "gridZ": -2,
+      "boundsLocalMeters": {
+        "minX": 512.0,
+        "maxX": 640.0,
+        "minZ": -256.0,
+        "maxZ": -128.0
+      },
+      "buildingIds": [],
+      "roadIds": [
+        "road_1085692686"
+      ],
+      "treeCount": 0
+    }
+  ]
+}
