@@ -5,9 +5,12 @@ export interface PbrMaterialBundle {
   concreteDark: THREE.MeshStandardMaterial;
   brick: THREE.MeshStandardMaterial;
   travertine: THREE.MeshStandardMaterial;
+  travertinePlaza: THREE.MeshStandardMaterial;
   asphalt: THREE.MeshStandardMaterial;
   asphaltRoad: THREE.MeshStandardMaterial;
   curbStone: THREE.MeshStandardMaterial;
+  foliageMap: THREE.CanvasTexture;
+  foliageNormal: THREE.CanvasTexture;
   facadeModern: THREE.MeshStandardMaterial;
   facadeBrick: THREE.MeshStandardMaterial;
   facadeGlass: THREE.MeshPhysicalMaterial;
@@ -552,20 +555,27 @@ export function createProceduralPbrBundle(maxAnisotropy = 8): PbrMaterialBundle 
   const concDark = buildConcreteSet(102, [132, 128, 122], anisotropy);
   const brickSet = buildBrickSet(203, anisotropy);
   const travSet = buildTravertineSet(304, anisotropy);
+  const travPlazaSet = buildTravertineSet(309, anisotropy);
+  travPlazaSet.map.repeat.set(14, 14);
+  travPlazaSet.normalMap.repeat.set(14, 14);
+  travPlazaSet.roughnessMap.repeat.set(14, 14);
   const asphaltPlain = buildAsphaltRoadSet(405, false, anisotropy);
   const asphaltMarked = buildAsphaltRoadSet(406, true, anisotropy);
   const grassSet = buildGrassSet(507, anisotropy);
+  const foliageSet = buildGrassSet(519, anisotropy);
+  foliageSet.map.repeat.set(3, 3);
+  foliageSet.normalMap.repeat.set(3, 3);
   const waterNormal = trackTex(buildWaterNormal(anisotropy));
   const solarTex = trackTex(buildSolarRoofTexture(anisotropy));
 
-  const fMod = buildFacadeSet(601, [214, 206, 194], "#2f4759", "#34393f", 0.68, anisotropy);
-  const fBrick = buildFacadeSet(602, [158, 99, 76], "#273b49", "#2c2f33", 0.6, anisotropy);
-  const fGlass = buildFacadeSet(603, [175, 184, 190], "#385a6f", "#242c33", 0.84, anisotropy);
-  const fAtelier = buildFacadeSet(604, [188, 174, 156], "#293944", "#282522", 0.74, anisotropy);
-  const fCivic = buildFacadeSet(605, [224, 216, 201], "#2e4657", "#3f3a32", 0.62, anisotropy);
-  const fCafe = buildFacadeSet(606, [196, 172, 144], "#364c56", "#332c26", 0.78, anisotropy);
+  const fMod = buildFacadeSet(601, [218, 210, 198], "#39566b", "#3a4047", 0.68, anisotropy);
+  const fBrick = buildFacadeSet(602, [170, 108, 82], "#314a5c", "#30343a", 0.6, anisotropy);
+  const fGlass = buildFacadeSet(603, [186, 194, 200], "#446d87", "#2a333b", 0.84, anisotropy);
+  const fAtelier = buildFacadeSet(604, [198, 184, 166], "#354957", "#302c28", 0.74, anisotropy);
+  const fCivic = buildFacadeSet(605, [232, 224, 210], "#38556a", "#474138", 0.62, anisotropy);
+  const fCafe = buildFacadeSet(606, [206, 182, 154], "#415b66", "#3b342d", 0.78, anisotropy);
 
-  for (const s of [conc, concDark, brickSet, travSet, asphaltPlain, asphaltMarked]) {
+  for (const s of [conc, concDark, brickSet, travSet, travPlazaSet, asphaltPlain, asphaltMarked]) {
     trackTex(s.map);
     trackTex(s.normalMap);
     trackTex(s.roughnessMap);
@@ -578,6 +588,8 @@ export function createProceduralPbrBundle(maxAnisotropy = 8): PbrMaterialBundle 
   }
   trackTex(grassSet.map);
   trackTex(grassSet.normalMap);
+  trackTex(foliageSet.map);
+  trackTex(foliageSet.normalMap);
 
   const concrete = trackMat(
     new THREE.MeshStandardMaterial({
@@ -616,6 +628,16 @@ export function createProceduralPbrBundle(maxAnisotropy = 8): PbrMaterialBundle 
       roughnessMap: travSet.roughnessMap,
       roughness: 0.76,
       metalness: 0.05,
+    })
+  );
+
+  const travertinePlaza = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: travPlazaSet.map,
+      normalMap: travPlazaSet.normalMap,
+      roughnessMap: travPlazaSet.roughnessMap,
+      roughness: 0.74,
+      metalness: 0.04,
     })
   );
 
@@ -830,9 +852,12 @@ export function createProceduralPbrBundle(maxAnisotropy = 8): PbrMaterialBundle 
     concreteDark,
     brick,
     travertine,
+    travertinePlaza,
     asphalt,
     asphaltRoad,
     curbStone,
+    foliageMap: foliageSet.map,
+    foliageNormal: foliageSet.normalMap,
     facadeModern,
     facadeBrick,
     facadeGlass,
@@ -855,6 +880,7 @@ export function createProceduralPbrBundle(maxAnisotropy = 8): PbrMaterialBundle 
       asphaltRoad.metalness = 0.05 + w * 0.22;
       asphalt.roughness = 0.88 - w * 0.64;
       travertine.roughness = 0.76 - w * 0.52;
+      travertinePlaza.roughness = 0.74 - w * 0.5;
     },
     setNightFactor(nightFactor: number) {
       const n = Math.max(0, Math.min(1, nightFactor));

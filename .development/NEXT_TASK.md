@@ -1,9 +1,6 @@
 # Next Task
 
-**Task:** Implement `tools/gis/fetch_osm.py` and `tools/gis/build_world.py` to parse `tools/gis/raw/osm_h12_central.xml`, project coordinates from WGS84 to EPSG:32643 (UTM 43N) and local metric meters, filter out private/restricted/security tags, construct a clean connected road & pedestrian graph plus building footprints, plazas, green zones, water bodies, and spatial tiles, and output deterministic validated JSON + manifest into `packages/content/src/world/`.
-
-**Acceptance Criteria:**
-- Pure Python 3 stdlib implementation (zero broken native binary deps on Python 3.15).
-- Verified coordinate round-trip accuracy (< 0.05 m error against UTM 43N Transverse Mercator formulas).
-- Strict privacy filter verified by unit tests (no security/barrier/private dorm entries emitted).
-- Deterministic SHA-256 content hash across repeated runs.
+**Next Expansion Milestone (Post-Vertical Slice):**
+1. **Per-Tile Building Batching (`perf(renderer)`):** Merge static building roofs, parapets, and shared-style walls per 128 m spatial tile so baseline draw calls drop from `380` to `< 160` and Monsoon night draw calls stay under `350`.
+2. **Enterable Fictional Interiors (`M12`):** Add interactive doors (`E`) at Knowledge Commons lobby and Concordia Commons Cafe transitioning cleanly into original fictional student interior lounges.
+3. **Story Chapter 2 & Sports Minigames (`M50`, `M54`):** Add Campus Cricket / Football target activity at the OSM sports pitches and Chapter 2 startup showcase questline.

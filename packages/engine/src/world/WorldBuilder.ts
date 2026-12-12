@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import {
   sampleTerrainHeight,
   type BuildingStyle,
@@ -303,33 +304,33 @@ export function buildH12World(
   const [sx, , sz] = worldData.spawnPoint;
   const plazaY = sampleTerrainHeight(sx, sz) + 0.05;
   const plazaGeo = trackGeo(new THREE.CylinderGeometry(22, 23, 0.35, 32));
-  const plazaMesh = new THREE.Mesh(plazaGeo, pbr.travertine);
+  const plazaMesh = new THREE.Mesh(plazaGeo, pbr.travertinePlaza);
   plazaMesh.position.set(sx - 6, plazaY - 0.12, sz);
   plazaMesh.receiveShadow = true;
   root.add(plazaMesh);
 
-  // Subtle architectural stone planter centerpiece on the plaza
-  const planterGeo = trackGeo(new THREE.CylinderGeometry(3.4, 3.8, 0.75, 24));
+  // Subtle architectural stone planter centerpiece on the south side of the arrival plaza (clear of parked sedan)
+  const planterGeo = trackGeo(new THREE.CylinderGeometry(3.0, 3.4, 0.65, 24));
   const planterMesh = new THREE.Mesh(planterGeo, pbr.concrete);
-  planterMesh.position.set(sx - 10, plazaY + 0.32, sz - 6);
+  planterMesh.position.set(sx - 14, plazaY + 0.28, sz + 11);
   planterMesh.castShadow = true;
   planterMesh.receiveShadow = true;
   root.add(planterMesh);
 
   // ---------------------------------------------------------------------------
-  // 4. Campus Roads (115), Curbs & Travertine Footways (150)
+  // 4. Campus Roads (115) & Travertine Footways (150) — Batched into 3 Draw Calls
   // ---------------------------------------------------------------------------
   const roadGroup = new THREE.Group();
   roadGroup.name = "H12_Roads";
   const lampPositions: THREE.Vector3[] = [];
+  const mainRoadGeos: THREE.BufferGeometry[] = [];
+  const minorRoadGeos: THREE.BufferGeometry[] = [];
 
   for (const r of worldData.roads) {
     const geo = buildPolylineRibbon(r.points, r.width, 0.09, 9.0);
     if (geo) {
-      trackGeo(geo);
-      const mesh = new THREE.Mesh(geo, r.width >= 7.5 ? pbr.asphaltRoad : pbr.asphalt);
-      mesh.receiveShadow = true;
-      roadGroup.add(mesh);
+      if (r.width >= 7.5) mainRoadGeos.push(geo);
+      else minorRoadGeos.push(geo);
     }
 
     // Place street lamp coordinates every ~38 m along primary campus roads
@@ -356,20 +357,45 @@ export function buildH12World(
       }
     }
   }
-  root.add(roadGroup);
 
-  const walkGroup = new THREE.Group();
-  walkGroup.name = "H12_Footways";
-  for (const w of worldData.footways) {
-    const geo = buildPolylineRibbon(w.points, w.width, 0.06, 4.0);
-    if (geo) {
-      trackGeo(geo);
-      const mesh = new THREE.Mesh(geo, pbr.travertine);
+  if (mainRoadGeos.length > 0) {
+    const mergedMain = mergeGeometries(mainRoadGeos, false);
+    for (const g of mainRoadGeos) g.dispose();
+    if (mergedMain) {
+      trackGeo(mergedMain);
+      const mesh = new THREE.Mesh(mergedMain, pbr.asphaltRoad);
       mesh.receiveShadow = true;
-      walkGroup.add(mesh);
+      roadGroup.add(mesh);
     }
   }
-  root.add(walkGroup);
+  if (minorRoadGeos.length > 0) {
+    const mergedMinor = mergeGeometries(minorRoadGeos, false);
+    for (const g of minorRoadGeos) g.dispose();
+    if (mergedMinor) {
+      trackGeo(mergedMinor);
+      const mesh = new THREE.Mesh(mergedMinor, pbr.asphalt);
+      mesh.receiveShadow = true;
+      roadGroup.add(mesh);
+    }
+  }
+  root.add(roadGroup);
+
+  const walkGeos: THREE.BufferGeometry[] = [];
+  for (const w of worldData.footways) {
+    const geo = buildPolylineRibbon(w.points, w.width, 0.06, 4.0);
+    if (geo) walkGeos.push(geo);
+  }
+  if (walkGeos.length > 0) {
+    const mergedWalk = mergeGeometries(walkGeos, false);
+    for (const g of walkGeos) g.dispose();
+    if (mergedWalk) {
+      trackGeo(mergedWalk);
+      const walkMesh = new THREE.Mesh(mergedWalk, pbr.travertine);
+      walkMesh.name = "H12_Footways";
+      walkMesh.receiveShadow = true;
+      root.add(walkMesh);
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // 5. Sports Pitches (8) & Animated Campus Reflection Pond (1)
@@ -429,6 +455,18 @@ export function buildH12World(
   const hvacGeo = trackGeo(new THREE.BoxGeometry(3.4, 1.5, 2.8));
   const columnGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.46, 5.2, 10));
 
+  const isPointInsidePolygon = (px: number, pz: number, poly: [number, number][]): boolean => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, zi] = poly[i]!;
+      const [xj, zj] = poly[j]!;
+      const intersect =
+        zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-9) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  };
+
   for (const b of worldData.buildings) {
     const tileG = getTileGroup(b.centroid[0], b.centroid[1]);
     const { wallGeo, roofGeo, parapetGeo } = buildBuildingGeometries(b);
@@ -450,20 +488,22 @@ export function buildH12World(
     paraMesh.receiveShadow = true;
     tileG.add(paraMesh);
 
-    // Authentic NUST H-12 rooftop solar arrays & HVAC mechanical penthouses on larger halls
+    // Authentic NUST H-12 rooftop solar arrays & HVAC penthouses only when centroid sits on solid roof
     const baseY = sampleTerrainHeight(b.centroid[0], b.centroid[1]);
     const roofY = baseY + b.height + 0.1;
-    if (b.areaM2 > 450) {
+    if (b.areaM2 > 450 && isPointInsidePolygon(b.centroid[0], b.centroid[1], b.footprint)) {
       const solar = new THREE.Mesh(solarPanelGeo, pbr.roofSolar);
       solar.position.set(b.centroid[0], roofY + 0.45, b.centroid[1]);
       solar.rotation.x = 0.22;
       solar.castShadow = true;
       tileG.add(solar);
 
-      const hvac = new THREE.Mesh(hvacGeo, pbr.concreteDark);
-      hvac.position.set(b.centroid[0] + 6, roofY + 0.75, b.centroid[1] - 4);
-      hvac.castShadow = true;
-      tileG.add(hvac);
+      if (isPointInsidePolygon(b.centroid[0] + 6, b.centroid[1] - 4, b.footprint)) {
+        const hvac = new THREE.Mesh(hvacGeo, pbr.concreteDark);
+        hvac.position.set(b.centroid[0] + 6, roofY + 0.75, b.centroid[1] - 4);
+        hvac.castShadow = true;
+        tileG.add(hvac);
+      }
     }
 
     // Colonnade portico accents on Civic Hall & Knowledge Commons
@@ -514,7 +554,10 @@ export function buildH12World(
     const crownMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: crownColor,
-        roughness: 0.86,
+        map: pbr.foliageMap,
+        normalMap: pbr.foliageNormal,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        roughness: 0.84,
         metalness: 0.0,
       })
     );
@@ -562,51 +605,35 @@ export function buildH12World(
     );
   };
 
-  buildSpeciesInstances(
-    "chir_pine",
-    6.4,
-    0.26,
-    new THREE.ConeGeometry(2.6, 8.2, 8),
-    8.2,
-    "#2f4d31",
-    false
-  );
-  buildSpeciesInstances(
-    "eucalyptus",
-    7.8,
-    0.22,
-    new THREE.DodecahedronGeometry(2.8, 1),
-    9.2,
-    "#4b6b53",
-    true
-  );
-  buildSpeciesInstances(
-    "amaltas",
-    3.8,
-    0.24,
-    new THREE.DodecahedronGeometry(3.2, 1),
-    5.6,
-    "#c99d32",
-    false
-  );
-  buildSpeciesInstances(
-    "kachnar",
-    3.6,
-    0.22,
-    new THREE.DodecahedronGeometry(2.9, 1),
-    5.2,
-    "#6b7a4b",
-    false
-  );
-  buildSpeciesInstances(
-    "olive_shade",
-    4.0,
-    0.28,
-    new THREE.DodecahedronGeometry(3.4, 1),
-    5.8,
-    "#3d5a36",
-    false
-  );
+  const buildClusteredCanopy = (radius: number, spread: number): THREE.BufferGeometry => {
+    const parts = [
+      new THREE.IcosahedronGeometry(radius, 1),
+      new THREE.IcosahedronGeometry(radius * 0.78, 1).translate(spread, -radius * 0.25, spread * 0.4),
+      new THREE.IcosahedronGeometry(radius * 0.74, 1).translate(-spread * 0.9, -radius * 0.2, spread * 0.6),
+      new THREE.IcosahedronGeometry(radius * 0.72, 1).translate(spread * 0.3, -radius * 0.15, -spread * 0.95),
+      new THREE.IcosahedronGeometry(radius * 0.65, 1).translate(-spread * 0.4, radius * 0.52, -spread * 0.25),
+    ];
+    const merged = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    return merged ?? new THREE.IcosahedronGeometry(radius, 1);
+  };
+
+  const buildTieredPine = (): THREE.BufferGeometry => {
+    const parts = [
+      new THREE.ConeGeometry(2.7, 3.8, 8).translate(0, -1.6, 0),
+      new THREE.ConeGeometry(2.15, 3.6, 8).translate(0, 0.4, 0),
+      new THREE.ConeGeometry(1.45, 3.2, 8).translate(0, 2.2, 0),
+    ];
+    const merged = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    return merged ?? new THREE.ConeGeometry(2.5, 7.6, 8);
+  };
+
+  buildSpeciesInstances("chir_pine", 5.8, 0.26, buildTieredPine(), 6.8, "#4c724d", false);
+  buildSpeciesInstances("eucalyptus", 7.4, 0.22, buildClusteredCanopy(2.1, 1.4), 8.6, "#698f71", true);
+  buildSpeciesInstances("amaltas", 3.6, 0.24, buildClusteredCanopy(2.3, 1.7), 5.3, "#d9b44a", false);
+  buildSpeciesInstances("kachnar", 3.4, 0.22, buildClusteredCanopy(2.1, 1.5), 4.9, "#7d9663", false);
+  buildSpeciesInstances("olive_shade", 3.8, 0.28, buildClusteredCanopy(2.5, 1.8), 5.5, "#5a7c50", false);
 
   // ---------------------------------------------------------------------------
   // 8. Instanced Campus Street Lamps + Pooled Night PointLights

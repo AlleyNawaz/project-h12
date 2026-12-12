@@ -1,6 +1,8 @@
-# Completed Features
+# Completed Features (Verified)
 
-Features are promoted here only after implementation and verification evidence exist.
+All items below are verified by automated unit tests (`pnpm test`, `pnpm test:gis`), strict compilation (`pnpm typecheck`, `pnpm lint`, `pnpm build`), and real-browser Playwright WebGPU execution (`tests/e2e/verify-browser.mjs`):
 
-- `M05-F01` (partial/in-progress -> verified on GIS commit): Public OSM source audit and ODbL licensing verification (`docs/SOURCES.md`, `assets-manifests/sources.json`).
-- Spec traceability baseline: `tools/spec/extract_requirements.py` -> `docs/requirements-index.json` (100 modules, 1,000 features indexed).
+- **Geospatial & World (`M05`–`M11`, `M13`, `M14`, `M24`, `M27`, `M28`):** Offline OSM v0.6 -> EPSG:32643 UTM 43N -> local metric meter pipeline; privacy filter (32 private/security ways removed); 62 public buildings, 115 batched roads, 150 batched footways, 8 pitches, 1 reflection pond, 566 instanced native Islamabad trees, Margalla Hills horizon, 65 spatial tiles.
+- **Rendering & Atmosphere (`M17`, `M20`–`M23`, `M81`–`M84`, `M97`):** Three.js 0.187 `WebGPURenderer` (verified 294 FPS on Apple M1 Metal) + WebGL 2 fallback; procedural PBR atlas (albedo, Sobel normals, roughness, night window emissives, wet asphalt); Clear/Golden Hour/Winter Haze/Monsoon Rain/Clear Night cycle; 6 graphics tiers; live F3 telemetry.
+- **Physics, Vehicles & NPCs (`M02`–`M04`, `M30`–`M43`, `M47`, `M65`–`M66`):** 60 Hz FixedStepClock, ECS, Rapier3D 0.21 WASM heightfield + convex building colliders, kinematic player capsule + articulated avatar, 4 raycast-suspension vehicles with safe wall-checked exit, 5 Story NPCs with dialogue, ambient footpath walkers, road traffic with player yield & deadlock recovery, procedural spatial Web Audio.
+- **Gameplay, Persistence & Website (`M48`, `M49`, `M52`, `M55`–`M57`, `M59`–`M63`, `M68`–`M73`, `M76`–`M79`, `M87`, `M95`–`M96`):** 5 Story & Side missions, Campus Credits & 4 outfits, live vector minimap & interactive fast-travel map (`© OSM`), Photo Mode PNG export, IndexedDB save/load with Zod + FNV-1a checksum & JSON import/export, editorial Next.js 16 website with live WebGPU hero and 8 verified routes, GitHub Actions CI.

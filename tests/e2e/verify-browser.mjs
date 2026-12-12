@@ -32,6 +32,11 @@ async function main() {
     page.on("console", (msg) => {
       if (msg.type() === "error") consoleErrors.push(`[desktop] ${msg.text()}`);
     });
+    page.on("response", (resp) => {
+      if (resp.status() >= 400) {
+        consoleErrors.push(`[http ${resp.status()}] ${resp.url()}`);
+      }
+    });
     page.on("pageerror", (err) => pageErrors.push(`[desktop] ${err.message}`));
 
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
@@ -41,6 +46,7 @@ async function main() {
     await heroCanvas.waitFor({ state: "visible" });
     const hasEngineBadge = await page.getByText(/Live Engine:/).isVisible().catch(() => false);
     clickLog.push(`Landing / loaded: live 3D hero badge=${hasEngineBadge}`);
+    await page.screenshot({ path: path.join(OUT_DIR, "landing-hero.png"), fullPage: false });
 
     // Click Pause Camera -> Resume Camera
     const pauseBtn = page.getByRole("button", { name: /Pause Camera|Resume Camera/ });
@@ -64,8 +70,6 @@ async function main() {
     await page.getByRole("tab", { name: /Landmarks/ }).click();
     await page.getByText("H-12 Knowledge Commons").waitFor({ state: "visible" });
     clickLog.push("Tab Landmarks -> renders H-12 Knowledge Commons");
-
-    await page.screenshot({ path: path.join(OUT_DIR, "landing-hero.png"), fullPage: false });
 
     // Verify all secondary routes return 200 and clean content
     const routes = ["/controls", "/system-requirements", "/credits", "/privacy", "/changelog", "/docs"];

@@ -162,13 +162,13 @@ export class AtmosphereSystem {
     );
 
     this.sunLight.color.set(state.sunColorHex);
-    const baseSunIntensity = isNight ? 0.45 : 1.0 + state.daylightFactor * 2.1;
-    const rainDim = 1 - state.rainIntensity * 0.45;
+    const baseSunIntensity = isNight ? 0.55 : 1.55 + state.daylightFactor * 2.25;
+    const rainDim = 1 - state.rainIntensity * 0.35;
     this.sunLight.intensity = baseSunIntensity * rainDim;
 
     this.hemiLight.color.set(state.ambientColorHex);
-    this.hemiLight.groundColor.set(isNight ? "#1a2029" : "#615442");
-    this.hemiLight.intensity = isNight ? 0.35 : 0.65 + state.daylightFactor * 0.35;
+    this.hemiLight.groundColor.set(isNight ? "#26303d" : "#877761");
+    this.hemiLight.intensity = isNight ? 0.52 : 1.15 + state.daylightFactor * 0.45;
 
     this.fog.color.set(state.fogColorHex);
     this.fog.density = state.fogDensity;

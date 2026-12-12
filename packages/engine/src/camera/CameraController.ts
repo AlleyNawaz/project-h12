@@ -12,8 +12,8 @@ export type RaycastDistanceFn = (
 export class CameraController {
   public readonly camera: THREE.PerspectiveCamera;
   private mode: CameraMode = "third_person";
-  private yaw = Math.PI;
-  private pitch = 0.24;
+  private yaw = 0.25;
+  private pitch = 0.22;
   private currentPos = new THREE.Vector3();
   private currentLook = new THREE.Vector3();
   private initialized = false;
