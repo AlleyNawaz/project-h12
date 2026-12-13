@@ -23,6 +23,7 @@ export interface PauseDrawerProps {
   onImportSave: (raw: string) => { ok: boolean; error?: string };
   onRecover: () => void;
   onToggleFullscreen: () => void;
+  onTeleportToArena?: () => void;
   missions: Array<{ mission: MissionDef; status: MissionStatus }>;
   activeMissionId: string | null;
   onStartMission: (id: string) => void;
@@ -47,17 +48,56 @@ export interface PauseDrawerProps {
 
 type DrawerTab = "play" | "missions" | "environment" | "wardrobe" | "settings";
 
-const WEATHER_OPTIONS: Array<{ id: WeatherPreset; label: string }> = [
-  { id: "clear_day", label: "Clear Daylight" },
-  { id: "golden_hour", label: "Islamabad Golden Hour" },
-  { id: "winter_haze", label: "Winter Morning Haze" },
-  { id: "monsoon_rain", label: "Monsoon Rain" },
-  { id: "night_clear", label: "Clear Night" },
+interface LightingPresetOption {
+  id: WeatherPreset;
+  label: string;
+  timeOfDayHours: number;
+  clockLabel: string;
+  hdriNote: string;
+}
+
+const LIGHTING_PRESETS: readonly LightingPresetOption[] = [
+  {
+    id: "clear_day",
+    label: "Noon Daylight",
+    timeOfDayHours: 12.5,
+    clockLabel: "12:30 PKT",
+    hdriNote: "Midday PureSky HDRI",
+  },
+  {
+    id: "golden_hour",
+    label: "Golden Hour",
+    timeOfDayHours: 17.2,
+    clockLabel: "17:12 PKT",
+    hdriNote: "Belfast Sunset HDRI",
+  },
+  {
+    id: "winter_haze",
+    label: "Winter Haze",
+    timeOfDayHours: 8.4,
+    clockLabel: "08:24 PKT",
+    hdriNote: "Overcast Mist HDRI",
+  },
+  {
+    id: "monsoon_rain",
+    label: "Monsoon Rain",
+    timeOfDayHours: 15.5,
+    clockLabel: "15:30 PKT",
+    hdriNote: "Monsoon Overcast HDRI",
+  },
+  {
+    id: "night_clear",
+    label: "Clear Night",
+    timeOfDayHours: 21.2,
+    clockLabel: "21:12 PKT",
+    hdriNote: "Clarens Night HDRI",
+  },
 ];
 
 export function PauseDrawer(props: PauseDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>("play");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [wardrobeMessage, setWardrobeMessage] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
   const [importText, setImportText] = useState("");
   const [rebindingAction, setRebindingAction] = useState<keyof KeyBindings | null>(null);
 
@@ -103,6 +143,32 @@ export function PauseDrawer(props: PauseDrawerProps) {
     }
   };
 
+  const handleEquipOutfit = (outfitId: string, outfitName: string) => {
+    const res = props.onEquipOutfit(outfitId);
+    if (res.ok) {
+      setWardrobeMessage({
+        text: `Equipped ${outfitName}. Applied full rigged 3D character model.`,
+        tone: "ok",
+      });
+    } else {
+      setWardrobeMessage({
+        text: res.reason ?? "Could not equip outfit.",
+        tone: "error",
+      });
+    }
+  };
+
+  const handleApplyLightingPreset = (preset: LightingPresetOption) => {
+    props.onSetWeather(preset.id);
+    props.onSetTimeOfDay(preset.timeOfDayHours);
+  };
+
+  const handleTeleportToArena = () => {
+    if (!props.onTeleportToArena) return;
+    props.onTeleportToArena();
+    props.onResume();
+  };
+
   const tabs: Array<{ id: DrawerTab; label: string }> = [
     { id: "play", label: "Session" },
     { id: "missions", label: "Missions" },
@@ -140,7 +206,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
             <button
               type="button"
               onClick={props.onResume}
-              className="cursor-pointer rounded bg-[#d4923a] px-4 py-2 text-sm font-semibold text-[#141614] transition hover:bg-[#e1a24c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
+              className="cursor-pointer rounded bg-[#d4923a] px-4 py-2 text-sm font-semibold text-[#141614] transition hover:bg-[#e1a24c] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
             >
               Resume Campus
             </button>
@@ -155,8 +221,9 @@ export function PauseDrawer(props: PauseDrawerProps) {
             <button
               key={t.id}
               type="button"
+              aria-pressed={tab === t.id}
               onClick={() => setTab(t.id)}
-              className={`cursor-pointer rounded px-3.5 py-2 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-[#d4923a] ${
+              className={`cursor-pointer rounded px-3.5 py-2 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${
                 tab === t.id
                   ? "bg-[#2a3329] text-[#f3efe6]"
                   : "text-[#c8c2b6] hover:bg-[#1f241f] hover:text-[#f3efe6]"
@@ -174,7 +241,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                 <button
                   type="button"
                   onClick={handleSave}
-                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium hover:border-[#d4923a]"
+                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
                 >
                   Save Progress Locally
                   <span className="mt-0.5 block text-xs text-[#b5afa2]">
@@ -184,7 +251,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                 <button
                   type="button"
                   onClick={handleLoad}
-                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium hover:border-[#d4923a]"
+                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
                 >
                   Load Saved Progress
                   <span className="mt-0.5 block text-xs text-[#b5afa2]">
@@ -194,7 +261,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                 <button
                   type="button"
                   onClick={props.onRecover}
-                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium hover:border-[#d4923a]"
+                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
                 >
                   Recover Position (R)
                   <span className="mt-0.5 block text-xs text-[#b5afa2]">
@@ -204,17 +271,39 @@ export function PauseDrawer(props: PauseDrawerProps) {
                 <button
                   type="button"
                   onClick={props.onToggleFullscreen}
-                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium hover:border-[#d4923a]"
+                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
                 >
                   Toggle Fullscreen Viewport
                   <span className="mt-0.5 block text-xs text-[#b5afa2]">
                     Switch between browser window and fullscreen
                   </span>
                 </button>
+                <button
+                  type="button"
+                  disabled={!props.onTeleportToArena}
+                  onClick={handleTeleportToArena}
+                  className="cursor-pointer rounded border border-[#d4923a]/60 bg-[#262015] px-4 py-3 text-left text-sm font-semibold text-[#f3efe6] transition hover:border-[#f2be6b] hover:bg-[#312818] active:bg-[#1f1a11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:border-[#f3efe6]/15 disabled:bg-[#1c1f1c] disabled:opacity-55 sm:col-span-2"
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span>Travel to South Ring Action Arena (Fictional)</span>
+                    <span className="rounded-xs border border-[#d4923a]/45 bg-[#1b1710] px-2 py-0.5 font-mono text-[10px] uppercase text-[#f2be6b]">
+                      {props.onTeleportToArena ? "Off-Campus Zone" : "Coming Soon"}
+                    </span>
+                  </span>
+                  <span className="mt-1 block text-xs font-normal text-[#dfd7c8]">
+                    {props.onTeleportToArena
+                      ? "Jump straight to the isolated fictional quarry for non-lethal sparring and stunt pursuits."
+                      : "Fast travel to the South Ring Quarry Arena will activate once engine wiring completes."}
+                  </span>
+                </button>
               </div>
 
               {saveMessage && (
-                <p className="rounded border border-[#d4923a]/40 bg-[#262119] px-3.5 py-2 text-sm text-[#f3efe6]">
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="rounded border border-[#d4923a]/40 bg-[#262119] px-3.5 py-2 text-sm text-[#f3efe6]"
+                >
                   {saveMessage}
                 </p>
               )}
@@ -225,7 +314,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   <button
                     type="button"
                     onClick={handleExportDownload}
-                    className="cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium hover:border-[#d4923a]"
+                    className="cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
                   >
                     Download JSON Backup
                   </button>
@@ -245,13 +334,13 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   type="button"
                   disabled={importText.trim().length === 0}
                   onClick={handleImportSubmit}
-                  className="cursor-pointer rounded bg-[#495b45] px-3 py-1.5 text-xs font-semibold text-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="cursor-pointer rounded bg-[#495b45] px-3 py-1.5 text-xs font-semibold text-[#f3efe6] transition hover:bg-[#576c52] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   Verify and Import Save
                 </button>
               </div>
 
-              <div className="border-t border-[#f3efe6]/12 pt-3 text-xs text-[#a9a396]">
+              <div className="border-t border-[#f3efe6]/12 pt-3 text-xs text-[#b5afa2]">
                 World Version: <span className="font-mono text-[#f3efe6]">{props.world.worldVersion}</span>{" "}
                 | Attribution: {props.world.attribution}
               </div>
@@ -260,81 +349,110 @@ export function PauseDrawer(props: PauseDrawerProps) {
 
           {tab === "missions" && (
             <div className="space-y-3">
-              {props.missions.map(({ mission, status }) => (
-                <div
-                  key={mission.id}
-                  className="flex flex-col justify-between gap-3 rounded border border-[#f3efe6]/15 bg-[#1e221e] p-4 sm:flex-row sm:items-center"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[11px] uppercase text-[#d4923a]">
-                        {mission.category === "story" ? `Chapter ${mission.chapter}` : "Side Activity"}
-                      </span>
-                      <span className="rounded bg-[#2b312b] px-2 py-0.5 text-[11px] uppercase text-[#e4ddd0]">
-                        {status}
-                      </span>
+              {props.missions.length === 0 ? (
+                <p className="rounded border border-[#f3efe6]/15 bg-[#1e221e] px-4 py-6 text-center text-sm text-[#c8c2b6]">
+                  No missions available in this session.
+                </p>
+              ) : (
+                props.missions.map(({ mission, status }) => (
+                  <div
+                    key={mission.id}
+                    className="flex flex-col justify-between gap-3 rounded border border-[#f3efe6]/15 bg-[#1e221e] p-4 sm:flex-row sm:items-center"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] uppercase text-[#d4923a]">
+                          {mission.category === "story" ? `Chapter ${mission.chapter}` : "Side Activity"}
+                        </span>
+                        <span className="rounded bg-[#2b312b] px-2 py-0.5 text-[11px] uppercase text-[#e4ddd0]">
+                          {status}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-semibold text-[#f3efe6]">{mission.title}</h3>
+                      <p className="text-sm text-[#c8c2b6]">{mission.summary}</p>
+                      <p className="font-mono text-xs text-[#a8bf9d]">
+                        Reward: {mission.rewardCredits} Campus Credits
+                        {mission.rewardUnlockId ? " + Wardrobe Unlock" : ""}
+                      </p>
                     </div>
-                    <h3 className="text-base font-semibold text-[#f3efe6]">{mission.title}</h3>
-                    <p className="text-sm text-[#c8c2b6]">{mission.summary}</p>
-                    <p className="font-mono text-xs text-[#a8bf9d]">
-                      Reward: {mission.rewardCredits} Campus Credits
-                      {mission.rewardUnlockId ? " + Wardrobe Unlock" : ""}
-                    </p>
+                    <div className="shrink-0">
+                      {status === "active" ? (
+                        <button
+                          type="button"
+                          onClick={props.onAbandonMission}
+                          className="cursor-pointer rounded border border-[#d4923a] px-3.5 py-2 text-xs font-semibold text-[#f3efe6] transition hover:bg-[#2a251c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+                        >
+                          Abandon
+                        </button>
+                      ) : status === "available" ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            props.onStartMission(mission.id);
+                            props.onResume();
+                          }}
+                          className="cursor-pointer rounded bg-[#d4923a] px-3.5 py-2 text-xs font-semibold text-[#141614] transition hover:bg-[#e1a24c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
+                        >
+                          Track Mission
+                        </button>
+                      ) : (
+                        <span className="text-xs text-[#b5afa2]">
+                          {status === "completed" ? "Finished" : "Complete earlier chapter"}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="shrink-0">
-                    {status === "active" ? (
-                      <button
-                        type="button"
-                        onClick={props.onAbandonMission}
-                        className="cursor-pointer rounded border border-[#d4923a] px-3.5 py-2 text-xs font-semibold text-[#f3efe6]"
-                      >
-                        Abandon
-                      </button>
-                    ) : status === "available" ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          props.onStartMission(mission.id);
-                          props.onResume();
-                        }}
-                        className="cursor-pointer rounded bg-[#d4923a] px-3.5 py-2 text-xs font-semibold text-[#141614]"
-                      >
-                        Track Mission
-                      </button>
-                    ) : (
-                      <span className="text-xs text-[#9b968a]">
-                        {status === "completed" ? "Finished" : "Complete earlier chapter"}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           )}
 
           {tab === "environment" && (
             <div className="space-y-6">
               <div>
-                <h3 className="mb-3 text-sm font-semibold text-[#f3efe6]">Islamabad Weather Presets</h3>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {WEATHER_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => props.onSetWeather(opt.id)}
-                      className={`cursor-pointer rounded border px-3.5 py-2.5 text-left text-sm transition ${
-                        props.weather === opt.id
-                          ? "border-[#d4923a] bg-[#2a251c] text-[#f3efe6]"
-                          : "border-[#f3efe6]/15 bg-[#1e221e] text-[#c8c2b6] hover:border-[#f3efe6]/40"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[#f3efe6]">
+                    One-Click Lighting & HDRI Sky Presets
+                  </h3>
+                  <span className="font-mono text-[11px] text-[#b5afa2]">
+                    Syncs weather, sun arc, and Poly Haven HDRI sky
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {LIGHTING_PRESETS.map((preset) => {
+                    const isActive = props.weather === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => handleApplyLightingPreset(preset)}
+                        className={`cursor-pointer rounded border px-3.5 py-2.5 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${
+                          isActive
+                            ? "border-[#d4923a] bg-[#2a251c] text-[#f3efe6]"
+                            : "border-[#f3efe6]/15 bg-[#1e221e] text-[#d4cec2] hover:border-[#f3efe6]/40 hover:text-[#f3efe6]"
+                        }`}
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-[#f3efe6]">
+                            {preset.label}
+                          </span>
+                          {isActive && (
+                            <span className="rounded-xs bg-[#d4923a] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#141614]">
+                              Active
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-1 block font-mono text-[11px] text-[#c8c2b6]">
+                          {preset.clockLabel} | {preset.hdriNote}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div>
+              <div className="border-t border-[#f3efe6]/12 pt-5">
                 <label
                   htmlFor="h12-time-slider"
                   className="mb-2 flex items-center justify-between text-sm font-medium text-[#f3efe6]"
@@ -355,7 +473,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   onChange={(e) => props.onSetTimeOfDay(Number(e.target.value))}
                   className="w-full accent-[#d4923a]"
                 />
-                <div className="mt-1 flex justify-between font-mono text-[11px] text-[#9c978b]">
+                <div className="mt-1 flex justify-between font-mono text-[11px] text-[#b5afa2]">
                   <span>00:00 Night</span>
                   <span>06:30 Dawn</span>
                   <span>12:30 Noon</span>
@@ -367,13 +485,32 @@ export function PauseDrawer(props: PauseDrawerProps) {
           )}
 
           {tab === "wardrobe" && (
-            <div className="space-y-6">
-              <div className="flex items-center justify-between rounded border border-[#f3efe6]/15 bg-[#1e221e] px-4 py-3">
-                <span className="text-sm text-[#c8c2b6]">Available Balance</span>
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#f3efe6]/15 bg-[#1e221e] px-4 py-3">
+                <div>
+                  <span className="block text-sm font-medium text-[#f3efe6]">Available Balance</span>
+                  <span className="text-xs text-[#c8c2b6]">
+                    Applies full rigged 3D character model ({OUTFIT_PRESETS.length} outfits)
+                  </span>
+                </div>
                 <span className="font-mono text-base font-semibold text-[#d4923a]">
                   {props.progression.credits} Campus Credits
                 </span>
               </div>
+
+              {wardrobeMessage && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className={`rounded border px-3.5 py-2 text-xs ${
+                    wardrobeMessage.tone === "ok"
+                      ? "border-[#6da364]/50 bg-[#1b241a] text-[#e4f0e1]"
+                      : "border-[#df7857]/55 bg-[#281b17] text-[#f7d8cf]"
+                  }`}
+                >
+                  {wardrobeMessage.text}
+                </p>
+              )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {OUTFIT_PRESETS.map((outfit) => {
@@ -382,18 +519,24 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   return (
                     <div
                       key={outfit.id}
-                      className="flex items-center justify-between rounded border border-[#f3efe6]/15 bg-[#1e221e] p-3.5"
+                      className={`flex items-center justify-between gap-3 rounded border p-3.5 ${
+                        equipped
+                          ? "border-[#6da364]/60 bg-[#1f261e]"
+                          : "border-[#f3efe6]/15 bg-[#1e221e]"
+                      }`}
                     >
                       <div className="flex items-center gap-3">
                         <div
-                          className="h-9 w-9 rounded border border-[#f3efe6]/20"
-                          style={{
-                            background: `linear-gradient(135deg, ${outfit.jacketColor} 55%, ${outfit.accentColor} 100%)`,
-                          }}
-                        />
+                          aria-hidden="true"
+                          className="flex h-10 w-10 shrink-0 flex-col overflow-hidden rounded border border-[#f3efe6]/25"
+                        >
+                          <span className="h-5 w-full" style={{ backgroundColor: outfit.jacketColor }} />
+                          <span className="h-3 w-full" style={{ backgroundColor: outfit.pantsColor }} />
+                          <span className="h-2 w-full" style={{ backgroundColor: outfit.accentColor }} />
+                        </div>
                         <div>
                           <p className="text-sm font-semibold text-[#f3efe6]">{outfit.name}</p>
-                          <p className="font-mono text-xs text-[#b5afa2]">
+                          <p className="font-mono text-xs text-[#c8c2b6]">
                             {unlocked ? "Owned" : `${outfit.costCredits} Credits`}
                           </p>
                         </div>
@@ -401,11 +544,11 @@ export function PauseDrawer(props: PauseDrawerProps) {
                       <button
                         type="button"
                         disabled={equipped}
-                        onClick={() => props.onEquipOutfit(outfit.id)}
-                        className={`cursor-pointer rounded px-3 py-1.5 text-xs font-semibold ${
+                        onClick={() => handleEquipOutfit(outfit.id, outfit.name)}
+                        className={`shrink-0 cursor-pointer rounded px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] ${
                           equipped
-                            ? "cursor-not-allowed bg-[#334031] text-[#d5e3d1]"
-                            : "bg-[#d4923a] text-[#141614]"
+                            ? "cursor-not-allowed border border-[#6da364]/50 bg-[#2d3b2b] text-[#d5e8d1]"
+                            : "bg-[#d4923a] text-[#141614] hover:bg-[#e5a650] active:bg-[#c2822e]"
                         }`}
                       >
                         {equipped ? "Equipped" : unlocked ? "Equip" : "Unlock"}
@@ -417,17 +560,23 @@ export function PauseDrawer(props: PauseDrawerProps) {
 
               <div>
                 <h3 className="mb-2 text-sm font-semibold text-[#f3efe6]">Explorer Inventory</h3>
-                <ul className="divide-y divide-[#f3efe6]/10 rounded border border-[#f3efe6]/15 bg-[#1b1f1b]">
-                  {props.progression.inventory.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex items-center justify-between px-4 py-2.5 text-sm"
-                    >
-                      <span>{item.name}</span>
-                      <span className="font-mono text-xs text-[#c8c2b6]">x{item.quantity}</span>
-                    </li>
-                  ))}
-                </ul>
+                {props.progression.inventory.length === 0 ? (
+                  <p className="rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-4 py-3 text-xs text-[#c8c2b6]">
+                    No explorer items collected yet.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[#f3efe6]/10 rounded border border-[#f3efe6]/15 bg-[#1b1f1b]">
+                    {props.progression.inventory.map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between px-4 py-2.5 text-sm"
+                      >
+                        <span>{item.name}</span>
+                        <span className="font-mono text-xs text-[#c8c2b6]">x{item.quantity}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
           )}
