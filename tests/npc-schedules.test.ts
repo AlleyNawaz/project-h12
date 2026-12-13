@@ -6,6 +6,8 @@ import {
   CampusScheduleSystem,
   LOD_MID_RADIUS_M,
   LOD_NEAR_RADIUS_M,
+  PLAYER_GAZE_ATTENTION_DURATION_SEC,
+  PLAYER_GAZE_COOLDOWN_SEC,
   PLAYER_GAZE_RANGE_M,
   PLAYER_PERSONAL_SPACING_M,
   RAIN_SHELTER_THRESHOLD,
@@ -612,6 +614,265 @@ describe("CampusScheduleSystem", () => {
         expect(combatCheck.reason).toBe("campus_peaceful_student");
       }
     }
+  });
+
+  it("T007: sustains zero focal fade dropouts across default 17.1 Golden Hour, 21.5 Night, and 0.75 Rain with distributed multi-shelter offsets (VIS-05, POP-07, AI-09)", () => {
+    const spawnPos: readonly [number, number] = [224.43, 311.2];
+    // Start at default constructor (8.25) and immediately step into 17.1 just like live runtime startup
+    const system = new CampusScheduleSystem({ initialPlayerPos: spawnPos });
+
+    // Phase 1: Default 17.1 Golden Hour startup (afternoon_campus window) over 10 seconds
+    for (let i = 0; i < 100; i += 1) {
+      system.step(0.1, {
+        timeOfDayHours: 17.1,
+        rainIntensity: 0,
+        playerPos: spawnPos,
+      });
+    }
+    const goldenLow = system.getFocalSightlineSummary(spawnPos, 60, 8);
+    const goldenMed = system.getFocalSightlineSummary(spawnPos, 60, 16);
+    const goldenHigh = system.getFocalSightlineSummary(spawnPos, 60, 24);
+    expect(goldenHigh.activeWindow).toBe("afternoon_campus");
+    expect(goldenHigh.fadeHiddenCount).toBe(0);
+    expect(goldenLow.nearbyCount).toBeGreaterThanOrEqual(4);
+    expect(goldenMed.nearbyCount).toBeGreaterThanOrEqual(10);
+    expect(goldenHigh.distinctActivities).toBeGreaterThanOrEqual(4);
+    for (const agent of system.getAgents()) {
+      expect(agent.entranceFadeAlpha).toBe(1.0);
+    }
+
+    // Phase 2: Transition to 18.5 golden_hour_promenade and then 21.5 Night (quiet_evening)
+    for (let i = 0; i < 30; i += 1) {
+      system.step(0.1, {
+        timeOfDayHours: 18.5,
+        rainIntensity: 0,
+        playerPos: spawnPos,
+      });
+    }
+    const promLow = system.getFocalSightlineSummary(spawnPos, 60, 8);
+    const promMed = system.getFocalSightlineSummary(spawnPos, 60, 16);
+    expect(promLow.activeWindow).toBe("golden_hour_promenade");
+    expect(promLow.fadeHiddenCount).toBe(0);
+    expect(promLow.nearbyCount).toBeGreaterThanOrEqual(4);
+    expect(promMed.nearbyCount).toBeGreaterThanOrEqual(10);
+
+    for (let i = 0; i < 60; i += 1) {
+      system.step(0.1, {
+        timeOfDayHours: 21.5,
+        rainIntensity: 0,
+        playerPos: spawnPos,
+      });
+    }
+    const nightLow = system.getFocalSightlineSummary(spawnPos, 60, 8);
+    const nightMed = system.getFocalSightlineSummary(spawnPos, 60, 16);
+    const nightHigh = system.getFocalSightlineSummary(spawnPos, 60, 24);
+    expect(nightHigh.activeWindow).toBe("quiet_evening");
+    expect(nightHigh.fadeHiddenCount).toBe(0);
+    expect(nightLow.nearbyCount).toBeGreaterThanOrEqual(4);
+    expect(nightMed.nearbyCount).toBeGreaterThanOrEqual(10);
+    expect(nightHigh.distinctActivities).toBeGreaterThanOrEqual(4);
+    for (const agent of system.getAgents()) {
+      expect(agent.entranceFadeAlpha).toBe(1.0);
+    }
+
+    // Verify morning_lectures lecture_dwell never drops below 0.45 (VIS-05)
+    for (let i = 0; i < 40; i += 1) {
+      system.step(0.1, {
+        timeOfDayHours: 10.5,
+        rainIntensity: 0,
+        playerPos: spawnPos,
+      });
+    }
+    const lectureSummary = system.getFocalSightlineSummary(spawnPos, 60, 24);
+    expect(lectureSummary.fadeHiddenCount).toBe(0);
+    for (const agent of system.getAgents()) {
+      if (agent.activity === "lecture_dwell") {
+        expect(agent.entranceFadeAlpha).toBeGreaterThanOrEqual(0.45);
+        expect(agent.entranceFadeAlpha).toBeLessThan(1.0);
+      } else {
+        expect(agent.entranceFadeAlpha).toBe(1.0);
+      }
+    }
+
+    // Phase 3: Rain (0.75) during 17.1 distributes sheltering students cleanly across multiple canopies
+    for (let i = 0; i < 150; i += 1) {
+      system.step(0.1, {
+        timeOfDayHours: 17.1,
+        rainIntensity: 0.75,
+        playerPos: spawnPos,
+      });
+    }
+    const rainSummary = system.getFocalSightlineSummary(spawnPos, 60, 24);
+    expect(system.isRaining()).toBe(true);
+    expect(rainSummary.fadeHiddenCount).toBe(0);
+    expect(system.getFocalSightlineSummary(spawnPos, 60, 8).nearbyCount).toBeGreaterThanOrEqual(4);
+
+    const shelteringAgents = system
+      .getAgents()
+      .filter((a) => a.activity === "sheltering_rain");
+    const usedShelters = new Set(shelteringAgents.map((a) => a.targetAnchorId));
+    expect(usedShelters.size).toBeGreaterThanOrEqual(3);
+    expect(usedShelters.has("anchor_rain_shelter_commons")).toBe(true);
+    expect(usedShelters.has("anchor_rain_shelter_civic")).toBe(true);
+    expect(usedShelters.has("anchor_rain_shelter_canteen")).toBe(true);
+
+    // Confirm non-overlapping shelter destination slots (no coordinate stacking)
+    for (let i = 0; i < shelteringAgents.length; i += 1) {
+      for (let j = i + 1; j < shelteringAgents.length; j += 1) {
+        const a = shelteringAgents[i]!;
+        const b = shelteringAgents[j]!;
+        if (a.targetAnchorId === b.targetAnchorId) {
+          const destSpacing = Math.hypot(
+            a.destination[0] - b.destination[0],
+            a.destination[1] - b.destination[1]
+          );
+          expect(destSpacing).toBeGreaterThanOrEqual(1.2);
+        }
+      }
+    }
+  });
+
+  it("T009: meets focal sightline floors for Low (8), Medium (16), and High (24) preset slices at default 17.1 from spawn (BOOT-08, POP-01..POP-04)", () => {
+    const spawnPos: readonly [number, number] = [224.43, 311.2];
+    const system = new CampusScheduleSystem({
+      initialTimeOfDayHours: 17.1,
+      initialPlayerPos: spawnPos,
+    });
+
+    // Check immediately at startup AND after 10 seconds so opening plaza never empties out
+    const checkpoints = [0, 50, 100];
+    let ticksRun = 0;
+    for (const targetTicks of checkpoints) {
+      while (ticksRun < targetTicks) {
+        system.step(0.1, {
+          timeOfDayHours: 17.1,
+          rainIntensity: 0,
+          playerPos: spawnPos,
+        });
+        ticksRun += 1;
+      }
+
+      const low = system.getFocalSightlineSummary(spawnPos, 60, 8);
+      const medium = system.getFocalSightlineSummary(spawnPos, 60, 16);
+      const high = system.getFocalSightlineSummary(spawnPos, 60, 24);
+
+      expect(low.activeLimit).toBe(8);
+      expect(low.nearbyCount).toBeGreaterThanOrEqual(4);
+      expect(low.distinctActivities).toBeGreaterThanOrEqual(3);
+      expect(low.fadeHiddenCount).toBe(0);
+
+      expect(medium.activeLimit).toBe(16);
+      expect(medium.nearbyCount).toBeGreaterThanOrEqual(10);
+      expect(medium.distinctActivities).toBeGreaterThanOrEqual(4);
+      expect(medium.fadeHiddenCount).toBe(0);
+
+      expect(high.activeLimit).toBe(24);
+      expect(high.nearbyCount).toBeGreaterThanOrEqual(12);
+      expect(high.distinctActivities).toBeGreaterThanOrEqual(4);
+      expect(high.fadeHiddenCount).toBe(0);
+    }
+
+    // Confirm opening conversation pair stu_01 & stu_02 stays clear of parked sedan [216, 304] and Bilal [221.5, 297.0]
+    const stu1 = system.getAgentById("stu_01")!;
+    const stu2 = system.getAgentById("stu_02")!;
+    for (const stu of [stu1, stu2]) {
+      expect(Math.hypot(stu.position[0] - 216, stu.position[1] - 304)).toBeGreaterThan(2.5);
+      expect(Math.hypot(stu.position[0] - 221.5, stu.position[1] - 297.0)).toBeGreaterThan(2.5);
+    }
+  });
+
+  it("T022: enforces conversation pair mutual facing, personal-space gaze cooldown, and narrow-path mutual passing without deadlock (AI-05, AI-06)", () => {
+    const angleDiff = (a: number, b: number): number =>
+      Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+    // 1. Conversation pair mutual facing at default 17.1 startup
+    const farPlayerPos: readonly [number, number] = [224.43, 311.2];
+    const system = new CampusScheduleSystem({
+      initialTimeOfDayHours: 17.1,
+      initialPlayerPos: farPlayerPos,
+    });
+    const stu1 = system.getAgentById("stu_01")!;
+    const stu2 = system.getAgentById("stu_02")!;
+
+    expect(stu1.activity).toBe("conversing");
+    expect(stu2.activity).toBe("conversing");
+    expect(stu1.partnerAgentId).toBe("stu_02");
+    expect(stu2.partnerAgentId).toBe("stu_01");
+
+    const yaw1To2 = Math.atan2(
+      stu2.position[0] - stu1.position[0],
+      stu2.position[1] - stu1.position[1]
+    );
+    const yaw2To1 = Math.atan2(
+      stu1.position[0] - stu2.position[0],
+      stu1.position[1] - stu2.position[1]
+    );
+    expect(angleDiff(stu1.yawRad, yaw1To2)).toBeLessThan(0.15);
+    expect(angleDiff(stu1.gazeYawRad, yaw1To2)).toBeLessThan(0.15);
+    expect(angleDiff(stu2.yawRad, yaw2To1)).toBeLessThan(0.15);
+    expect(angleDiff(stu2.gazeYawRad, yaw2To1)).toBeLessThan(0.15);
+
+    // 2. Player steps beside stu_01 (2.0 m south): brief acknowledgment, then gaze returns to partner during cooldown
+    const nearStu1PlayerPos: readonly [number, number] = [stu1.position[0], stu1.position[1] + 2.0];
+    const yaw1ToPlayer = Math.atan2(
+      nearStu1PlayerPos[0] - stu1.position[0],
+      nearStu1PlayerPos[1] - stu1.position[1]
+    );
+    // Sanity check that player is off-axis from partner
+    expect(angleDiff(yaw1ToPlayer, yaw1To2)).toBeGreaterThan(0.9);
+
+    // Step 1.0s (< PLAYER_GAZE_ATTENTION_DURATION_SEC): stu_01 politely glances toward player
+    for (let i = 0; i < 10; i += 1) {
+      system.step(0.1, {
+        timeOfDayHours: 17.1,
+        rainIntensity: 0,
+        playerPos: nearStu1PlayerPos,
+      });
+    }
+    expect(stu1.attentionDurationSec).toBeGreaterThan(0);
+    expect(angleDiff(stu1.gazeYawRad, yaw1ToPlayer)).toBeLessThan(0.3);
+
+    // Step past attention window into cooldown (total 4.5s): stu_01 returns gaze to partner stu_02, not camera-magneted
+    const extraTicks = Math.ceil((PLAYER_GAZE_ATTENTION_DURATION_SEC + 1.5) / 0.1);
+    for (let i = 0; i < extraTicks; i += 1) {
+      system.step(0.1, {
+        timeOfDayHours: 17.1,
+        rainIntensity: 0,
+        playerPos: nearStu1PlayerPos,
+      });
+    }
+    expect(stu1.attentionDurationSec).toBe(0);
+    expect(stu1.gazeCooldownSec).toBeGreaterThan(0);
+    expect(stu1.gazeCooldownSec).toBeLessThanOrEqual(PLAYER_GAZE_COOLDOWN_SEC);
+    expect(angleDiff(stu1.gazeYawRad, yaw1To2)).toBeLessThan(0.15);
+    expect(angleDiff(stu1.yawRad, yaw1To2)).toBeLessThan(0.15);
+
+    // 3. Narrow-path mutual passing without deadlock or stuck replans
+    const passA = system.getAgentById("stu_03")!;
+    const passB = system.getAgentById("stu_04")!;
+    passA.position = [219.0, 270.0];
+    passA.yawRad = 0;
+    passB.position = [219.0, 273.2];
+    passB.yawRad = Math.PI;
+    system.assignWalkTarget(passA.id, [219.0, 286.0], "class_change");
+    system.assignWalkTarget(passB.id, [219.0, 258.0], "class_change");
+
+    let sawYield = false;
+    for (let i = 0; i < 130; i += 1) {
+      system.step(0.1, {
+        timeOfDayHours: 17.1,
+        rainIntensity: 0,
+        playerPos: [250, 325],
+      });
+      if (passA.activity === "yielding" || passB.activity === "yielding") {
+        sawYield = true;
+      }
+    }
+    expect(sawYield).toBe(true);
+    expect(passA.position[1]).toBeGreaterThan(280.0);
+    expect(passB.position[1]).toBeLessThan(264.0);
+    expect(passA.stuckReplanCount).toBe(0);
+    expect(passB.stuckReplanCount).toBe(0);
   });
 });
 
