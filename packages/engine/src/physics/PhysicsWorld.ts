@@ -44,6 +44,7 @@ export class PhysicsWorld {
   private playerYaw = Math.PI;
   private playerGrounded = true;
   private playerCrouching = false;
+  private playerColliderEnabled = true;
 
   private constructor(
     world: RAPIER.World,
@@ -65,14 +66,15 @@ export class PhysicsWorld {
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
 
     // 1. Static terrain heightfield covering 1280m x 1280m around Sector H-12
-    const gridN = 96;
+    const gridN = 128;
     const extent = 1280;
     const heights = new Float32Array((gridN + 1) * (gridN + 1));
     for (let r = 0; r <= gridN; r++) {
       for (let c = 0; c <= gridN; c++) {
-        // Rapier heightfield indexes heights[c * (nrows + 1) + r]: X varies with r, Z with c
-        const x = (r / gridN - 0.5) * extent;
-        const z = (c / gridN - 0.5) * extent;
+        // Rapier3D heightfield is column-major heights[c * (nrows + 1) + r]:
+        // column c varies along world X, row r varies along world Z.
+        const x = (c / gridN - 0.5) * extent;
+        const z = (r / gridN - 0.5) * extent;
         heights[c * (gridN + 1) + r] = sampleTerrainHeight(x, z);
       }
     }
@@ -195,12 +197,17 @@ export class PhysicsWorld {
   }
 
   public teleportPlayer(x: number, z: number, yaw?: number): void {
+    if (!this.playerColliderEnabled) {
+      this.playerCollider.setEnabled(true);
+      this.playerColliderEnabled = true;
+    }
     const y = sampleTerrainHeight(x, z) + 1.05;
     this.playerBody.setNextKinematicTranslation({ x, y, z });
     this.playerBody.setTranslation({ x, y, z }, true);
     this.playerVelX = 0;
     this.playerVelY = 0;
     this.playerVelZ = 0;
+    this.playerGrounded = true;
     if (yaw !== undefined) this.playerYaw = yaw;
   }
 
@@ -272,11 +279,15 @@ export class PhysicsWorld {
     let ny = cur.y + corrected.y;
     let nz = cur.z + corrected.z;
 
-    // Keep player inside playable H-12 boundary & recover if somehow below terrain
+    // Keep player inside playable H-12 boundary & snap cleanly to analytical ground height
     nx = Math.max(-505, Math.min(505, nx));
     nz = Math.max(-505, Math.min(505, nz));
     const minGroundY = sampleTerrainHeight(nx, nz) + 0.88;
-    if (ny < minGroundY - 0.1) {
+    if (ny <= minGroundY + 0.04 && this.playerVelY <= 0.1) {
+      ny = Math.max(ny, minGroundY);
+      this.playerVelY = 0;
+      this.playerGrounded = true;
+    } else if (ny < minGroundY) {
       ny = minGroundY;
       this.playerVelY = 0;
       this.playerGrounded = true;
@@ -301,6 +312,14 @@ export class PhysicsWorld {
     steerInput: number,
     handbrake: boolean
   ): void {
+    // Disable kinematic player capsule collider while driving so it never collides with
+    // or forces the dynamic vehicle chassis beneath the terrain heightfield.
+    const shouldEnablePlayerCollider = activeVehicleId === null;
+    if (this.playerColliderEnabled !== shouldEnablePlayerCollider) {
+      this.playerCollider.setEnabled(shouldEnablePlayerCollider);
+      this.playerColliderEnabled = shouldEnablePlayerCollider;
+    }
+
     const upWorld = new THREE.Vector3(0, 1, 0);
 
     for (const [id, v] of this.vehicles) {
@@ -442,17 +461,26 @@ export class PhysicsWorld {
         v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       }
 
-      // Sync cached visual transforms & wheel spin
-      const t2 = v.body.translation();
+      // Sync cached visual transforms, enforce terrain floor guard & wheel spin
+      let t2 = v.body.translation();
+      const minVehY = sampleTerrainHeight(t2.x, t2.z) + spec.heightM * 0.42;
+      if (t2.y < minVehY) {
+        const lv = v.body.linvel();
+        v.body.setTranslation({ x: t2.x, y: minVehY + 0.04, z: t2.z }, true);
+        if (lv.y < 0) {
+          v.body.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
+        }
+        t2 = v.body.translation();
+      }
       const r2 = v.body.rotation();
       v.position.set(t2.x, t2.y, t2.z);
       v.quaternion.set(r2.x, r2.y, r2.z, r2.w);
       v.speedMs = forwardSpeed;
       v.wheelSpinRad = (v.wheelSpinRad + (forwardSpeed / spec.wheelRadiusM) * dt) % (Math.PI * 2);
 
-      // Keep kinematic player parked alongside driven vehicle
+      // Keep kinematic player synced to driven vehicle (with player collider disabled)
       if (isDriven) {
-        this.playerBody.setNextKinematicTranslation({ x: t2.x, y: t2.y + 0.4, z: t2.z });
+        this.playerBody.setNextKinematicTranslation({ x: t2.x, y: t2.y + 0.6, z: t2.z });
       }
     }
   }

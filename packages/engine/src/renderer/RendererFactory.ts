@@ -128,9 +128,14 @@ export async function createUnifiedRenderer(
           wgpu.shadowMap.enabled = next.shadowMapSize > 0;
         },
         getRenderStats() {
+          const renderInfo = wgpu.info.render as {
+            calls: number;
+            drawCalls?: number;
+            triangles: number;
+          };
           return {
-            drawCalls: wgpu.info.render.calls,
-            triangles: wgpu.info.render.triangles,
+            drawCalls: renderInfo.drawCalls ?? renderInfo.calls,
+            triangles: renderInfo.triangles,
             geometries: wgpu.info.memory.geometries,
             textures: wgpu.info.memory.textures,
           };

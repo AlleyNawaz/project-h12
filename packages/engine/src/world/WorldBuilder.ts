@@ -92,20 +92,11 @@ const CURB_ROAD_IDS = new Set<string>([
   "road_260070668",
 ]);
 
-// Minimal 1x1 PNG used to intercept Kenney GLB external `Textures/colormap.png` URI so zero 404s occur
-// while replacing the lamp mesh surface with `pbr.lampMetal`.
-const KENNEY_COLORMAP_PLACEHOLDER_URI =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
-
 let kenneySafeGltfLoader: GLTFLoader | null = null;
 
 function getKenneySafeGltfLoader(): GLTFLoader {
   if (!kenneySafeGltfLoader) {
-    const manager = new THREE.LoadingManager();
-    manager.setURLModifier((url) =>
-      url.includes("colormap.png") ? KENNEY_COLORMAP_PLACEHOLDER_URI : url
-    );
-    kenneySafeGltfLoader = new GLTFLoader(manager);
+    kenneySafeGltfLoader = new GLTFLoader();
   }
   return kenneySafeGltfLoader;
 }
@@ -1534,7 +1525,12 @@ export function buildH12World(
     kachnar: [],
     olive_shade: [],
   };
-  for (const t of worldData.trees) {
+  const sortedTrees = [...worldData.trees].sort((a, b) => {
+    const da = (a.x - sx) ** 2 + (a.z - sz) ** 2;
+    const db = (b.x - sx) ** 2 + (b.z - sz) ** 2;
+    return da - db;
+  });
+  for (const t of sortedTrees) {
     speciesBuckets[t.species].push(t);
   }
 

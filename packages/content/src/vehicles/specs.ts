@@ -76,8 +76,8 @@ export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().p
     lateralGrip: 7.4,
     bodyColorHex: "#c9b89e",
     accentColorHex: "#2d3538",
-    spawnPosition: [216.0, 0.0, 304.0],
-    spawnYawRad: -Math.PI * 0.5,
+    spawnPosition: [220.4, 0.0, 307.8],
+    spawnYawRad: 0.08,
     costCredits: 0,
   },
   {

@@ -1181,6 +1181,11 @@ export class NpcAndTrafficSystem {
           agent.trackWidthM = clamp(Math.abs(scratchVecA.x - scratchVecB.x), 1.1, 2.4);
         }
 
+        // Subtle lower-slung sedan/hatch profile matching real campus vehicle proportions
+        if (!/van|delivery/i.test(agent.archetype.url)) {
+          modelWrapper.scale.y *= 0.82;
+        }
+
         // Recompute bounds after orientation normalization & center horizontally while keeping wheels grounded at y = 0
         modelWrapper.updateMatrixWorld(true);
         const bodyBox = new THREE.Box3().setFromObject(modelWrapper);

@@ -1347,6 +1347,8 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
             disposables.push(d);
           }
 
+          const cabProfileScaleY = spec.vehicleClass === "shuttle" ? 0.88 : 0.78;
+          holder.scale.y = cabProfileScaleY;
           holder.position.y = computeChassisGroundOffsetY(spec);
           group.add(holder);
 

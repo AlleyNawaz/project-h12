@@ -156,6 +156,9 @@ export class H12Engine {
   private onHudUpdate: ((snapshot: EngineHudSnapshot) => void) | null = null;
   private playerEntityId = 0;
   private lastSpeedKmh = 0;
+  private lastGrounded = true;
+  private lastPlayerSpeedMs = 0;
+  private lastCrouching = false;
   private nearestLandmarkName = "H-12 Knowledge Commons";
 
   public getLifecycleState(): EngineLifecycleState {
@@ -438,9 +441,6 @@ export class H12Engine {
     }
 
     const physStart = performance.now();
-    let grounded = true;
-    let speedMs = 0;
-    let crouching = false;
 
     if (!this.photoMode && !this.activeDialogue) {
       this.clock.advance(rawDt, (dt) => {
@@ -456,6 +456,9 @@ export class H12Engine {
             inputState.moveRight,
             inputState.handbrake
           );
+          this.lastGrounded = true;
+          this.lastPlayerSpeedMs = 0;
+          this.lastCrouching = false;
         } else {
           this.physics.stepVehicles(dt, null, 0, 0, false);
           const out = this.physics.stepPlayerOnFoot(
@@ -467,9 +470,9 @@ export class H12Engine {
             inputState.jump,
             inputState.crouch
           );
-          grounded = out.grounded;
-          speedMs = out.speedMs;
-          crouching = out.crouching;
+          this.lastGrounded = out.grounded;
+          this.lastPlayerSpeedMs = out.speedMs;
+          this.lastCrouching = out.crouching;
         }
         this.physics.stepSimulation(dt);
         this.ecs.step(dt);
@@ -513,7 +516,7 @@ export class H12Engine {
     const physMs = performance.now() - physStart;
 
     const atm = this.env.step(this.photoMode ? 0 : rawDt);
-    this.syncVisuals(rawDt, atm, speedMs, crouching, grounded);
+    this.syncVisuals(rawDt, atm, this.lastPlayerSpeedMs, this.lastCrouching, this.lastGrounded);
     this.renderer.render(this.scene, this.cameraCtrl.camera);
 
     const frameMs = performance.now() - frameStart;

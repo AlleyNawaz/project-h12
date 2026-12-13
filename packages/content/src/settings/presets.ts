@@ -54,7 +54,7 @@ export const GRAPHICS_PRESETS: Record<Exclude<GraphicsPresetId, "custom">, Graph
     renderScale: 1.0,
     shadowMapSize: 2048,
     drawDistanceM: 760,
-    vegetationDensity: 0.9,
+    vegetationDensity: 0.62,
     pedestrianCount: 24,
     trafficCount: 9,
     antialias: true,
