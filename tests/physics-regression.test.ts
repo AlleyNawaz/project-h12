@@ -59,6 +59,28 @@ describe("PhysicsWorld terrain heightfield & vehicle driving regression", () => 
       expect(veh.position.y).toBeLessThan(groundY + 3.0);
       expect(horizontalTravel).toBeGreaterThan(4.0);
       expect(veh.speedMs).toBeGreaterThan(2.0);
+
+      // Post-step snapshot invariant (ST-07, PH-16, A65): cached transform matches live Rapier body
+      const liveT = veh.body.translation();
+      const liveR = veh.body.rotation();
+      expect(
+        Math.hypot(veh.position.x - liveT.x, veh.position.y - liveT.y, veh.position.z - liveT.z)
+      ).toBeLessThan(1e-5);
+      expect(
+        Math.hypot(
+          veh.quaternion.x - liveR.x,
+          veh.quaternion.y - liveR.y,
+          veh.quaternion.z - liveR.z,
+          veh.quaternion.w - liveR.w
+        )
+      ).toBeLessThan(1e-5);
+
+      // Clean campus driving executes with zero floor guards and zero terrain fallbacks
+      const tel = physics.getVehicleTelemetry("h12-sedan");
+      expect(tel.floorGuardCount).toBe(0);
+      expect(tel.boundaryCorrectionCount).toBe(0);
+      expect(tel.terrainFallbackCount).toBe(0);
+      expect(tel.freeze.suspectedFreeze).toBe(false);
     } finally {
       physics.dispose();
     }
