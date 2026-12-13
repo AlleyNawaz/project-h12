@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { InputManager, type OneShotAction } from "../packages/engine/src/input/InputManager";
+import { DEFAULT_REMAPPABLE_KEY_BINDINGS, sanitizeKeyBindings } from "@h12/content";
+import {
+  applyAnalogDeadzone,
+  DEFAULT_ANALOG_DEADZONE,
+  InputManager,
+  type InputAction,
+  type OneShotAction,
+} from "../packages/engine/src/input/InputManager";
 
 type Listener = (event: unknown) => void;
 
@@ -126,6 +133,7 @@ interface MockKeyboardEvent {
 
 interface MockGamepad {
   axes: number[];
+  buttons?: Array<{ value: number; pressed?: boolean }>;
 }
 
 function makeKeyEvent(
@@ -267,7 +275,7 @@ describe("InputManager focus recovery, edge-triggered actions, and listener life
     // Active gamepad pushing forward before blur
     activeGamepads = [{ axes: [0, -0.9, 0.5, 0] }];
     const activeBeforeBlur = input.sampleAndConsumeLook();
-    expect(activeBeforeBlur.moveForward).toBeCloseTo(0.9, 5);
+    expect(activeBeforeBlur.moveForward).toBeCloseTo(applyAnalogDeadzone(0.9), 5);
     expect(activeBeforeBlur.lookDeltaX).toBeGreaterThan(0);
 
     // Focus loss while gamepad stick stays stuck non-zero
@@ -290,7 +298,7 @@ describe("InputManager focus recovery, edge-triggered actions, and listener life
     // Stick transitions neutral -> active -> movement resumes cleanly
     activeGamepads = [{ axes: [0, -0.75, 0, 0] }];
     const resumedFrame = input.sampleAndConsumeLook();
-    expect(resumedFrame.moveForward).toBeCloseTo(0.75, 5);
+    expect(resumedFrame.moveForward).toBeCloseTo(applyAnalogDeadzone(0.75), 5);
     expect(input.isAwaitingFreshInput()).toBe(false);
 
     // Device disconnect also zeroes active keys and re-arms neutral->active gate
@@ -378,6 +386,7 @@ describe("InputManager focus recovery, edge-triggered actions, and listener life
       ["camera", "KeyV"],
       ["map", "KeyM"],
       ["photo", "KeyP"],
+      ["shuttle", "KeyB"],
       ["recover", "KeyR"],
       ["strike", "KeyJ"],
       ["dodge", "KeyK"],
@@ -781,7 +790,7 @@ describe("InputManager focus recovery, edge-triggered actions, and listener life
     expect(input.sampleAndConsumeLook().moveForward).toBe(0);
     activeGamepads = [{ axes: [0, -0.65, 0, 0] }];
     const resumedGamepad = input.sampleAndConsumeLook();
-    expect(resumedGamepad.moveForward).toBeCloseTo(0.65, 5);
+    expect(resumedGamepad.moveForward).toBeCloseTo(applyAnalogDeadzone(0.65), 5);
     expect(input.isAwaitingFreshInput()).toBe(false);
 
     // Fresh non-repeat keydown works cleanly after clearAllHeldState + blur
@@ -790,6 +799,210 @@ describe("InputManager focus recovery, edge-triggered actions, and listener life
     expect(input.sampleAndConsumeLook().moveForward).toBe(0);
     mockWindow.dispatch("keydown", makeKeyEvent("KeyW", { repeat: false }));
     expect(input.sampleAndConsumeLook().moveForward).toBe(1);
+
+    input.dispose();
+  });
+
+  it("M04-T03: remapping moveForward to KeyI and interact to KeyQ immediately redirects input and ignores old KeyW/KeyE while preserving Arrow fallback", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    let interactCount = 0;
+    let shuttleCount = 0;
+    let vehicleCount = 0;
+    const shuttleAction: InputAction = "shuttle";
+    input.onAction("interact", () => {
+      interactCount += 1;
+    });
+    input.onAction(shuttleAction, () => {
+      shuttleCount += 1;
+    });
+    input.onAction("vehicle", () => {
+      vehicleCount += 1;
+    });
+
+    // Default shuttle key (KeyB) emits "shuttle"
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyB"));
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyB"));
+    expect(shuttleCount).toBe(1);
+
+    // Remap moveForward -> KeyI, interact -> KeyQ, shuttleToggle -> KeyU, vehicleToggle -> KeyG
+    const revBefore = input.getInputRevision();
+    input.setKeyBindings({
+      moveForward: "KeyI",
+      interact: "KeyQ",
+      shuttleToggle: "KeyU",
+      vehicleToggle: "KeyG",
+    });
+    expect(input.getInputRevision()).toBeGreaterThan(revBefore);
+
+    const snapshot = input.getKeyBindings();
+    expect(snapshot.moveForward).toBe("KeyI");
+    expect(snapshot.forward).toBe("KeyI");
+    expect(snapshot.interact).toBe("KeyQ");
+    expect(snapshot.shuttleToggle).toBe("KeyU");
+    expect(snapshot.vehicleToggle).toBe("KeyG");
+    expect(snapshot.vehicle).toBe("KeyG");
+
+    // Mutating returned snapshot must NOT mutate internal bindings
+    snapshot.moveForward = "KeyZ";
+    expect(input.getKeyBindings().moveForward).toBe("KeyI");
+
+    // Old KeyW and KeyE must no longer drive forward movement or emit interact
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW"));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyE"));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyB"));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF"));
+    expect(input.sampleAndConsumeLook().moveForward).toBe(0);
+    expect(interactCount).toBe(0);
+    expect(shuttleCount).toBe(1);
+    expect(vehicleCount).toBe(0);
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyW"));
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyE"));
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyB"));
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyF"));
+
+    // New KeyI drives forward movement and KeyQ/KeyU/KeyG trigger remapped one-shot actions
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyI"));
+    expect(input.sampleAndConsumeLook().moveForward).toBe(1);
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyI"));
+    expect(input.sampleAndConsumeLook().moveForward).toBe(0);
+
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyQ"));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyQ", { repeat: true }));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyU"));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyG"));
+    expect(interactCount).toBe(1);
+    expect(shuttleCount).toBe(2);
+    expect(vehicleCount).toBe(1);
+
+    // Arrow keys remain active as movement fallback after remapping
+    mockWindow.dispatch("keydown", makeKeyEvent("ArrowUp"));
+    expect(input.sampleAndConsumeLook().moveForward).toBe(1);
+    mockWindow.dispatch("keyup", makeKeyEvent("ArrowUp"));
+
+    // Movement conflict guard: swapping or passing duplicate movement keys never leaves duplicates
+    input.setKeyBindings({ moveBackward: "KeyI" });
+    const afterSwap = input.getKeyBindings();
+    expect(afterSwap.moveBackward).toBe("KeyI");
+    expect(afterSwap.moveForward).not.toBe("KeyI");
+    expect(
+      new Set([
+        afterSwap.moveForward,
+        afterSwap.moveBackward,
+        afterSwap.moveLeft,
+        afterSwap.moveRight,
+      ]).size
+    ).toBe(4);
+
+    // Empty / invalid codes are ignored and sanitized safely
+    const sanitized = sanitizeKeyBindings({
+      moveForward: "KeyI",
+      moveBackward: "KeyI",
+      interact: "   ",
+      shuttleToggle: 42,
+    });
+    expect(sanitized.moveForward).toBe("KeyI");
+    expect(sanitized.moveBackward).not.toBe("KeyI");
+    expect(sanitized.interact).toBe(DEFAULT_REMAPPABLE_KEY_BINDINGS.interact);
+    expect(sanitized.shuttleToggle).toBe(DEFAULT_REMAPPABLE_KEY_BINDINGS.shuttleToggle);
+
+    input.dispose();
+  });
+
+  it("M04-T04: applyAnalogDeadzone zeroes drift within [-0.16, 0.16], handles NaN/Infinity safely, and rescales smoothly to +-1", () => {
+    expect(DEFAULT_ANALOG_DEADZONE).toBe(0.16);
+
+    // Drift inside [-0.16, 0.16] settles strictly at +0 (never -0)
+    for (const drift of [0, -0, 0.01, -0.05, 0.1599, -0.1599, 0.16, -0.16]) {
+      const out = applyAnalogDeadzone(drift);
+      expect(Object.is(out, 0)).toBe(true);
+    }
+
+    // NaN and +-Infinity clamp strictly to 0
+    for (const nonFinite of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const out = applyAnalogDeadzone(nonFinite);
+      expect(Object.is(out, 0)).toBe(true);
+    }
+
+    // Smooth linear rescaling across [deadzone, 1] and clamping beyond +-1
+    expect(applyAnalogDeadzone(0.58)).toBeCloseTo(0.5, 6);
+    expect(applyAnalogDeadzone(-0.58)).toBeCloseTo(-0.5, 6);
+    expect(applyAnalogDeadzone(1)).toBe(1);
+    expect(applyAnalogDeadzone(-1)).toBe(-1);
+    expect(applyAnalogDeadzone(1.8)).toBe(1);
+    expect(applyAnalogDeadzone(-2.4)).toBe(-1);
+
+    // Edge deadzone parameters remain finite and safe
+    expect(Object.is(applyAnalogDeadzone(0.5, 1), 0)).toBe(true);
+    expect(Object.is(applyAnalogDeadzone(0.5, 1.5), 0)).toBe(true);
+    expect(applyAnalogDeadzone(0.5, 0)).toBe(0.5);
+
+    // Live InputManager gamepad stick & trigger sampling eliminates drift and non-finite spikes
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    activeGamepads = [
+      {
+        axes: [0.15, -0.16, -0.12, 0.16],
+        buttons: [
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0.14 },
+          { value: 0.16 },
+        ],
+      },
+    ];
+    const driftSample = input.sampleAndConsumeLook();
+    expect(driftSample.moveForward).toBe(0);
+    expect(driftSample.moveRight).toBe(0);
+    expect(driftSample.lookDeltaX).toBe(0);
+    expect(driftSample.lookDeltaY).toBe(0);
+
+    // Non-finite gamepad values settle strictly at 0
+    activeGamepads = [
+      {
+        axes: [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN],
+        buttons: [
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: Number.NaN },
+          { value: Number.POSITIVE_INFINITY },
+        ],
+      },
+    ];
+    const nanSample = input.sampleAndConsumeLook();
+    expect(nanSample.moveForward).toBe(0);
+    expect(nanSample.moveRight).toBe(0);
+    expect(nanSample.lookDeltaX).toBe(0);
+    expect(nanSample.lookDeltaY).toBe(0);
+
+    // Active RT trigger (buttons[7]) drives smooth forward acceleration outside deadzone
+    activeGamepads = [
+      {
+        axes: [0, 0, 0, 0],
+        buttons: [
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0 },
+          { value: 0.1 },
+          { value: 0.58 },
+        ],
+      },
+    ];
+    const triggerSample = input.sampleAndConsumeLook();
+    expect(triggerSample.moveForward).toBeCloseTo(0.5, 5);
 
     input.dispose();
   });

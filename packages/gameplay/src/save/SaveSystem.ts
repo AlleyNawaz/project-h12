@@ -1,11 +1,18 @@
 import { z } from "zod";
 import {
+  AccessibilitySettingsSchema,
+  AudioSettingsSchema,
   DEFAULT_ACCESSIBILITY_SETTINGS,
   DEFAULT_AUDIO_SETTINGS,
   DEFAULT_KEY_BINDINGS,
+  DEFAULT_REMAPPABLE_KEY_BINDINGS,
   GRAPHICS_PRESETS,
   GraphicsSettingsSchema,
+  REMAPPABLE_ACTIONS,
   sanitizeGraphicsSettings,
+  sanitizeKeyBindings,
+  toLegacyKeyBindings,
+  type RemappableKeyBindings,
 } from "@h12/content";
 import { WeatherPresetSchema } from "../environment/EnvironmentSimulation";
 
@@ -91,23 +98,21 @@ export const SavePayloadSchema = z.object({
   }),
   settings: z.object({
     graphics: GraphicsSettingsSchema,
-    audio: z.object({
-      muted: z.boolean(),
-      masterVolume: z.number().finite().min(0).max(1),
-      ambienceVolume: z.number().finite().min(0).max(1),
-      sfxVolume: z.number().finite().min(0).max(1),
-      musicVolume: z.number().finite().min(0).max(1),
-    }),
-    accessibility: z.object({
-      subtitles: z.boolean(),
-      highContrastHud: z.boolean(),
-      reducedMotion: z.boolean(),
-      uiScale: z.number().finite().min(0.85).max(1.35),
-      mouseSensitivity: z.number().finite().min(0.3).max(2.5),
-      invertY: z.boolean(),
-    }),
+    audio: AudioSettingsSchema,
+    accessibility: AccessibilitySettingsSchema,
     keyBindings: z.record(z.string(), z.string()),
   }),
+  activities: z
+    .object({
+      completedIds: z.array(z.string()),
+      grantedRewardIds: z.array(z.string()),
+    })
+    .optional(),
+  shuttle: z
+    .object({
+      lastStopId: z.string().nullable(),
+    })
+    .optional(),
 });
 
 export type SavePayload = z.infer<typeof SavePayloadSchema>;
@@ -183,6 +188,240 @@ function clampFiniteIfNeeded(
     return clamped;
   }
   return value;
+}
+
+function areRemappableBindingsEqual(
+  raw: Record<string, unknown>,
+  sanitized: RemappableKeyBindings
+): boolean {
+  for (const action of REMAPPABLE_ACTIONS) {
+    if (raw[action] !== sanitized[action]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const REMAPPABLE_ONLY_ACTION_KEYS = [
+  "moveForward",
+  "moveBackward",
+  "moveLeft",
+  "moveRight",
+  "vehicleToggle",
+  "cameraToggle",
+  "mapToggle",
+  "photoToggle",
+  "shuttleToggle",
+] as const;
+
+function hasAnyRemappableOnlyKey(raw: Record<string, unknown>): boolean {
+  for (const action of REMAPPABLE_ONLY_ACTION_KEYS) {
+    if (action in raw) return true;
+  }
+  return false;
+}
+
+function normalizeLegacyKeyBindingsField(
+  rawKeyBindings: unknown,
+  resolvedRemappable: RemappableKeyBindings,
+  warnings: string[]
+): { value: unknown; changed: boolean } {
+  if (rawKeyBindings === undefined) {
+    warnings.push("Backfilled missing settings.keyBindings with defaults.");
+    return {
+      value: { ...toLegacyKeyBindings(resolvedRemappable) },
+      changed: true,
+    };
+  }
+  if (!isRecord(rawKeyBindings)) {
+    return { value: rawKeyBindings, changed: false };
+  }
+
+  for (const val of Object.values(rawKeyBindings)) {
+    if (typeof val !== "string") {
+      return { value: rawKeyBindings, changed: false };
+    }
+  }
+
+  if (hasAnyRemappableOnlyKey(rawKeyBindings)) {
+    return { value: rawKeyBindings, changed: false };
+  }
+
+  let missingAnyCanonical = false;
+  const legacyDefaults = toLegacyKeyBindings(resolvedRemappable);
+  const merged: Record<string, string> = {};
+  for (const [key, val] of Object.entries(rawKeyBindings)) {
+    merged[key] = val as string;
+  }
+  for (const [key, fallbackCode] of Object.entries(legacyDefaults)) {
+    if (!(key in merged) || merged[key]?.trim().length === 0) {
+      merged[key] = fallbackCode;
+      missingAnyCanonical = true;
+    }
+  }
+  if (missingAnyCanonical) {
+    warnings.push("Backfilled missing legacy keys in settings.keyBindings with defaults.");
+    return { value: merged, changed: true };
+  }
+  return { value: rawKeyBindings, changed: false };
+}
+
+function normalizeAudioForMigration(
+  rawAudio: unknown,
+  clampLegacyRanges: boolean,
+  warnings: string[]
+): { value: unknown; changed: boolean } {
+  if (!isRecord(rawAudio)) {
+    return { value: rawAudio, changed: false };
+  }
+
+  const next: Record<string, unknown> = { ...rawAudio };
+  let changed = false;
+
+  if (clampLegacyRanges) {
+    for (const field of [
+      "masterVolume",
+      "ambienceVolume",
+      "sfxVolume",
+      "musicVolume",
+    ] as const) {
+      const clamped = clampFiniteIfNeeded(
+        rawAudio[field],
+        0,
+        1,
+        `settings.audio.${field}`,
+        warnings
+      );
+      if (clamped !== rawAudio[field]) {
+        next[field] = clamped;
+        changed = true;
+      }
+    }
+    if (rawAudio.speechVolume !== undefined) {
+      const clampedSpeech = clampFiniteIfNeeded(
+        rawAudio.speechVolume,
+        0,
+        1,
+        "settings.audio.speechVolume",
+        warnings
+      );
+      if (clampedSpeech !== rawAudio.speechVolume) {
+        next.speechVolume = clampedSpeech;
+        changed = true;
+      }
+    }
+  }
+
+  if (rawAudio.speechVolume === undefined) {
+    next.speechVolume = DEFAULT_AUDIO_SETTINGS.speechVolume;
+    changed = true;
+    warnings.push(
+      `Backfilled missing settings.audio.speechVolume to default (${DEFAULT_AUDIO_SETTINGS.speechVolume}).`
+    );
+  }
+
+  return { value: changed ? next : rawAudio, changed };
+}
+
+function normalizeAccessibilityForMigration(
+  rawAccessibility: unknown,
+  rawSettingsKeyBindings: unknown,
+  clampLegacyRanges: boolean,
+  warnings: string[]
+): { value: unknown; changed: boolean; resolvedRemappable: RemappableKeyBindings } {
+  const fallbackRemappable = sanitizeKeyBindings(
+    isRecord(rawSettingsKeyBindings) ? rawSettingsKeyBindings : undefined
+  );
+
+  if (!isRecord(rawAccessibility)) {
+    return {
+      value: rawAccessibility,
+      changed: false,
+      resolvedRemappable: fallbackRemappable,
+    };
+  }
+
+  const next: Record<string, unknown> = { ...rawAccessibility };
+  let changed = false;
+
+  if (clampLegacyRanges) {
+    const clampedUiScale = clampFiniteIfNeeded(
+      rawAccessibility.uiScale,
+      0.85,
+      1.35,
+      "settings.accessibility.uiScale",
+      warnings
+    );
+    if (clampedUiScale !== rawAccessibility.uiScale) {
+      next.uiScale = clampedUiScale;
+      changed = true;
+    }
+
+    const clampedSens = clampFiniteIfNeeded(
+      rawAccessibility.mouseSensitivity,
+      0.3,
+      2.5,
+      "settings.accessibility.mouseSensitivity",
+      warnings
+    );
+    if (clampedSens !== rawAccessibility.mouseSensitivity) {
+      next.mouseSensitivity = clampedSens;
+      changed = true;
+    }
+
+    if (rawAccessibility.subtitleScale !== undefined) {
+      const clampedSubScale = clampFiniteIfNeeded(
+        rawAccessibility.subtitleScale,
+        0.85,
+        1.6,
+        "settings.accessibility.subtitleScale",
+        warnings
+      );
+      if (clampedSubScale !== rawAccessibility.subtitleScale) {
+        next.subtitleScale = clampedSubScale;
+        changed = true;
+      }
+    }
+  }
+
+  if (rawAccessibility.reducedMotion === undefined) {
+    next.reducedMotion = DEFAULT_ACCESSIBILITY_SETTINGS.reducedMotion;
+    changed = true;
+    warnings.push(
+      `Backfilled missing settings.accessibility.reducedMotion to default (${String(DEFAULT_ACCESSIBILITY_SETTINGS.reducedMotion)}).`
+    );
+  }
+
+  if (rawAccessibility.subtitleScale === undefined) {
+    next.subtitleScale = DEFAULT_ACCESSIBILITY_SETTINGS.subtitleScale;
+    changed = true;
+    warnings.push(
+      `Backfilled missing settings.accessibility.subtitleScale to default (${DEFAULT_ACCESSIBILITY_SETTINGS.subtitleScale}).`
+    );
+  }
+
+  let resolvedRemappable = fallbackRemappable;
+  if (rawAccessibility.keyBindings === undefined) {
+    next.keyBindings = fallbackRemappable;
+    changed = true;
+    warnings.push("Backfilled missing settings.accessibility.keyBindings with defaults.");
+  } else if (isRecord(rawAccessibility.keyBindings)) {
+    const sanitized = sanitizeKeyBindings(rawAccessibility.keyBindings);
+    resolvedRemappable = sanitized;
+    if (!areRemappableBindingsEqual(rawAccessibility.keyBindings, sanitized)) {
+      next.keyBindings = sanitized;
+      changed = true;
+      warnings.push(
+        "Sanitized partial or conflicting settings.accessibility.keyBindings to safe defaults."
+      );
+    }
+  }
+
+  return {
+    value: changed ? next : rawAccessibility,
+    changed,
+    resolvedRemappable,
+  };
 }
 
 function formatZodError(error: z.ZodError): string {
@@ -268,9 +507,6 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
     const rawPlayer = isRecord(raw.player) ? raw.player : undefined;
     const rawEnv = isRecord(raw.environment) ? raw.environment : undefined;
     const rawSettings = isRecord(raw.settings) ? raw.settings : undefined;
-    const rawAudio = rawSettings && isRecord(rawSettings.audio) ? rawSettings.audio : undefined;
-    const rawAccessibility =
-      rawSettings && isRecord(rawSettings.accessibility) ? rawSettings.accessibility : undefined;
     const rawGraphics =
       rawSettings && "graphics" in rawSettings ? rawSettings.graphics : undefined;
 
@@ -278,6 +514,26 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
     if (sanitizedV1Graphics && sanitizedV1Graphics.warnings.length > 0) {
       warnings.push(...sanitizedV1Graphics.warnings);
     }
+
+    const normalizedV1Audio = rawSettings
+      ? normalizeAudioForMigration(rawSettings.audio, true, warnings)
+      : null;
+    const normalizedV1Accessibility = rawSettings
+      ? normalizeAccessibilityForMigration(
+          rawSettings.accessibility,
+          rawSettings.keyBindings,
+          true,
+          warnings
+        )
+      : null;
+    const normalizedV1KeyBindings =
+      rawSettings && normalizedV1Accessibility
+        ? normalizeLegacyKeyBindingsField(
+            rawSettings.keyBindings,
+            normalizedV1Accessibility.resolvedRemappable,
+            warnings
+          )
+        : null;
 
     const inVehicleId =
       rawPlayer && typeof rawPlayer.inVehicleId === "string" && rawPlayer.inVehicleId.length > 0
@@ -336,58 +592,13 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
         ? {
             ...rawSettings,
             graphics: sanitizedV1Graphics ? sanitizedV1Graphics.settings : rawSettings.graphics,
-            audio: rawAudio
-              ? {
-                  ...rawAudio,
-                  masterVolume: clampFiniteIfNeeded(
-                    rawAudio.masterVolume,
-                    0,
-                    1,
-                    "settings.audio.masterVolume",
-                    warnings
-                  ),
-                  ambienceVolume: clampFiniteIfNeeded(
-                    rawAudio.ambienceVolume,
-                    0,
-                    1,
-                    "settings.audio.ambienceVolume",
-                    warnings
-                  ),
-                  sfxVolume: clampFiniteIfNeeded(
-                    rawAudio.sfxVolume,
-                    0,
-                    1,
-                    "settings.audio.sfxVolume",
-                    warnings
-                  ),
-                  musicVolume: clampFiniteIfNeeded(
-                    rawAudio.musicVolume,
-                    0,
-                    1,
-                    "settings.audio.musicVolume",
-                    warnings
-                  ),
-                }
-              : rawSettings.audio,
-            accessibility: rawAccessibility
-              ? {
-                  ...rawAccessibility,
-                  uiScale: clampFiniteIfNeeded(
-                    rawAccessibility.uiScale,
-                    0.85,
-                    1.35,
-                    "settings.accessibility.uiScale",
-                    warnings
-                  ),
-                  mouseSensitivity: clampFiniteIfNeeded(
-                    rawAccessibility.mouseSensitivity,
-                    0.3,
-                    2.5,
-                    "settings.accessibility.mouseSensitivity",
-                    warnings
-                  ),
-                }
+            audio: normalizedV1Audio ? normalizedV1Audio.value : rawSettings.audio,
+            accessibility: normalizedV1Accessibility
+              ? normalizedV1Accessibility.value
               : rawSettings.accessibility,
+            keyBindings: normalizedV1KeyBindings
+              ? normalizedV1KeyBindings.value
+              : rawSettings.keyBindings,
           }
         : raw.settings,
     };
@@ -409,18 +620,44 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
   }
 
   // Current version (schemaVersion === SAVE_SCHEMA_VERSION)
-  // Sanitize graphics settings even on v2 payloads so legacy/corrupt pedestrianCount: 0,
-  // non-finite values, or missing graphics fields never erase focal NPCs or brick a save.
+  // Sanitize graphics settings and backfill backwards-compatible settings fields even on v2
+  // payloads so legacy/corrupt saves never erase focal NPCs, lose progress, or brick a save.
   let v2Candidate: Record<string, unknown> = raw;
   if (isRecord(raw.settings)) {
     const sanitizedV2Graphics = sanitizeGraphicsSettings(raw.settings.graphics);
     if (sanitizedV2Graphics.migrated) {
       warnings.push(...sanitizedV2Graphics.warnings);
+    }
+
+    const normalizedV2Audio = normalizeAudioForMigration(raw.settings.audio, false, warnings);
+    const normalizedV2Accessibility = normalizeAccessibilityForMigration(
+      raw.settings.accessibility,
+      raw.settings.keyBindings,
+      false,
+      warnings
+    );
+    const normalizedV2KeyBindings = normalizeLegacyKeyBindingsField(
+      raw.settings.keyBindings,
+      normalizedV2Accessibility.resolvedRemappable,
+      warnings
+    );
+
+    if (
+      sanitizedV2Graphics.migrated ||
+      normalizedV2Audio.changed ||
+      normalizedV2Accessibility.changed ||
+      normalizedV2KeyBindings.changed
+    ) {
       v2Candidate = {
         ...raw,
         settings: {
           ...raw.settings,
-          graphics: sanitizedV2Graphics.settings,
+          graphics: sanitizedV2Graphics.migrated
+            ? sanitizedV2Graphics.settings
+            : raw.settings.graphics,
+          audio: normalizedV2Audio.value,
+          accessibility: normalizedV2Accessibility.value,
+          keyBindings: normalizedV2KeyBindings.value,
         },
       };
     }
@@ -503,7 +740,10 @@ export function createDefaultSettings(): SavePayload["settings"] {
   return {
     graphics: { ...GRAPHICS_PRESETS.high },
     audio: { ...DEFAULT_AUDIO_SETTINGS },
-    accessibility: { ...DEFAULT_ACCESSIBILITY_SETTINGS },
+    accessibility: {
+      ...DEFAULT_ACCESSIBILITY_SETTINGS,
+      keyBindings: { ...DEFAULT_REMAPPABLE_KEY_BINDINGS },
+    },
     keyBindings: { ...DEFAULT_KEY_BINDINGS },
   };
 }

@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  AccessibilitySettingsSchema,
+  AudioSettingsSchema,
+  DEFAULT_KEY_BINDINGS,
+  DEFAULT_REMAPPABLE_KEY_BINDINGS,
   GRAPHICS_PRESETS,
+  KeyBindingsSchema,
   MIN_FOCAL_PEDESTRIAN_COUNT,
   MIN_FOCAL_TRAFFIC_COUNT,
+  RemappableActionSchema,
   sanitizeGraphicsSettings,
+  sanitizeKeyBindings,
 } from "@h12/content";
 import {
   AtomicSlotStorage,
@@ -31,6 +38,8 @@ function makeBaseV2Payload(overrides?: {
   missions?: Partial<SavePayload["missions"]>;
   environment?: Partial<SavePayload["environment"]>;
   settings?: Partial<SavePayload["settings"]>;
+  activities?: SavePayload["activities"];
+  shuttle?: SavePayload["shuttle"];
   schemaVersion?: number;
 }): SavePayload {
   const defaultSettings = createDefaultSettings();
@@ -75,9 +84,18 @@ function makeBaseV2Payload(overrides?: {
     settings: {
       graphics: { ...defaultSettings.graphics, ...overrides?.settings?.graphics },
       audio: { ...defaultSettings.audio, ...overrides?.settings?.audio },
-      accessibility: { ...defaultSettings.accessibility, ...overrides?.settings?.accessibility },
+      accessibility: {
+        ...defaultSettings.accessibility,
+        ...overrides?.settings?.accessibility,
+        keyBindings: {
+          ...defaultSettings.accessibility.keyBindings,
+          ...overrides?.settings?.accessibility?.keyBindings,
+        },
+      },
       keyBindings: { ...defaultSettings.keyBindings, ...overrides?.settings?.keyBindings },
     },
+    ...(overrides?.activities !== undefined ? { activities: overrides.activities } : {}),
+    ...(overrides?.shuttle !== undefined ? { shuttle: overrides.shuttle } : {}),
   };
 }
 
@@ -865,5 +883,251 @@ describe("SaveSystem v2 occupancy policy, safety guards, migration, and atomic r
         g.indexedDB = previousIndexedDb;
       }
     }
+  });
+
+  it("M04-T03 / M38-T03 / M39-T04 / M40: persists custom keyBindings, accessibility, speechVolume, activities, and shuttle across save round-trip", () => {
+    // 1. Default settings populate new accessibility, audio, and keybinding defaults cleanly
+    const defaults = createDefaultSettings();
+    expect(defaults.audio.speechVolume).toBe(0.85);
+    expect(defaults.accessibility.reducedMotion).toBe(false);
+    expect(defaults.accessibility.subtitleScale).toBe(1.0);
+    expect(defaults.accessibility.keyBindings).toEqual(DEFAULT_REMAPPABLE_KEY_BINDINGS);
+    expect(defaults.keyBindings).toEqual(DEFAULT_KEY_BINDINGS);
+
+    // 2. Content schemas validate and backfill defaults backwards-compatibly
+    expect(RemappableActionSchema.safeParse("shuttleToggle").success).toBe(true);
+    expect(RemappableActionSchema.safeParse("unknownAction").success).toBe(false);
+    expect(KeyBindingsSchema.parse({ moveForward: "KeyI" }).moveForward).toBe("KeyI");
+    expect(KeyBindingsSchema.parse({ moveForward: "KeyI" }).shuttleToggle).toBe("KeyB");
+    expect(
+      AudioSettingsSchema.parse({
+        muted: false,
+        masterVolume: 0.7,
+        ambienceVolume: 0.5,
+        sfxVolume: 0.8,
+        musicVolume: 0.3,
+      }).speechVolume
+    ).toBe(0.85);
+    const parsedAcc = AccessibilitySettingsSchema.parse({
+      subtitles: true,
+      highContrastHud: false,
+      uiScale: 1.0,
+      mouseSensitivity: 1.0,
+      invertY: false,
+    });
+    expect(parsedAcc.reducedMotion).toBe(false);
+    expect(parsedAcc.subtitleScale).toBe(1.0);
+    expect(parsedAcc.keyBindings).toEqual(DEFAULT_REMAPPABLE_KEY_BINDINGS);
+
+    // 3. sanitizeKeyBindings rejects empty/invalid entries and prevents duplicate movement keys
+    const sanitized = sanitizeKeyBindings({
+      moveForward: "KeyS",
+      moveBackward: "KeyS",
+      moveLeft: "",
+      moveRight: "KeyL",
+      interact: "  KeyQ  ",
+      shuttleToggle: null,
+    });
+    expect(sanitized.moveForward).toBe("KeyS");
+    expect(sanitized.moveBackward).not.toBe("KeyS");
+    expect(sanitized.moveLeft).toBe("KeyA");
+    expect(sanitized.moveRight).toBe("KeyL");
+    expect(sanitized.interact).toBe("KeyQ");
+    expect(sanitized.shuttleToggle).toBe("KeyB");
+    expect(
+      new Set([
+        sanitized.moveForward,
+        sanitized.moveBackward,
+        sanitized.moveLeft,
+        sanitized.moveRight,
+      ]).size
+    ).toBe(4);
+
+    // 4. Full round-trip via createSaveEnvelope -> parseAndVerifySave preserves all new fields
+    const customPayload = makeBaseV2Payload({
+      settings: {
+        audio: {
+          ...defaults.audio,
+          speechVolume: 0.6,
+        },
+        accessibility: {
+          ...defaults.accessibility,
+          reducedMotion: true,
+          subtitleScale: 1.35,
+          keyBindings: {
+            ...DEFAULT_REMAPPABLE_KEY_BINDINGS,
+            moveForward: "KeyI",
+            interact: "KeyQ",
+            shuttleToggle: "KeyU",
+          },
+        },
+        keyBindings: {
+          ...DEFAULT_KEY_BINDINGS,
+          forward: "KeyI",
+          interact: "KeyQ",
+        },
+      },
+      activities: {
+        completedIds: ["act_library_sprint", "act_concordia_photo"],
+        grantedRewardIds: ["reward_library_pin"],
+      },
+      shuttle: {
+        lastStopId: "stop_c1_plaza",
+      },
+    });
+
+    const envelope = createSaveEnvelope(customPayload);
+    const roundTrip = parseAndVerifySave(JSON.stringify(envelope));
+    expect(roundTrip.ok).toBe(true);
+    if (!roundTrip.ok) return;
+
+    expect(roundTrip.warnings).toEqual([]);
+    expect(roundTrip.payload.settings.audio.speechVolume).toBe(0.6);
+    expect(roundTrip.payload.settings.accessibility.reducedMotion).toBe(true);
+    expect(roundTrip.payload.settings.accessibility.subtitleScale).toBe(1.35);
+    expect(roundTrip.payload.settings.accessibility.keyBindings.moveForward).toBe("KeyI");
+    expect(roundTrip.payload.settings.accessibility.keyBindings.interact).toBe("KeyQ");
+    expect(roundTrip.payload.settings.accessibility.keyBindings.shuttleToggle).toBe("KeyU");
+    expect(roundTrip.payload.settings.keyBindings.forward).toBe("KeyI");
+    expect(roundTrip.payload.settings.keyBindings.interact).toBe("KeyQ");
+    expect(roundTrip.payload.activities).toEqual({
+      completedIds: ["act_library_sprint", "act_concordia_photo"],
+      grantedRewardIds: ["reward_library_pin"],
+    });
+    expect(roundTrip.payload.shuttle).toEqual({ lastStopId: "stop_c1_plaza" });
+
+    // Non-finite speechVolume and subtitleScale are rejected cleanly without throwing
+    const badSpeech = makeBaseV2Payload();
+    badSpeech.settings.audio.speechVolume = Number.NaN;
+    expect(migrateSavePayload(badSpeech).ok).toBe(false);
+
+    const badSubScale = makeBaseV2Payload();
+    badSubScale.settings.accessibility.subtitleScale = Number.POSITIVE_INFINITY;
+    expect(migrateSavePayload(badSubScale).ok).toBe(false);
+  });
+
+  it("M40: migrates legacy v1 and v2 saves missing keyBindings, reducedMotion, subtitleScale, and speechVolume cleanly without data loss", async () => {
+    // 1. Legacy v1 save missing keyBindings, reducedMotion, subtitleScale, speechVolume, activities, shuttle
+    const legacyV1 = makeLegacyV1Payload("h12-sedan");
+    const v1Settings = legacyV1.settings as Record<string, unknown>;
+    delete (v1Settings.accessibility as Record<string, unknown>).reducedMotion;
+    delete (v1Settings.accessibility as Record<string, unknown>).subtitleScale;
+    delete (v1Settings.accessibility as Record<string, unknown>).keyBindings;
+    delete (v1Settings.audio as Record<string, unknown>).speechVolume;
+    delete v1Settings.keyBindings;
+
+    const rawLegacyV1 = JSON.stringify({
+      payload: legacyV1,
+      checksum: computeSaveChecksum(legacyV1),
+    });
+    const migratedV1 = parseAndVerifySave(rawLegacyV1);
+    expect(migratedV1.ok).toBe(true);
+    if (!migratedV1.ok) return;
+
+    expect(migratedV1.migratedFromVersion).toBe(1);
+    expect(migratedV1.payload.progression.credits).toBe(640);
+    expect(migratedV1.payload.missions.completedMissionIds).toEqual([
+      "m01_orientation",
+      "m02_circuit_blueprint",
+    ]);
+    expect(migratedV1.payload.settings.audio.speechVolume).toBe(0.85);
+    expect(migratedV1.payload.settings.accessibility.reducedMotion).toBe(false);
+    expect(migratedV1.payload.settings.accessibility.subtitleScale).toBe(1.0);
+    expect(migratedV1.payload.settings.accessibility.keyBindings).toEqual(
+      DEFAULT_REMAPPABLE_KEY_BINDINGS
+    );
+    expect(migratedV1.payload.settings.keyBindings).toEqual(DEFAULT_KEY_BINDINGS);
+    expect(migratedV1.payload.activities).toBeUndefined();
+    expect(migratedV1.payload.shuttle).toBeUndefined();
+
+    // 2. Legacy v1 save with custom legacy keyBindings carries custom keys into accessibility.keyBindings
+    const legacyV1CustomKb = makeLegacyV1Payload(null);
+    const v1CustomRes = parseAndVerifySave(
+      JSON.stringify({
+        payload: legacyV1CustomKb,
+        checksum: computeSaveChecksum(legacyV1CustomKb),
+      })
+    );
+    expect(v1CustomRes.ok).toBe(true);
+    if (!v1CustomRes.ok) return;
+    expect(v1CustomRes.payload.settings.keyBindings.vehicle).toBe("KeyG");
+    expect(v1CustomRes.payload.settings.accessibility.keyBindings.vehicleToggle).toBe("KeyG");
+    expect(v1CustomRes.payload.settings.accessibility.keyBindings.shuttleToggle).toBe("KeyB");
+
+    // 3. Legacy v2 save (pre-update format) backfills missing settings fields & preserves __pre_migration_backup
+    const legacyV2: Record<string, unknown> = {
+      ...makeBaseV2Payload({ progression: { credits: 910 } }),
+      settings: {
+        graphics: { ...GRAPHICS_PRESETS.high },
+        audio: {
+          muted: false,
+          masterVolume: 0.7,
+          ambienceVolume: 0.6,
+          sfxVolume: 0.8,
+          musicVolume: 0.35,
+        },
+        accessibility: {
+          subtitles: true,
+          highContrastHud: true,
+          uiScale: 1.1,
+          mouseSensitivity: 1.25,
+          invertY: false,
+        },
+      },
+    };
+    const rawLegacyV2 = JSON.stringify({
+      payload: legacyV2,
+      checksum: computeSaveChecksum(legacyV2),
+    });
+
+    const { backing, store } = createInMemoryKvStore();
+    backing.set("slot_v2_legacy_settings", rawLegacyV2);
+    const storage = new AtomicSlotStorage(store);
+    const loadedV2 = await storage.loadWithDetails("slot_v2_legacy_settings");
+
+    expect(loadedV2.payload).not.toBeNull();
+    expect(loadedV2.payload?.progression.credits).toBe(910);
+    expect(loadedV2.payload?.settings.audio.masterVolume).toBe(0.7);
+    expect(loadedV2.payload?.settings.audio.speechVolume).toBe(0.85);
+    expect(loadedV2.payload?.settings.accessibility.highContrastHud).toBe(true);
+    expect(loadedV2.payload?.settings.accessibility.reducedMotion).toBe(false);
+    expect(loadedV2.payload?.settings.accessibility.subtitleScale).toBe(1.0);
+    expect(loadedV2.payload?.settings.accessibility.keyBindings).toEqual(
+      DEFAULT_REMAPPABLE_KEY_BINDINGS
+    );
+    expect(loadedV2.payload?.settings.keyBindings).toEqual(DEFAULT_KEY_BINDINGS);
+    expect(backing.get(getPreMigrationBackupKey("slot_v2_legacy_settings"))).toBe(rawLegacyV2);
+
+    // 4. Partial legacy keyBindings with only { interact: "KeyQ" } backfills missing movement & action defaults
+    const partialKbV2: Record<string, unknown> = {
+      ...makeBaseV2Payload(),
+      settings: {
+        ...makeBaseV2Payload().settings,
+        accessibility: {
+          subtitles: true,
+          highContrastHud: false,
+          reducedMotion: false,
+          uiScale: 1.0,
+          mouseSensitivity: 1.0,
+          invertY: false,
+        },
+        keyBindings: {
+          interact: "KeyQ",
+        },
+      },
+    };
+    const partialKbRes = parseAndVerifySave(
+      JSON.stringify({
+        payload: partialKbV2,
+        checksum: computeSaveChecksum(partialKbV2),
+      })
+    );
+    expect(partialKbRes.ok).toBe(true);
+    if (!partialKbRes.ok) return;
+    expect(partialKbRes.payload.settings.keyBindings.interact).toBe("KeyQ");
+    expect(partialKbRes.payload.settings.keyBindings.forward).toBe(DEFAULT_KEY_BINDINGS.forward);
+    expect(partialKbRes.payload.settings.accessibility.keyBindings.interact).toBe("KeyQ");
+    expect(partialKbRes.payload.settings.accessibility.keyBindings.moveForward).toBe("KeyW");
+    expect(partialKbRes.payload.settings.accessibility.keyBindings.shuttleToggle).toBe("KeyB");
   });
 });
