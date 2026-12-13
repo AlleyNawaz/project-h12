@@ -8,7 +8,12 @@ vi.mock("next/link", () => ({
 import {
   DEFAULT_AUDIO_SETTINGS,
   DEFAULT_KEY_BINDINGS,
+  DEFAULT_REMAPPABLE_KEY_BINDINGS,
   GRAPHICS_PRESETS,
+  REMAPPABLE_ACTIONS,
+  UNVERIFIED_LOCATION_LABEL,
+  VERIFIED_CAMPUS_LANDMARKS,
+  worldToMapNorm,
   type AudioSettings,
   type GraphicsPresetId,
 } from "@h12/content";
@@ -18,11 +23,18 @@ import {
   type FootstepSurface,
 } from "../packages/engine/src/audio/SpatialAudioEngine";
 import {
+  filterMapLandmarksByCategory,
   findDuplicateKeyBindingActions,
   GameHud,
+  getVerifiedDirectoryEntries,
   GRAPHICS_PRESET_TRADEOFFS,
+  layoutMapLabels,
+  MAP_POI_FILTER_OPTIONS,
+  Minimap,
   PauseDrawer,
+  REMAPPABLE_ACTION_LABELS,
   resolveKeyBindingChange,
+  resolveRemappableKeyBindingChange,
 } from "../packages/ui/src/index";
 import {
   classifyLaunchError,
@@ -692,5 +704,232 @@ describe("HUD & PauseDrawer UX Contracts (UX-02, UX-04, UX-05, UX-12, MI-10)", (
 
     const doneSteps = computeReadinessChecklist(1.0, "Ready");
     expect(doneSteps.every((s) => s.status === "done")).toBe(true);
+  });
+});
+
+describe("Wave 2 Shared-Dataset Campus Map, Shuttle HUD & Accessibility Remapper (M04-T03, M13, M28-T04, M31, M37, M38, M39-T04)", () => {
+  it("places map labels deterministically by (priority asc, id asc) with zero AABB overlap and reveals clustered labels on zoom (M13-T03)", () => {
+    expect(typeof Minimap).toBe("function");
+
+    const clustered = [
+      { id: "lm_c", text: "Library Cafe", x: 108, y: 100, priority: 2 },
+      { id: "lm_b", text: "Central Library", x: 100, y: 100, priority: 1 },
+      { id: "lm_a", text: "SEECS Hall", x: 100, y: 100, priority: 1 },
+      { id: "lm_d", text: "Sports Complex", x: 155, y: 100, priority: 2 },
+      { id: "lm_far", text: "SNS Block", x: 300, y: 240, priority: 3 },
+      { id: "lm_bad", text: "Invalid Coord", x: Number.NaN, y: 50, priority: 1 },
+      { id: "lm_empty", text: "   ", x: 20, y: 20, priority: 1 },
+    ];
+
+    // Determinism across reversed input order
+    const placed1xA = layoutMapLabels(clustered, 1.0);
+    const placed1xB = layoutMapLabels([...clustered].reverse(), 1.0);
+    expect(placed1xA).toEqual(placed1xB);
+
+    // At 1x zoom, priority 1 + lexicographically earlier id ("lm_a") beats tied "lm_b" and overlapping "lm_c"/"lm_d"
+    const ids1x = placed1xA.map((p) => p.id);
+    expect(ids1x).toContain("lm_a");
+    expect(ids1x).not.toContain("lm_b");
+    expect(ids1x).not.toContain("lm_c");
+    expect(ids1x).toContain("lm_far");
+    expect(ids1x).not.toContain("lm_bad");
+    expect(ids1x).not.toContain("lm_empty");
+
+    // Zooming in separates "lm_d" (and nearby items) cleanly without any AABB intersection
+    const placed3x = layoutMapLabels(clustered, 3.0);
+    const ids3x = placed3x.map((p) => p.id);
+    expect(ids3x).toContain("lm_a");
+    expect(ids3x).toContain("lm_d");
+    expect(ids3x).toContain("lm_far");
+    expect(placed3x.length).toBeGreaterThan(placed1xA.length);
+
+    // Verify real verified NUST campus landmarks also yield zero overlap at every zoom level
+    // and reveal more labels as zoom increases from 1x to 3x
+    const campusCandidates = VERIFIED_CAMPUS_LANDMARKS.map((lm) => {
+      const norm = worldToMapNorm(lm.position[0], lm.position[2]);
+      return {
+        id: lm.id,
+        text: lm.shortName,
+        x: (norm.u - 0.5) * 520,
+        y: (norm.v - 0.5) * 520,
+        priority: lm.priority,
+      };
+    });
+
+    const countsByZoom: number[] = [];
+    for (const z of [1.0, 1.5, 2.0, 2.5, 3.0]) {
+      const placed = layoutMapLabels(campusCandidates, z);
+      countsByZoom.push(placed.length);
+      for (let i = 0; i < placed.length; i++) {
+        const a = placed[i]!;
+        for (let j = i + 1; j < placed.length; j++) {
+          const b = placed[j]!;
+          const disjoint =
+            a.maxX <= b.minX || a.minX >= b.maxX || a.maxY <= b.minY || a.minY >= b.maxY;
+          expect(disjoint, `Labels ${a.id} and ${b.id} must not overlap at zoom ${z}`).toBe(true);
+        }
+      }
+    }
+
+    expect(countsByZoom[0]!).toBeGreaterThan(0);
+    expect(countsByZoom[countsByZoom.length - 1]!).toBeGreaterThanOrEqual(countsByZoom[0]!);
+  });
+
+  it("exposes all required POI filter pills and filters verified landmarks accurately (M13-T02)", () => {
+    const filterLabels = MAP_POI_FILTER_OPTIONS.map((o) => o.label);
+    expect(filterLabels).toEqual([
+      "All",
+      "Schools",
+      "Library",
+      "Dining",
+      "Shuttle",
+      "Sports",
+      "Health",
+    ]);
+
+    expect(filterMapLandmarksByCategory("all")).toHaveLength(VERIFIED_CAMPUS_LANDMARKS.length);
+    const schools = filterMapLandmarksByCategory("school");
+    expect(schools.length).toBeGreaterThanOrEqual(10);
+    expect(schools.every((lm) => lm.category === "school")).toBe(true);
+
+    const dining = filterMapLandmarksByCategory("dining");
+    expect(dining.some((lm) => lm.acronym === "C1")).toBe(true);
+    expect(dining.some((lm) => lm.acronym === "C2")).toBe(true);
+
+    expect(filterMapLandmarksByCategory("library").every((lm) => lm.category === "library")).toBe(
+      true
+    );
+    expect(filterMapLandmarksByCategory("sports").every((lm) => lm.category === "sports")).toBe(
+      true
+    );
+    expect(filterMapLandmarksByCategory("health").every((lm) => lm.category === "health")).toBe(
+      true
+    );
+    expect(filterMapLandmarksByCategory("shuttle")).toEqual([]);
+  });
+
+  it("remaps canonical REMAPPABLE_ACTIONS cleanly with conflict swaps and movement sanitization (M04-T03)", () => {
+    for (const action of REMAPPABLE_ACTIONS) {
+      expect(REMAPPABLE_ACTION_LABELS[action]).toBeTruthy();
+    }
+
+    // Rebinding shuttleToggle to an unused key
+    const updatedShuttle = resolveRemappableKeyBindingChange(
+      DEFAULT_REMAPPABLE_KEY_BINDINGS,
+      "shuttleToggle",
+      "KeyH"
+    );
+    expect(updatedShuttle.conflictAction).toBeNull();
+    expect(updatedShuttle.nextBindings.shuttleToggle).toBe("KeyH");
+
+    // Rebinding interact to KeyW swaps moveForward cleanly without movement collisions
+    const swapped = resolveRemappableKeyBindingChange(
+      DEFAULT_REMAPPABLE_KEY_BINDINGS,
+      "interact",
+      "KeyW"
+    );
+    expect(swapped.conflictAction).toBe("moveForward");
+    expect(swapped.swappedToCode).toBe("KeyE");
+    expect(swapped.nextBindings.interact).toBe("KeyW");
+    expect(swapped.nextBindings.moveForward).toBe("KeyE");
+
+    const movementCodes = new Set([
+      swapped.nextBindings.moveForward,
+      swapped.nextBindings.moveBackward,
+      swapped.nextBindings.moveLeft,
+      swapped.nextBindings.moveRight,
+    ]);
+    expect(movementCodes.size).toBe(4);
+
+    // Blank key code is ignored safely
+    const blank = resolveRemappableKeyBindingChange(
+      DEFAULT_REMAPPABLE_KEY_BINDINGS,
+      "mapToggle",
+      "   "
+    );
+    expect(blank.nextBindings.mapToggle).toBe(DEFAULT_REMAPPABLE_KEY_BINDINGS.mapToggle);
+  });
+
+  it("powers Verified Campus Directory lookup, ambiguity flags, and unverified fallback (M12-T03, M38)", () => {
+    const allEntries = getVerifiedDirectoryEntries("all", "");
+    expect(allEntries.landmarks).toHaveLength(VERIFIED_CAMPUS_LANDMARKS.length);
+    expect(allEntries.searchResult).toBeNull();
+
+    const libraryOnly = getVerifiedDirectoryEntries("library", "");
+    expect(libraryOnly.landmarks.length).toBeGreaterThanOrEqual(1);
+    expect(libraryOnly.landmarks.every((lm) => lm.category === "library")).toBe(true);
+
+    // Ambiguous "NS" lists SNS, NSHS, NBS without guessing
+    const ambiguousNs = getVerifiedDirectoryEntries("all", "NS");
+    expect(ambiguousNs.searchResult?.status).toBe("ambiguous");
+    expect(ambiguousNs.landmarks.map((lm) => lm.acronym)).toEqual(["SNS", "NSHS", "NBS"]);
+
+    // Exact query resolves SEECS cleanly
+    const seecs = getVerifiedDirectoryEntries("all", "SEECS");
+    expect(seecs.searchResult?.status).toBe("found");
+    expect(seecs.landmarks).toHaveLength(1);
+    expect(seecs.landmarks[0]?.acronym).toBe("SEECS");
+
+    // Unknown query returns empty list with explicit "Unverified location" fallback
+    const unknown = getVerifiedDirectoryEntries("all", "Knowledge Commons Imaginary Wing");
+    expect(unknown.searchResult?.status).toBe("not_found");
+    if (unknown.searchResult?.status === "not_found") {
+      expect(unknown.searchResult.fallbackLabel).toBe(UNVERIFIED_LOCATION_LABEL);
+    }
+    expect(unknown.landmarks).toEqual([]);
+  });
+
+  it("enforces zero em dashes across Minimap, GameHud, and PauseDrawer plus Wave 2 UI contracts", () => {
+    const rootDir = path.resolve(import.meta.dirname, "..");
+    const minimapSrc = fs.readFileSync(path.join(rootDir, "packages/ui/src/Minimap.tsx"), "utf8");
+    const gameHudSrc = fs.readFileSync(path.join(rootDir, "packages/ui/src/GameHud.tsx"), "utf8");
+    const pauseDrawerSrc = fs.readFileSync(
+      path.join(rootDir, "packages/ui/src/PauseDrawer.tsx"),
+      "utf8"
+    );
+
+    // Zero em dashes (U+2014) anywhere in UI package TSX files
+    expect(minimapSrc).not.toContain("\u2014");
+    expect(gameHudSrc).not.toContain("\u2014");
+    expect(pauseDrawerSrc).not.toContain("\u2014");
+
+    // Minimap Wave 2 shared-dataset, boundary, search, routing, and arcade isolation markers
+    expect(minimapSrc).toContain("VERIFIED_CAMPUS_LANDMARKS");
+    expect(minimapSrc).toContain("FINITE_CAMPUS_POLYGON");
+    expect(minimapSrc).toContain("worldToMapNorm");
+    expect(minimapSrc).toContain("mapNormToWorld");
+    expect(minimapSrc).toContain("resolveLandmarkQuery");
+    expect(minimapSrc).toContain("layoutMapLabels");
+    expect(minimapSrc).toContain("North-Up");
+    expect(minimapSrc).toContain("Heading-Up");
+    expect(minimapSrc).toContain("Clear Route");
+    expect(minimapSrc).toContain("Visit Fictional Arcade District");
+    expect(minimapSrc).not.toContain("SOUTH RING ARENA");
+
+    // GameHud Wave 2 shuttle, boundary, activity, route guidance, and subtitleScale markers
+    expect(gameHudSrc).toContain("shuttleService");
+    expect(gameHudSrc).toContain("NUST Electric Shuttle");
+    expect(gameHudSrc).toContain("Press B to Board");
+    expect(gameHudSrc).toContain("Press B to Request Stop / Alight");
+    expect(gameHudSrc).toContain("boundaryWarning");
+    expect(gameHudSrc).toContain("Return to Campus");
+    expect(gameHudSrc).toContain("campusActivity");
+    expect(gameHudSrc).toContain("onSubmitActivityChoice");
+    expect(gameHudSrc).toContain("routeGuidance");
+    expect(gameHudSrc).toContain("subtitleScale");
+    expect(gameHudSrc).not.toContain("animate-pulse");
+
+    // PauseDrawer Wave 2 remapper, speech volume, subtitle scale, and verified campus directory markers
+    expect(pauseDrawerSrc).toContain("REMAPPABLE_ACTIONS");
+    expect(pauseDrawerSrc).toContain("DEFAULT_REMAPPABLE_KEY_BINDINGS");
+    expect(pauseDrawerSrc).toContain("sanitizeKeyBindings");
+    expect(pauseDrawerSrc).toContain("Speech Volume");
+    expect(pauseDrawerSrc).toContain("Subtitle Scale");
+    expect(pauseDrawerSrc).toContain("Reset Defaults");
+    expect(pauseDrawerSrc).toContain("Verified Campus Directory");
+    expect(pauseDrawerSrc).toContain("Fictional Arcade District");
+    expect(pauseDrawerSrc).toContain("Disconnected Non-Campus Proving Ground");
+    expect(pauseDrawerSrc).toContain("onSettingsChange");
+    expect(pauseDrawerSrc).not.toMatch(/\b\d+\s*fps\b/i);
   });
 });
