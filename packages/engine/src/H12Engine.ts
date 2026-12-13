@@ -1373,13 +1373,10 @@ export class H12Engine {
         : null;
 
     if (ridingShuttle) {
+      const groundY = sampleTerrainHeight(ridingShuttle.position[0], ridingShuttle.position[1]);
       focusPos = ridingSeatTransform
-        ? ridingSeatTransform.position.clone()
-        : new THREE.Vector3(
-            ridingShuttle.position[0],
-            sampleTerrainHeight(ridingShuttle.position[0], ridingShuttle.position[1]) + 0.8,
-            ridingShuttle.position[1]
-          );
+        ? new THREE.Vector3(ridingSeatTransform.position.x, groundY, ridingSeatTransform.position.z)
+        : new THREE.Vector3(ridingShuttle.position[0], groundY, ridingShuttle.position[1]);
       focusYaw = ridingShuttle.yawRad;
       vehSpeedMs = ridingShuttle.speedMs;
       isElectric = true;
@@ -2262,6 +2259,7 @@ export class H12Engine {
       this.lastShuttleStopId = nearestStop.stop.id;
     }
     this.cameraCtrl.setMode("shuttle_passenger");
+    this.cameraCtrl.setOrbitAngles(boardable.shuttle.yawRad + Math.PI + 0.35, 0.24);
     this.audio.playShuttleStopChime();
     this.pushNotification(
       "vehicle",

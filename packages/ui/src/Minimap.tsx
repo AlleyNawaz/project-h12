@@ -1101,7 +1101,11 @@ export function Minimap({
                   <span className="font-mono font-semibold text-[#f2be6b]">
                     {candidate.acronym}
                   </span>{" "}
-                  <span>{candidate.shortName}</span>
+                  <span>
+                    {candidate.shortName.toLowerCase() === candidate.acronym.toLowerCase()
+                      ? candidate.displayName
+                      : candidate.shortName}
+                  </span>
                 </button>
               ))}
             </div>

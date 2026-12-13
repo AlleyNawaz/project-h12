@@ -1190,7 +1190,7 @@ export class PhysicsWorld {
                 // Agile low-mass pedaling acceleration with gentle cadence taper near top speed
                 const cadenceFactor =
                   1 - 0.32 * clamp(Math.max(0, slopeForwardSpeed) / Math.max(maxSpeedMs, 1), 0, 1);
-                const pedalForce = Math.min(spec.maxEngineForce, mass * 5.2) * cadenceFactor;
+                const pedalForce = Math.min(spec.maxEngineForce, mass * 10.5) * cadenceFactor;
                 driveForce = appliedThrottle * pedalForce * groundedFraction;
               } else {
                 driveForce = appliedThrottle * spec.maxEngineForce * groundedFraction;

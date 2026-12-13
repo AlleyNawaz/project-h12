@@ -113,8 +113,8 @@ async function main() {
     // 2. Frame Jinnah Auditorium & Scholars Avenue with Shuttle Shelter + Botanical Trees + Skyline
     await page.evaluate(() => {
       const d = window.__H12_DIAGNOSTICS__;
-      d.teleportPlayerForQa(219.0, 178.0, 1.35);
-      d.setCameraOrbit(-1.45, 0.14);
+      d.teleportPlayerForQa(211.0, 174.0, 1.55);
+      d.setCameraOrbit(-1.55, 0.14);
     });
     await page.waitForTimeout(1400);
     const jinnahLandmark = await page.evaluate(() => window.__H12_DIAGNOSTICS__.getHudSnapshot().nearestLandmark);
@@ -198,13 +198,22 @@ async function main() {
     assert(ridingState.cameraMode === "shuttle_passenger", `Expected shuttle_passenger camera, got ${ridingState.cameraMode}`);
     assert(ridingState.riderVisibleMeshes > 0, "Player avatar invisible inside electric shuttle");
 
-    // Let shuttle depart and cruise along Scholars Avenue, then capture passenger ride screenshot
-    await page.waitForTimeout(5200);
-    const riddenPos = await page.evaluate(() => window.__H12_DIAGNOSTICS__.getHudSnapshot().playerPosition);
-    const shuttleTravelM = Math.hypot(
-      riddenPos[0] - ridingState.startPos[0],
-      riddenPos[2] - ridingState.startPos[2]
+    // Wait until shuttle departs and carries player > 12 m along Scholars Avenue, then capture passenger ride screenshot
+    const riddenPos = await waitForCondition(
+      page,
+      (startPos) => {
+        const h = window.__H12_DIAGNOSTICS__.getHudSnapshot();
+        const dist = Math.hypot(
+          h.playerPosition[0] - startPos[0],
+          h.playerPosition[2] - startPos[2]
+        );
+        return dist >= 12 ? { pos: h.playerPosition, dist, speedKmh: h.speedKmh } : null;
+      },
+      ridingState.startPos,
+      14000,
+      250
     );
+    const shuttleTravelM = riddenPos ? riddenPos.dist : 0;
     await page.screenshot({ path: path.join(OUT_DIR, "04-electric-shuttle-ride.png") });
     assert(shuttleTravelM > 5, `Shuttle did not carry player cleanly (moved ${shuttleTravelM.toFixed(2)}m)`);
 

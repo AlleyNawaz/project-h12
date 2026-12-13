@@ -605,16 +605,21 @@ export function GameHud({
                   : "border-[#48b87d]/60 bg-[#111d16]/92"
               }`}
             >
-              <div className="min-w-0">
-                <span className="font-mono text-[10px] font-semibold uppercase text-[#8be0b0]">
-                  [ROUTE]
-                </span>{" "}
-                <span className="truncate font-medium text-[#f3efe6]">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 font-mono text-[10px] font-semibold uppercase text-[#8be0b0]">
+                    [ROUTE]
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] text-[#c7edd8]">
+                    {Math.max(0, Math.round(routeGuidance.distanceM))} m
+                  </span>
+                </div>
+                <p
+                  className="truncate font-medium text-[#f3efe6]"
+                  title={routeGuidance.destinationName}
+                >
                   {routeGuidance.destinationName}
-                </span>
-                <span className="ml-1.5 font-mono text-[11px] text-[#c7edd8]">
-                  {Math.max(0, Math.round(routeGuidance.distanceM))} m
-                </span>
+                </p>
               </div>
               {onSetRouteGuidance && (
                 <button
