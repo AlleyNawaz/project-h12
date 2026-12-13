@@ -26,6 +26,7 @@ export interface BuiltWorld {
     waypointPos: [number, number, number] | null
   ) => number;
   setVegetationDensity: (density: number) => void;
+  setWorldConsequenceFlags: (flags: ReadonlySet<string>) => void;
   dispose: () => void;
 }
 
@@ -804,6 +805,7 @@ export function buildH12World(
 
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
+  const disposableTexs: THREE.Texture[] = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     disposableGeos.push(g);
     return g;
@@ -811,6 +813,29 @@ export function buildH12World(
   const trackMat = <T extends THREE.Material>(m: T): T => {
     disposableMats.push(m);
     return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    disposableTexs.push(t);
+    return t;
+  };
+
+  const createSignCanvasTexture = (
+    width: number,
+    height: number,
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
+  ): THREE.CanvasTexture | null => {
+    if (typeof document === "undefined") return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    draw(ctx, width, height);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return trackTex(tex);
   };
 
   const [sx, , sz] = worldData.spawnPoint;
@@ -1894,6 +1919,381 @@ export function buildH12World(
   });
 
   // ---------------------------------------------------------------------------
+  // 8c. Focal 200 m Campus Slice: Cafeteria Courtyard Pergola, Noticeboard,
+  //     Directional Wayfinding Totems & World-Consequence Showcase Props (AR-01, WO-01..WO-09)
+  // ---------------------------------------------------------------------------
+  const timberDarkMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: "#5e412c", roughness: 0.84, metalness: 0.02 })
+  );
+  const timberWarmMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: "#8c6543", roughness: 0.82, metalness: 0.02 })
+  );
+  const frameSteelMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: "#2d3338", roughness: 0.56, metalness: 0.65 })
+  );
+  const canopyFabricMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: "#ddd3c0", roughness: 0.9, metalness: 0.0 })
+  );
+  const cafeLanternMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: "#fff2d6",
+      emissive: new THREE.Color("#ffb552"),
+      emissiveIntensity: 0.15,
+      roughness: 0.4,
+      metalness: 0.0,
+    })
+  );
+
+  // 1) Naveed Ansari's Chai & Courtyard Canteen Pergola + 3 Cafe Tables (6 seats)
+  const cafeGroup = new THREE.Group();
+  cafeGroup.name = "H12_CafeteriaCourtyard_Pergola";
+  const cafeX = 208.8;
+  const cafeZ = 323.5;
+  const cafeY = sampleTerrainHeight(cafeX, cafeZ);
+  cafeGroup.position.set(cafeX, cafeY, cafeZ);
+  cafeGroup.rotation.y = Math.atan2(220 - cafeX, 312 - cafeZ);
+
+  const pergolaDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 0.12, 4.4)), pbr.travertine);
+  pergolaDeck.position.set(0, 0.05, 0);
+  pergolaDeck.receiveShadow = true;
+  cafeGroup.add(pergolaDeck);
+
+  const postGeo = trackGeo(new THREE.BoxGeometry(0.16, 2.95, 0.16));
+  for (const [px, pz] of [
+    [-2.95, -1.95],
+    [2.95, -1.95],
+    [-2.95, 1.95],
+    [2.95, 1.95],
+  ] as const) {
+    const post = new THREE.Mesh(postGeo, frameSteelMat);
+    post.position.set(px, 1.52, pz);
+    post.castShadow = true;
+    post.receiveShadow = true;
+    cafeGroup.add(post);
+  }
+
+  const beamLongGeo = trackGeo(new THREE.BoxGeometry(6.3, 0.16, 0.14));
+  for (const bz of [-1.95, 1.95]) {
+    const beam = new THREE.Mesh(beamLongGeo, timberDarkMat);
+    beam.position.set(0, 2.98, bz);
+    beam.castShadow = true;
+    cafeGroup.add(beam);
+  }
+  const slatGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.1, 4.2));
+  for (let i = -5; i <= 5; i++) {
+    const slat = new THREE.Mesh(slatGeo, timberWarmMat);
+    slat.position.set(i * 0.56, 3.08, 0);
+    slat.castShadow = true;
+    cafeGroup.add(slat);
+  }
+  const shadeCloth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.9, 0.04, 3.85)), canopyFabricMat);
+  shadeCloth.position.set(0, 3.0, 0);
+  shadeCloth.receiveShadow = true;
+  cafeGroup.add(shadeCloth);
+
+  const lanternGeo = trackGeo(new THREE.SphereGeometry(0.085, 8, 6));
+  for (let i = -2; i <= 2; i++) {
+    const bulb = new THREE.Mesh(lanternGeo, cafeLanternMat);
+    bulb.position.set(i * 1.15, 2.82, 1.78);
+    cafeGroup.add(bulb);
+  }
+
+  // Cafeteria fascia signboard
+  const cafeSignTex = createSignCanvasTexture(512, 128, (ctx, w, h) => {
+    ctx.fillStyle = "#202922";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#d4923a";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.fillStyle = "#f4efe5";
+    ctx.font = "bold 30px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("CHAI & COURTYARD CANTEEN", w / 2, 56);
+    ctx.fillStyle = "#d4923a";
+    ctx.font = "600 20px sans-serif";
+    ctx.fillText("NAVEED ANSARI  |  CHAI, SAMOSA & BUN KABAB", w / 2, 94);
+  });
+  const cafeSignMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: "#ffffff",
+      map: cafeSignTex ?? undefined,
+      roughness: 0.72,
+      metalness: 0.05,
+    })
+  );
+  const cafeSignBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.62, 0.09)), cafeSignMat);
+  cafeSignBoard.position.set(0, 2.98, 2.04);
+  cafeGroup.add(cafeSignBoard);
+
+  // 3 Cafe tables + 6 stools under the pergola
+  const tableTopGeo = trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.06, 12));
+  const tableLegGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 0.72, 8));
+  const stoolTopGeo = trackGeo(new THREE.CylinderGeometry(0.19, 0.19, 0.05, 10));
+  const stoolLegGeo = trackGeo(new THREE.CylinderGeometry(0.03, 0.04, 0.44, 6));
+  for (const [tx, tz] of [
+    [-1.85, 0.1],
+    [0.0, 0.1],
+    [1.85, 0.1],
+  ] as const) {
+    const top = new THREE.Mesh(tableTopGeo, timberWarmMat);
+    top.position.set(tx, 0.84, tz);
+    top.castShadow = true;
+    top.receiveShadow = true;
+    const leg = new THREE.Mesh(tableLegGeo, frameSteelMat);
+    leg.position.set(tx, 0.46, tz);
+    cafeGroup.add(top, leg);
+
+    for (const szOff of [-0.72, 0.72]) {
+      const sTop = new THREE.Mesh(stoolTopGeo, timberDarkMat);
+      sTop.position.set(tx, 0.54, tz + szOff);
+      sTop.castShadow = true;
+      const sLeg = new THREE.Mesh(stoolLegGeo, frameSteelMat);
+      sLeg.position.set(tx, 0.3, tz + szOff);
+      cafeGroup.add(sTop, sLeg);
+    }
+  }
+  root.add(cafeGroup);
+
+  // 2) Society Plaza Noticeboard (WO-03)
+  const noticeGroup = new THREE.Group();
+  noticeGroup.name = "H12_SocietyNoticeboard";
+  const nbX = 215.6;
+  const nbZ = 318.2;
+  noticeGroup.position.set(nbX, sampleTerrainHeight(nbX, nbZ), nbZ);
+  noticeGroup.rotation.y = Math.atan2(223 - nbX, 311 - nbZ);
+  const nbPostGeo = trackGeo(new THREE.BoxGeometry(0.09, 2.25, 0.09));
+  const nbLeft = new THREE.Mesh(nbPostGeo, frameSteelMat);
+  nbLeft.position.set(-1.12, 1.12, 0);
+  const nbRight = new THREE.Mesh(nbPostGeo, frameSteelMat);
+  nbRight.position.set(1.12, 1.12, 0);
+  const nbRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.55, 0.1, 0.56)), timberDarkMat);
+  nbRoof.position.set(0, 2.28, 0);
+  nbRoof.castShadow = true;
+
+  const noticeTex = createSignCanvasTexture(512, 256, (ctx, w, h) => {
+    ctx.fillStyle = "#8a6d4b";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#222922";
+    ctx.fillRect(0, 0, w, 46);
+    ctx.fillStyle = "#f4efe5";
+    ctx.font = "bold 22px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("H-12 SOCIETY NOTICEBOARD", w / 2, 30);
+
+    const cards: ReadonlyArray<[number, number, number, number, string, string, string]> = [
+      [18, 62, 148, 174, "#f3ebd9", "EVENING SHOWCASE", "Society Plaza 18:30\nContact Zoya & Tariq"],
+      [182, 62, 148, 174, "#e6efe2", "FUTSAL PICKUP", "Sports Lawn 16:00\nAsk Hira Shah"],
+      [346, 62, 148, 174, "#f4e6d8", "PUBLIC SPACE WALK", "Architecture Sketch\nMeet Amina Rauf"],
+    ];
+    for (const [cx, cy, cw, ch, bg, head, sub] of cards) {
+      ctx.fillStyle = bg;
+      ctx.fillRect(cx, cy, cw, ch);
+      ctx.fillStyle = "#202420";
+      ctx.font = "bold 14px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(head, cx + 10, cy + 28);
+      ctx.fillStyle = "#4b524b";
+      ctx.font = "13px sans-serif";
+      const lines = sub.split("\n");
+      lines.forEach((line, li) => ctx.fillText(line, cx + 10, cy + 58 + li * 22));
+    }
+  });
+  const noticeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: "#ffffff",
+      map: noticeTex ?? undefined,
+      roughness: 0.86,
+      metalness: 0.0,
+    })
+  );
+  const nbPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.15, 1.15, 0.1)), noticeMat);
+  nbPanel.position.set(0, 1.56, 0);
+  nbPanel.castShadow = true;
+  noticeGroup.add(nbLeft, nbRight, nbRoof, nbPanel);
+  root.add(noticeGroup);
+
+  // 3) Directional Campus Wayfinding Totems (WO-09)
+  const wayfindingTotems: ReadonlyArray<{
+    x: number;
+    z: number;
+    faceX: number;
+    faceZ: number;
+    heading: string;
+    lines: readonly string[];
+  }> = [
+    {
+      x: 221.2,
+      z: 308.0,
+      faceX: 224.4,
+      faceZ: 311.2,
+      heading: "KNOWLEDGE COMMONS",
+      lines: ["^ Civic Hall Plaza", "< Chai & Canteen", "> Commuter Bike Bay", "v South Ring (Off-Campus)"],
+    },
+    {
+      x: 219.5,
+      z: 260.0,
+      faceX: 222.0,
+      faceZ: 268.0,
+      heading: "SCHOLAR AVENUE",
+      lines: ["^ Concordia Commons", "> Athletics Sports Lawn", "< Design Atelier", "< Mehr Bazaar Road"],
+    },
+    {
+      x: 232.0,
+      z: 313.0,
+      faceX: 226.0,
+      faceZ: 309.0,
+      heading: "TRANSIT & BIKES",
+      lines: ["^ Practice Loop", "< Society Plaza", "> Indus Loop Road", "Peaceful Campus Core"],
+    },
+  ];
+  const totemBaseGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.24, 0.24));
+  const totemBodyGeo = trackGeo(new THREE.BoxGeometry(0.48, 2.05, 0.14));
+  for (let tIdx = 0; tIdx < wayfindingTotems.length; tIdx++) {
+    const tSpec = wayfindingTotems[tIdx]!;
+    const tGroup = new THREE.Group();
+    tGroup.name = `H12_WayfindingTotem_${tIdx}`;
+    tGroup.position.set(tSpec.x, sampleTerrainHeight(tSpec.x, tSpec.z), tSpec.z);
+    tGroup.rotation.y = Math.atan2(tSpec.faceX - tSpec.x, tSpec.faceZ - tSpec.z);
+
+    const tTex = createSignCanvasTexture(256, 512, (ctx, w, h) => {
+      ctx.fillStyle = "#1d2420";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#d4923a";
+      ctx.fillRect(0, 0, w, 18);
+      ctx.fillStyle = "#f4efe5";
+      ctx.font = "bold 21px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(tSpec.heading, 16, 62);
+      ctx.fillStyle = "#b8c7b0";
+      ctx.font = "18px sans-serif";
+      tSpec.lines.forEach((line, li) => ctx.fillText(line, 16, 128 + li * 62));
+    });
+    const tMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: "#ffffff",
+        map: tTex ?? undefined,
+        roughness: 0.68,
+        metalness: 0.12,
+      })
+    );
+    const tBase = new THREE.Mesh(totemBaseGeo, pbr.concreteDark);
+    tBase.position.set(0, 0.12, 0);
+    const tBody = new THREE.Mesh(totemBodyGeo, tMat);
+    tBody.position.set(0, 1.24, 0);
+    tBody.castShadow = true;
+    tGroup.add(tBase, tBody);
+    root.add(tGroup);
+  }
+
+  // 4) World-Consequence Props (revealed upon completing M02, M03, M06 per WO-06)
+  const showcasePropGroup = new THREE.Group();
+  showcasePropGroup.name = "H12_WorldConsequence_SocietyShowcase";
+  const scX = 215.2;
+  const scZ = 313.2;
+  showcasePropGroup.position.set(scX, sampleTerrainHeight(scX, scZ), scZ);
+  showcasePropGroup.rotation.y = Math.atan2(223 - scX, 311 - scZ);
+  const genBox = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.95, 0.72, 0.62)),
+    trackMat(new THREE.MeshStandardMaterial({ color: "#3d6b4c", roughness: 0.55, metalness: 0.35 }))
+  );
+  genBox.position.set(-0.85, 0.36, 0);
+  genBox.castShadow = true;
+  const stageStand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.9, 0.85, 0.9)), timberWarmMat);
+  stageStand.position.set(0.55, 0.425, 0);
+  stageStand.castShadow = true;
+  const showcaseBannerTex = createSignCanvasTexture(512, 192, (ctx, w, h) => {
+    ctx.fillStyle = "#223026";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#e3a64b";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.fillStyle = "#f4efe5";
+    ctx.font = "bold 36px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("H-12 EVENING SHOWCASE", w / 2, 88);
+    ctx.fillStyle = "#e3a64b";
+    ctx.font = "600 22px sans-serif";
+    ctx.fillText("STUDENT ENGINEERING & ARTS COLLECTIVE", w / 2, 138);
+  });
+  const showcaseBanner = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.6, 0.96, 0.08)),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        color: "#ffffff",
+        map: showcaseBannerTex ?? undefined,
+        roughness: 0.78,
+        metalness: 0.02,
+      })
+    )
+  );
+  showcaseBanner.position.set(0.2, 2.0, -0.36);
+  showcaseBanner.castShadow = true;
+  showcasePropGroup.add(genBox, stageStand, showcaseBanner);
+  showcasePropGroup.visible = false;
+  root.add(showcasePropGroup);
+
+  const exhibitionPropGroup = new THREE.Group();
+  exhibitionPropGroup.name = "H12_WorldConsequence_AminaExhibition";
+  const exX = 195.8;
+  const exZ = 306.8;
+  exhibitionPropGroup.position.set(exX, sampleTerrainHeight(exX, exZ), exZ);
+  exhibitionPropGroup.rotation.y = Math.atan2(215 - exX, 308 - exZ);
+  const sketchTex = createSignCanvasTexture(256, 320, (ctx, w, h) => {
+    ctx.fillStyle = "#f3ecdc";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#323832";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(14, 14, w - 28, h - 28);
+    // Minimal architectural elevation linework
+    ctx.beginPath();
+    ctx.moveTo(30, 210);
+    ctx.lineTo(226, 210);
+    for (let x = 44; x <= 212; x += 28) {
+      ctx.moveTo(x, 210);
+      ctx.lineTo(x, 108);
+    }
+    ctx.moveTo(36, 108);
+    ctx.lineTo(220, 108);
+    ctx.moveTo(30, 86);
+    ctx.lineTo(128, 52);
+    ctx.lineTo(226, 86);
+    ctx.stroke();
+    ctx.fillStyle = "#2b302b";
+    ctx.font = "bold 16px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("PUBLIC COURTYARD STUDY", w / 2, 260);
+    ctx.font = "13px sans-serif";
+    ctx.fillText("Amina Rauf  |  Exhibition", w / 2, 286);
+  });
+  const sketchMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: "#ffffff",
+      map: sketchTex ?? undefined,
+      roughness: 0.88,
+      metalness: 0.0,
+    })
+  );
+  const easelBoardGeo = trackGeo(new THREE.BoxGeometry(0.95, 1.22, 0.06));
+  const easelLegGeo = trackGeo(new THREE.BoxGeometry(0.06, 1.72, 0.06));
+  for (const xOff of [-1.45, 0, 1.45]) {
+    const easel = new THREE.Group();
+    easel.position.set(xOff, 0, Math.abs(xOff) * -0.12);
+    easel.rotation.y = -xOff * 0.16;
+    const board = new THREE.Mesh(easelBoardGeo, sketchMat);
+    board.position.set(0, 1.32, 0.04);
+    board.rotation.x = -0.14;
+    board.castShadow = true;
+    const legL = new THREE.Mesh(easelLegGeo, timberDarkMat);
+    legL.position.set(-0.32, 0.85, 0);
+    const legR = new THREE.Mesh(easelLegGeo, timberDarkMat);
+    legR.position.set(0.32, 0.85, 0);
+    easel.add(board, legL, legR);
+    exhibitionPropGroup.add(easel);
+  }
+  exhibitionPropGroup.visible = false;
+  root.add(exhibitionPropGroup);
+
+  // ---------------------------------------------------------------------------
   // 9. Active Mission Objective Ring & Subtle Beacon
   // ---------------------------------------------------------------------------
   const waypointGroup = new THREE.Group();
@@ -1940,7 +2340,14 @@ export function buildH12World(
         entry.mesh.count = Math.max(1, Math.floor(entry.totalCount * currentVegetationDensity));
       }
     },
+    setWorldConsequenceFlags(flags: ReadonlySet<string>) {
+      showcasePropGroup.visible =
+        flags.has("tariq_showcase_repaired") || flags.has("evening_showcase_complete");
+      exhibitionPropGroup.visible =
+        flags.has("amina_exhibition_placed") || flags.has("evening_showcase_complete");
+    },
     update(dt, focusPos, drawDistanceM, streetLightsOn, waypointPos) {
+      cafeLanternMat.emissiveIntensity = streetLightsOn ? 1.5 : 0.12;
       // Tile-level distance streaming & culling
       let activeTiles = 0;
       const maxDistSq = (drawDistanceM + 96) * (drawDistanceM + 96);
@@ -1997,8 +2404,10 @@ export function buildH12World(
       for (const l of pooledLampLights) scene.remove(l);
       for (const g of disposableGeos) g.dispose();
       for (const m of disposableMats) m.dispose();
+      for (const t of disposableTexs) t.dispose();
       disposableGeos.length = 0;
       disposableMats.length = 0;
+      disposableTexs.length = 0;
       instancedVegetationMeshes.length = 0;
     },
   };

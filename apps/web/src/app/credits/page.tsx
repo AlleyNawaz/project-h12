@@ -21,14 +21,32 @@ export default function CreditsPage() {
         </div>
 
         <section className="space-y-3 rounded border border-[#f3efe6]/15 bg-[#191d19] p-6">
-          <h2 className="text-lg font-semibold text-[#f3efe6]">Unofficial Fictional Work</h2>
+          <h2 className="text-lg font-semibold text-[#f3efe6]">Unofficial Campus-Inspired Fictional Work</h2>
           <p className="text-sm leading-relaxed text-[#c8c2b6]">
             PROJECT H-12 is an independent, unofficial open-world browser game inspired by the
             public landscape of Sector H-12, Islamabad. It is not endorsed by, sponsored by, or
-            affiliated with NUST or Rockstar Games. All characters, missions, dialogue, vehicles,
-            and interior narratives are original fiction. Private residences, hostels, security
-            posts, and restricted zones are intentionally excluded.
+            affiliated with NUST or Rockstar Games. All characters (Tariq Ilyas, Amina Rauf,
+            Hira Shah, Bilal Qureshi, Sana Mirza, Faraz Nadeem, Zoya Malik, Naveed Ansari),
+            missions, dialogue, vendors, surrounding fictional districts (South Ring Quarry,
+            Mehr Bazaar, Darya Works), and narratives are original adult fiction. Private
+            residences, hostels, security posts, and restricted zones are intentionally excluded.
           </p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold text-[#f3efe6]">CC0 Visual Assets &amp; Realism Provenance</h2>
+          <div className="rounded border border-[#f3efe6]/15 bg-[#191d19] p-5 text-sm text-[#c8c2b6] space-y-2">
+            <p>
+              External textures, sky HDRIs, and 3D models are verified CC0 1.0 Public Domain assets
+              indexed with SHA-256 digests in <code className="text-[#f3efe6]">assets-manifests/assets-cc0.json</code>:
+            </p>
+            <ul className="list-disc pl-5 space-y-1 text-xs text-[#b8b2a6]">
+              <li>Poly Haven (CC0 1.0): 1K PBR surface maps (asphalt, pavers, concrete, brick, bark, grass) and 4 HDRI skies.</li>
+              <li>Quaternius (CC0 1.0): Ultimate Modular Men/Women character rigs, branching nature foliage, buildings, and street props (disclosed temporary stylized fixtures tracked in <code className="text-[#f3efe6]">docs/corrective/ASSET_GAPS.md</code>).</li>
+              <li>Kenney (CC0 1.0): Car Kit and City Roads Kit models (disclosed temporary fixtures for fleet development).</li>
+              <li>Procedural Web Audio &amp; Signage (MIT Original): Synthesized vehicle, footstep, weather, and courtyard soundscape.</li>
+            </ul>
+          </div>
         </section>
 
         <section className="space-y-3">
