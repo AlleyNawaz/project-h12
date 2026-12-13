@@ -1,13 +1,15 @@
 import * as THREE from "three";
 import {
+  ALL_NAMED_CAMPUS_NPCS,
   sampleTerrainHeight,
-  STORY_NPCS,
   type H12WorldData,
   type StoryNpc,
 } from "@h12/content";
 import {
+  ACTION_ARENA_CENTER,
   CampusScheduleSystem,
   createDefaultH12TrafficNetwork,
+  isInActionArena,
   TrafficSimulation,
   type CampusSpineSummary,
   type CampusStudentAgent,
@@ -187,11 +189,14 @@ const ROAD_SURFACE_OFFSET_M = 0.09;
 const STORY_NPC_WAVE_RANGE_M = 9.0;
 const STORY_NPC_RING_RANGE_M = 20.0;
 const DEFAULT_INITIAL_TIME_OF_DAY_HOURS = 17.1;
+const DEFAULT_FOCAL_STORY_NPC_COUNT = 4;
 const FOCAL_STORY_NPC_IDS: readonly string[] = [
   "npc_bilal",
   "npc_tariq",
-  "npc_naveed",
+  "staff_ustad_rashid",
+  "staff_prof_mehreen",
   "npc_amina",
+  "npc_naveed",
 ];
 
 const STORY_NPC_MODELS: Readonly<
@@ -260,6 +265,48 @@ const STORY_NPC_MODELS: Readonly<
     heightM: 1.79,
     accessories: ["waistcoat"],
     accentHex: "#4b4338",
+    idleAction: null,
+  },
+  staff_dr_kamran: {
+    key: "man_suit",
+    heightM: 1.81,
+    accessories: [],
+    accentHex: "#334155",
+    idleAction: "converse",
+  },
+  staff_prof_mehreen: {
+    key: "woman_suit",
+    heightM: 1.71,
+    accessories: ["dupatta", "sketchbook"],
+    accentHex: "#4b5563",
+    idleAction: "carry_sketchbook",
+  },
+  staff_nurse_ayesha: {
+    key: "woman_formal",
+    heightM: 1.7,
+    accessories: ["dupatta"],
+    accentHex: "#e2e8f0",
+    idleAction: null,
+  },
+  staff_coach_salman: {
+    key: "man_adventurer",
+    heightM: 1.82,
+    accessories: [],
+    accentHex: "#1e40af",
+    idleAction: null,
+  },
+  staff_ustad_rashid: {
+    key: "man_worker",
+    heightM: 1.78,
+    accessories: ["waistcoat"],
+    accentHex: "#3f6212",
+    idleAction: null,
+  },
+  staff_rashida_bibi: {
+    key: "woman_casual",
+    heightM: 1.69,
+    accessories: ["dupatta"],
+    accentHex: "#9a3412",
     idleAction: null,
   },
 };
@@ -833,7 +880,7 @@ export class NpcAndTrafficSystem {
   }
 
   private initStoryNpcs(ringGeo: THREE.RingGeometry): void {
-    for (const npc of STORY_NPCS) {
+    for (const npc of ALL_NAMED_CAMPUS_NPCS) {
       const mapping = STORY_NPC_MODELS[npc.id] ?? {
         key: (npc.modelKey ?? "man_suit") as CharacterModelKey,
         heightM: 1.78,
@@ -842,6 +889,9 @@ export class NpcAndTrafficSystem {
         idleAction: null,
       };
       const character = new RiggedCharacter(CHARACTER_MODEL_URLS[mapping.key], mapping.heightM);
+      if (npc.staffRole) {
+        character.applyCampusRoleStyling(npc.staffRole);
+      }
       if (mapping.accessories.length > 0) {
         character.setAccessories(mapping.accessories, mapping.accentHex);
       }
@@ -854,7 +904,10 @@ export class NpcAndTrafficSystem {
       ring.visible = false;
 
       g.add(character.root, ring);
-      const y = sampleTerrainHeight(npc.position[0], npc.position[2]) + FOOTWAY_SURFACE_OFFSET_M;
+      const groundY = isInActionArena(npc.position[0], npc.position[2])
+        ? sampleTerrainHeight(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2])
+        : sampleTerrainHeight(npc.position[0], npc.position[2]);
+      const y = groundY + FOOTWAY_SURFACE_OFFSET_M;
       g.position.set(npc.position[0], y, npc.position[2]);
       g.rotation.y = npc.yawRad;
       this.root.add(g);
@@ -991,10 +1044,14 @@ export class NpcAndTrafficSystem {
     for (let i = 0; i < scheduledAgents.length && i < MAX_PEDESTRIANS; i++) {
       const scheduledAgent = scheduledAgents[i]!;
       const modelKey = scheduledAgent.modelKey as CharacterModelKey;
-      const baseHeightM = modelKey.startsWith("woman_") ? 1.71 : 1.79;
-      const heightJitter = (seededFraction(i * 17 + 3) - 0.5) * 0.06;
-      const heightM = clamp(baseHeightM + heightJitter, 1.7, 1.83);
-      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], heightM);
+      const baseHeightM = modelKey.startsWith("woman_") ? 1.7 : 1.78;
+      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], baseHeightM);
+      const shoulderScale = clamp(
+        0.95 + seededFraction(i * 29 + 13) * 0.12 + (scheduledAgent.heightScale - 1.0) * 0.25,
+        0.94,
+        1.08
+      );
+      character.setBodyProportions(scheduledAgent.heightScale, shoulderScale);
       const acc = accessoriesForScheduledStudent(scheduledAgent);
       character.setAccessories(acc.accessories, acc.accentHex);
 
@@ -1051,10 +1108,11 @@ export class NpcAndTrafficSystem {
       const route = ambientRoutes[a]!;
       const preset = PEDESTRIAN_ROSTER[slotIndex % PEDESTRIAN_ROSTER.length]!;
       const modelKey = preset.key;
-      const baseHeightM = modelKey.startsWith("woman_") ? 1.71 : 1.79;
-      const heightJitter = (seededFraction(slotIndex * 17 + 3) - 0.5) * 0.06;
-      const heightM = clamp(baseHeightM + heightJitter, 1.7, 1.83);
-      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], heightM);
+      const baseHeightM = modelKey.startsWith("woman_") ? 1.7 : 1.78;
+      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], baseHeightM);
+      const heightScale = clamp(0.95 + seededFraction(slotIndex * 17 + 3) * 0.11, 0.93, 1.08);
+      const shoulderScale = clamp(0.95 + seededFraction(slotIndex * 37 + 19) * 0.11, 0.94, 1.08);
+      character.setBodyProportions(heightScale, shoulderScale);
       character.setAccessories(
         modelKey.startsWith("woman_") ? ["dupatta"] : ["backpack"],
         modelKey.startsWith("woman_") ? "#7b5241" : "#3f4b44"
@@ -1722,26 +1780,36 @@ export class NpcAndTrafficSystem {
       };
     }
 
-    const minStoryNpcs = Math.max(0, options?.minStoryNpcs ?? FOCAL_STORY_NPC_IDS.length);
+    const minStoryNpcs = Math.max(0, options?.minStoryNpcs ?? DEFAULT_FOCAL_STORY_NPC_COUNT);
+    const targetStoryCount =
+      minStoryNpcs === 0 ? 0 : Math.max(minStoryNpcs, DEFAULT_FOCAL_STORY_NPC_COUNT);
     const minPedestrians = Math.max(
       0,
       options?.minPedestrians ?? Math.min(4, this.activePedCount)
     );
     const timeoutMs = Math.max(50, options?.timeoutMs ?? 12000);
+    const playerInArcade = isInActionArena(this.lastPlayerPos.x, this.lastPlayerPos.z);
 
-    // 1. Focal Story NPCs (canonical nearby plaza cast first, then nearest remaining if minStoryNpcs > 4)
+    // 1. Focal named cast (nearby Central Library / Scholars Avenue cast on campus; never gate campus readiness on disconnected arcade NPCs)
     const focalStories: StoryNpcAgent[] = [];
     const seenStoryIds = new Set<string>();
-    for (const id of FOCAL_STORY_NPC_IDS) {
-      const story = this.storyNpcGroups.get(id);
-      if (story) {
+    if (!playerInArcade) {
+      for (const id of FOCAL_STORY_NPC_IDS) {
+        if (focalStories.length >= targetStoryCount) break;
+        const story = this.storyNpcGroups.get(id);
+        if (!story) continue;
+        if (isInActionArena(story.group.position.x, story.group.position.z)) continue;
         focalStories.push(story);
         seenStoryIds.add(id);
       }
     }
-    if (focalStories.length < minStoryNpcs) {
+    if (focalStories.length < targetStoryCount) {
       const remaining = [...this.storyNpcGroups.values()]
-        .filter((s) => !seenStoryIds.has(s.npc.id))
+        .filter(
+          (s) =>
+            !seenStoryIds.has(s.npc.id) &&
+            (playerInArcade || !isInActionArena(s.group.position.x, s.group.position.z))
+        )
         .sort(
           (a, b) =>
             Math.hypot(
@@ -1754,8 +1822,9 @@ export class NpcAndTrafficSystem {
             )
         );
       for (const s of remaining) {
-        if (focalStories.length >= minStoryNpcs) break;
+        if (focalStories.length >= targetStoryCount) break;
         focalStories.push(s);
+        seenStoryIds.add(s.npc.id);
       }
     }
 
