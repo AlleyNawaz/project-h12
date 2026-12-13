@@ -10,44 +10,81 @@ export const VehicleClassSchema = z.enum([
 ]);
 export type VehicleClass = z.infer<typeof VehicleClassSchema>;
 
+export const Vec3TupleSchema = z.tuple([
+  z.number().finite(),
+  z.number().finite(),
+  z.number().finite(),
+]);
+export type Vec3Tuple = z.infer<typeof Vec3TupleSchema>;
+
+export const VehicleSeatSocketSpecSchema = z.object({
+  seatId: z.literal("driver"),
+  /** Pelvis socket in chassis/leanGroup visual space (meters; y measured above tire ground contact y=0). */
+  pelvisLocal: Vec3TupleSchema,
+  /** Left hand grip target in frontSteerPivot space for motorcycles, or cabin chassis space for cars. */
+  leftGripLocal: Vec3TupleSchema,
+  /** Right hand grip target in frontSteerPivot space for motorcycles, or cabin chassis space for cars. */
+  rightGripLocal: Vec3TupleSchema,
+  /** Left footpeg / pedal target in leanGroup/chassis visual space. */
+  leftFootpegLocal: Vec3TupleSchema,
+  /** Right footpeg / pedal target in leanGroup/chassis visual space. */
+  rightFootpegLocal: Vec3TupleSchema,
+  /** Steering pivot origin in leanGroup/chassis visual space. */
+  steerPivotLocal: Vec3TupleSchema,
+  /** Yaw offset converting +Z character forward to -Z vehicle forward (Math.PI). */
+  riderForwardYawOffsetRad: z.number().finite(),
+  openCabin: z.boolean(),
+  visibleInThirdPerson: z.boolean(),
+  riderPose: z.enum(["ride_motorcycle", "seated_driver"]),
+  leanFactor: z.number().finite().min(0).max(1.5),
+  torsoForwardLeanRad: z.number().finite().min(-0.5).max(0.9),
+  passengerSeatLocal: Vec3TupleSchema.optional(),
+});
+export type VehicleSeatSocketSpec = z.infer<typeof VehicleSeatSocketSpecSchema>;
+
 export const VehicleSpecSchema = z.object({
-  id: z.string(),
-  name: z.string(),
+  id: z.string().min(1),
+  name: z.string().min(1),
   vehicleClass: VehicleClassSchema,
-  description: z.string(),
-  modelUrl: z.string().optional(),
-  massKg: z.number().positive(),
-  lengthM: z.number().positive(),
-  widthM: z.number().positive(),
-  heightM: z.number().positive(),
-  wheelbaseM: z.number().positive(),
-  trackWidthM: z.number().positive(),
-  wheelRadiusM: z.number().positive(),
-  suspensionRestM: z.number().positive(),
-  suspensionStiffness: z.number().positive(),
-  suspensionDamping: z.number().positive(),
-  maxEngineForce: z.number().positive(),
-  maxBrakeForce: z.number().positive(),
-  maxSteerRad: z.number().positive(),
-  maxSpeedKmh: z.number().positive(),
-  lateralGrip: z.number().positive(),
-  bodyColorHex: z.string(),
-  accentColorHex: z.string(),
-  spawnPosition: z.tuple([z.number(), z.number(), z.number()]),
-  spawnYawRad: z.number(),
-  costCredits: z.number().int().nonnegative(),
+  description: z.string().min(1),
+  modelUrl: z.string().min(1).optional(),
+  massKg: z.number().finite().positive().min(50).max(20000),
+  lengthM: z.number().finite().positive().min(1.0).max(18.0),
+  widthM: z.number().finite().positive().min(0.45).max(3.5),
+  heightM: z.number().finite().positive().min(0.6).max(4.5),
+  wheelbaseM: z.number().finite().positive().min(0.8).max(12.0),
+  trackWidthM: z.number().finite().positive().min(0.25).max(3.0),
+  wheelRadiusM: z.number().finite().positive().min(0.12).max(1.2),
+  suspensionRestM: z.number().finite().positive().min(0.05).max(1.2),
+  suspensionStiffness: z.number().finite().positive().min(5).max(250),
+  suspensionDamping: z.number().finite().positive().min(0.5).max(80),
+  maxEngineForce: z.number().finite().positive().min(200).max(100000),
+  maxBrakeForce: z.number().finite().positive().min(200).max(120000),
+  maxSteerRad: z.number().finite().positive().max(1.2),
+  maxSpeedKmh: z.number().finite().positive().min(10).max(400),
+  lateralGrip: z.number().finite().positive().min(0.5).max(30),
+  bodyColorHex: z.string().min(1),
+  accentColorHex: z.string().min(1),
+  spawnPosition: Vec3TupleSchema,
+  spawnYawRad: z.number().finite(),
+  costCredits: z.number().finite().int().nonnegative(),
+  seatSocket: VehicleSeatSocketSpecSchema,
 });
 
 export type VehicleSpec = z.infer<typeof VehicleSpecSchema>;
 
+export function validateVehicleSpec(raw: unknown): VehicleSpec {
+  return VehicleSpecSchema.parse(raw);
+}
+
 export const ExtraVehicleModelSchema = z.object({
-  id: z.string(),
-  name: z.string(),
+  id: z.string().min(1),
+  name: z.string().min(1),
   vehicleClass: VehicleClassSchema,
-  modelUrl: z.string(),
-  lengthM: z.number().positive(),
-  defaultColorHex: z.string(),
-  accentColorHex: z.string(),
+  modelUrl: z.string().min(1),
+  lengthM: z.number().finite().positive().min(1.0).max(18.0),
+  defaultColorHex: z.string().min(1),
+  accentColorHex: z.string().min(1),
 });
 
 export type ExtraVehicleModel = z.infer<typeof ExtraVehicleModelSchema>;
@@ -79,6 +116,22 @@ export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().p
     spawnPosition: [220.4, 0.0, 307.8],
     spawnYawRad: 0.08,
     costCredits: 0,
+    seatSocket: {
+      seatId: "driver",
+      pelvisLocal: [0.42, 0.64, 0.1],
+      leftGripLocal: [0.24, 0.91, -0.34],
+      rightGripLocal: [0.6, 0.91, -0.34],
+      leftFootpegLocal: [0.29, 0.32, -0.6],
+      rightFootpegLocal: [0.51, 0.32, -0.62],
+      steerPivotLocal: [0.42, 0.9, -0.34],
+      riderForwardYawOffsetRad: Math.PI,
+      openCabin: false,
+      visibleInThirdPerson: true,
+      riderPose: "seated_driver",
+      leanFactor: 0,
+      torsoForwardLeanRad: -0.08,
+      passengerSeatLocal: [-0.42, 0.64, 0.1],
+    },
   },
   {
     id: "h12-hatch",
@@ -106,6 +159,22 @@ export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().p
     spawnPosition: [-12.0, 0.0, 256.0],
     spawnYawRad: 0.2,
     costCredits: 200,
+    seatSocket: {
+      seatId: "driver",
+      pelvisLocal: [0.4, 0.62, 0.08],
+      leftGripLocal: [0.225, 0.89, -0.32],
+      rightGripLocal: [0.575, 0.89, -0.32],
+      leftFootpegLocal: [0.27, 0.3, -0.58],
+      rightFootpegLocal: [0.49, 0.3, -0.6],
+      steerPivotLocal: [0.4, 0.88, -0.32],
+      riderForwardYawOffsetRad: Math.PI,
+      openCabin: false,
+      visibleInThirdPerson: true,
+      riderPose: "seated_driver",
+      leanFactor: 0,
+      torsoForwardLeanRad: -0.06,
+      passengerSeatLocal: [-0.4, 0.62, 0.08],
+    },
   },
   {
     id: "h12-shuttle",
@@ -133,6 +202,22 @@ export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().p
     spawnPosition: [212.0, 0.0, 178.0],
     spawnYawRad: 0.0,
     costCredits: 0,
+    seatSocket: {
+      seatId: "driver",
+      pelvisLocal: [0.44, 0.94, -0.05],
+      leftGripLocal: [0.24, 1.25, -0.52],
+      rightGripLocal: [0.64, 1.25, -0.52],
+      leftFootpegLocal: [0.3, 0.56, -0.66],
+      rightFootpegLocal: [0.54, 0.56, -0.68],
+      steerPivotLocal: [0.44, 1.24, -0.52],
+      riderForwardYawOffsetRad: Math.PI,
+      openCabin: false,
+      visibleInThirdPerson: true,
+      riderPose: "seated_driver",
+      leanFactor: 0,
+      torsoForwardLeanRad: 0.04,
+      passengerSeatLocal: [-0.44, 0.94, -0.05],
+    },
   },
   {
     id: "h12-scooter",
@@ -157,11 +242,81 @@ export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().p
     lateralGrip: 8.8,
     bodyColorHex: "#c45a2b",
     accentColorHex: "#1e2328",
-    spawnPosition: [226.0, 0.0, 294.0],
+    spawnPosition: [227.5, 0.0, 300.5],
     spawnYawRad: -Math.PI * 0.72,
     costCredits: 0,
+    seatSocket: {
+      seatId: "driver",
+      pelvisLocal: [0, 0.78, 0.16],
+      leftGripLocal: [-0.315, 0.945, 0.305],
+      rightGripLocal: [0.315, 0.945, 0.305],
+      leftFootpegLocal: [-0.21, 0.295, 0.14],
+      rightFootpegLocal: [0.21, 0.295, 0.14],
+      steerPivotLocal: [0, 0, -0.72],
+      riderForwardYawOffsetRad: Math.PI,
+      openCabin: true,
+      visibleInThirdPerson: true,
+      riderPose: "ride_motorcycle",
+      leanFactor: 1.0,
+      torsoForwardLeanRad: 0.26,
+      passengerSeatLocal: [0, 0.84, 0.56],
+    },
   },
 ]);
+
+/**
+ * Second calibrated motorcycle fixture (upright 125cc commuter geometry) kept as a named export
+ * alongside VEHICLE_SPECS to preserve existing catalog cardinality tests while providing dual
+ * motorcycle coverage (touring + commuter).
+ */
+export const COMMUTER_MOTORCYCLE_SPEC: VehicleSpec = validateVehicleSpec({
+  id: "h12-commuter-bike",
+  name: "Islamabad 125 Commuter Motorcycle",
+  vehicleClass: "motorcycle",
+  description:
+    "Lightweight upright 125cc commuter motorcycle built for nimble Sector H-12 campus loops and city avenues.",
+  massKg: 122,
+  lengthM: 2.02,
+  widthM: 0.74,
+  heightM: 1.12,
+  wheelbaseM: 1.32,
+  trackWidthM: 0.44,
+  wheelRadiusM: 0.29,
+  suspensionRestM: 0.22,
+  suspensionStiffness: 22,
+  suspensionDamping: 3.4,
+  maxEngineForce: 1750,
+  maxBrakeForce: 2350,
+  maxSteerRad: 0.7,
+  maxSpeedKmh: 84,
+  lateralGrip: 8.6,
+  bodyColorHex: "#1f4b6e",
+  accentColorHex: "#1c2024",
+  spawnPosition: [225.0, 0.0, 303.5],
+  spawnYawRad: -Math.PI * 0.72,
+  costCredits: 0,
+  seatSocket: {
+    seatId: "driver",
+    pelvisLocal: [0, 0.76, 0.18],
+    leftGripLocal: [-0.295, 0.96, 0.295],
+    rightGripLocal: [0.295, 0.96, 0.295],
+    leftFootpegLocal: [-0.195, 0.285, 0.08],
+    rightFootpegLocal: [0.195, 0.285, 0.08],
+    steerPivotLocal: [0, 0, -0.66],
+    riderForwardYawOffsetRad: Math.PI,
+    openCabin: true,
+    visibleInThirdPerson: true,
+    riderPose: "ride_motorcycle",
+    leanFactor: 0.92,
+    torsoForwardLeanRad: 0.14,
+    passengerSeatLocal: [0, 0.8, 0.5],
+  },
+});
+
+export const VEHICLE_FIXTURE_SPECS: readonly VehicleSpec[] = [
+  ...VEHICLE_SPECS,
+  COMMUTER_MOTORCYCLE_SPEC,
+];
 
 export const EXTRA_VEHICLE_MODELS: readonly ExtraVehicleModel[] =
   ExtraVehicleModelSchema.array().parse([

@@ -1,0 +1,600 @@
+import { describe, expect, it } from "vitest";
+import {
+  AtomicSlotStorage,
+  computeSaveChecksum,
+  createDefaultSettings,
+  createSaveEnvelope,
+  getBackupSlotKey,
+  MAX_SAVE_BYTES,
+  migrateSavePayload,
+  OCCUPANCY_RESTORE_POLICY,
+  parseAndVerifySave,
+  SAVE_SCHEMA_VERSION,
+  type SavePayload,
+  type SlotKeyValueStore,
+  type SlotTransactionStore,
+} from "@h12/gameplay";
+
+function makeBaseV2Payload(overrides?: {
+  player?: Partial<SavePayload["player"]>;
+  progression?: Partial<SavePayload["progression"]>;
+  missions?: Partial<SavePayload["missions"]>;
+  environment?: Partial<SavePayload["environment"]>;
+  settings?: Partial<SavePayload["settings"]>;
+  schemaVersion?: number;
+}): SavePayload {
+  const defaultSettings = createDefaultSettings();
+  return {
+    schemaVersion: overrides?.schemaVersion ?? SAVE_SCHEMA_VERSION,
+    worldVersion: "h12-central-v1",
+    savedAtIso: "2026-12-13T10:15:00.000Z",
+    player: {
+      position: [224, 0.5, 311],
+      yawRad: 0.45,
+      inVehicleId: null,
+      seatId: null,
+      occupancyRestorePolicy: OCCUPANCY_RESTORE_POLICY,
+      savedVehiclePosition: null,
+      savedVehicleYawRad: null,
+      ...overrides?.player,
+    },
+    progression: {
+      credits: 480,
+      activeOutfitId: "outfit_windbreaker",
+      unlockedOutfits: ["outfit_campus_default", "outfit_windbreaker", "outfit_engineer_jacket"],
+      inventory: [
+        { id: "item_camera", name: "Campus Rangefinder", category: "gear", quantity: 1 },
+        { id: "item_pass_library", name: "Knowledge Commons Pass", category: "pass", quantity: 1 },
+      ],
+      photosTaken: 7,
+      discoveredLandmarks: ["civic_hall_plaza", "knowledge_commons", "concordia_east"],
+      ...overrides?.progression,
+    },
+    missions: {
+      activeMissionId: "m02_circuit_blueprint",
+      activeObjectiveIndex: 2,
+      completedMissionIds: ["m01_orientation"],
+      objectiveTimerRemaining: 94.5,
+      ...overrides?.missions,
+    },
+    environment: {
+      timeOfDayHours: 17.25,
+      weather: "golden_hour",
+      ...overrides?.environment,
+    },
+    settings: {
+      graphics: { ...defaultSettings.graphics, ...overrides?.settings?.graphics },
+      audio: { ...defaultSettings.audio, ...overrides?.settings?.audio },
+      accessibility: { ...defaultSettings.accessibility, ...overrides?.settings?.accessibility },
+      keyBindings: { ...defaultSettings.keyBindings, ...overrides?.settings?.keyBindings },
+    },
+  };
+}
+
+function makeLegacyV1Payload(inVehicleId: string | null = null): Record<string, unknown> {
+  const settings = createDefaultSettings();
+  return {
+    schemaVersion: 1,
+    worldVersion: "h12-central-v1",
+    savedAtIso: "2026-11-01T14:30:00.000Z",
+    player: {
+      position: [188.25, 0.4, 265.75],
+      yawRad: 1.15,
+      inVehicleId,
+    },
+    progression: {
+      credits: 640,
+      activeOutfitId: "outfit_engineer_jacket",
+      unlockedOutfits: ["outfit_campus_default", "outfit_windbreaker", "outfit_engineer_jacket"],
+      inventory: [
+        { id: "item_camera", name: "Campus Rangefinder", category: "gear", quantity: 1 },
+        { id: "item_photo_01", name: "Sunset Quad Print", category: "photo", quantity: 3 },
+      ],
+      photosTaken: 11,
+      discoveredLandmarks: ["civic_hall_plaza", "scholar_avenue", "central_library"],
+    },
+    missions: {
+      activeMissionId: "m03_monsoon_relay",
+      activeObjectiveIndex: 1,
+      completedMissionIds: ["m01_orientation", "m02_circuit_blueprint"],
+      objectiveTimerRemaining: 42.5,
+    },
+    environment: {
+      timeOfDayHours: 18.5,
+      weather: "monsoon_rain",
+    },
+    settings: {
+      ...settings,
+      audio: {
+        muted: false,
+        masterVolume: 0.6,
+        ambienceVolume: 0.5,
+        sfxVolume: 0.9,
+        musicVolume: 0.35,
+      },
+      accessibility: {
+        subtitles: true,
+        highContrastHud: true,
+        reducedMotion: true,
+        uiScale: 1.15,
+        mouseSensitivity: 1.4,
+        invertY: true,
+      },
+      keyBindings: {
+        ...settings.keyBindings,
+        vehicle: "KeyG",
+      },
+    },
+  };
+}
+
+function createInMemoryKvStore(backing = new Map<string, string>()): {
+  backing: Map<string, string>;
+  store: SlotKeyValueStore;
+} {
+  const store: SlotKeyValueStore = {
+    get: (key) => backing.get(key),
+    set: (key, value) => {
+      backing.set(key, value);
+    },
+    delete: (key) => {
+      backing.delete(key);
+    },
+  };
+  return { backing, store };
+}
+
+describe("SaveSystem v2 occupancy policy, safety guards, migration, and atomic recovery", () => {
+  it("A21: preserves seated vehicle occupancy fields and policy across export/import round-trip", () => {
+    expect(SAVE_SCHEMA_VERSION).toBe(2);
+    expect(MAX_SAVE_BYTES).toBe(512 * 1024);
+    expect(OCCUPANCY_RESTORE_POLICY).toBe("safe_on_foot_near_vehicle_v2");
+
+    const seatedPayload = makeBaseV2Payload({
+      player: {
+        position: [142.5, 0.85, 290.25],
+        yawRad: -0.75,
+        inVehicleId: "h12-scooter",
+        seatId: "driver",
+        occupancyRestorePolicy: OCCUPANCY_RESTORE_POLICY,
+        savedVehiclePosition: [142.5, 0.85, 290.25],
+        savedVehicleYawRad: -0.75,
+      },
+    });
+
+    const envelope = createSaveEnvelope(seatedPayload);
+    const exportedJson = JSON.stringify(envelope, null, 2);
+    const imported = parseAndVerifySave(exportedJson);
+
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+
+    expect(imported.migratedFromVersion).toBe(2);
+    expect(imported.warnings).toEqual([]);
+    expect(imported.payload.schemaVersion).toBe(2);
+    expect(imported.payload.player.inVehicleId).toBe("h12-scooter");
+    expect(imported.payload.player.seatId).toBe("driver");
+    expect(imported.payload.player.occupancyRestorePolicy).toBe("safe_on_foot_near_vehicle_v2");
+    expect(imported.payload.player.savedVehiclePosition).toEqual([142.5, 0.85, 290.25]);
+    expect(imported.payload.player.savedVehicleYawRad).toBe(-0.75);
+
+    // Pillion seat and omitted occupancyRestorePolicy also normalize cleanly on v2 round-trip
+    const pillionPayload: SavePayload = {
+      ...makeBaseV2Payload(),
+      player: {
+        position: [12, 1.1, -48],
+        yawRad: 0.2,
+        inVehicleId: "h12-scooter",
+        seatId: "pillion",
+        savedVehiclePosition: [12, 1.1, -48],
+        savedVehicleYawRad: 0.2,
+      },
+    };
+    const pillionImported = parseAndVerifySave(JSON.stringify(createSaveEnvelope(pillionPayload)));
+    expect(pillionImported.ok).toBe(true);
+    if (!pillionImported.ok) return;
+    expect(pillionImported.payload.player.seatId).toBe("pillion");
+    expect(pillionImported.payload.player.occupancyRestorePolicy).toBe(OCCUPANCY_RESTORE_POLICY);
+    expect(pillionImported.payload.player.savedVehiclePosition).toEqual([12, 1.1, -48]);
+  });
+
+  it("A22: rejects oversized, invalid JSON, non-finite coordinates, tampered checksums, and future versions without throwing", () => {
+    // 1. Oversized save (> 512 KiB) rejected BEFORE JSON.parse
+    const oversizedAscii = "x".repeat(MAX_SAVE_BYTES + 1);
+    const oversizedRes = parseAndVerifySave(oversizedAscii);
+    expect(oversizedRes).toEqual({
+      ok: false,
+      error: "Save file exceeds maximum allowed size (512 KiB).",
+    });
+
+    // Multi-byte UTF-8 string under char limit but over 512 KiB byte limit
+    const oversizedUtf8 = "\u{1F697}".repeat(Math.ceil(MAX_SAVE_BYTES / 4) + 1);
+    expect(oversizedUtf8.length).toBeLessThanOrEqual(MAX_SAVE_BYTES);
+    const oversizedUtf8Res = parseAndVerifySave(oversizedUtf8);
+    expect(oversizedUtf8Res).toEqual({
+      ok: false,
+      error: "Save file exceeds maximum allowed size (512 KiB).",
+    });
+
+    // 2. Invalid JSON formats
+    expect(parseAndVerifySave("{broken json").ok).toBe(false);
+    expect(parseAndVerifySave("").ok).toBe(false);
+    expect(parseAndVerifySave('{"payload":{"player":{"position":[NaN,0,0]}},"checksum":"12345678"}').ok).toBe(
+      false
+    );
+
+    // 3. NaN / Infinity / non-finite numeric fields (direct migration & signed JSON)
+    const nonFiniteCases: Array<{
+      label: string;
+      nullableField?: boolean;
+      mutate: (p: SavePayload) => void;
+    }> = [
+      {
+        label: "player.position NaN",
+        mutate: (p) => {
+          p.player.position = [Number.NaN, 0, 10];
+        },
+      },
+      {
+        label: "player.position Infinity",
+        mutate: (p) => {
+          p.player.position = [0, Number.POSITIVE_INFINITY, 10];
+        },
+      },
+      {
+        label: "player.yawRad -Infinity",
+        mutate: (p) => {
+          p.player.yawRad = Number.NEGATIVE_INFINITY;
+        },
+      },
+      {
+        label: "player.savedVehiclePosition NaN",
+        mutate: (p) => {
+          p.player.savedVehiclePosition = [1, 2, Number.NaN];
+        },
+      },
+      {
+        label: "player.savedVehicleYawRad Infinity",
+        nullableField: true,
+        mutate: (p) => {
+          p.player.savedVehicleYawRad = Number.POSITIVE_INFINITY;
+        },
+      },
+      {
+        label: "environment.timeOfDayHours NaN",
+        mutate: (p) => {
+          p.environment.timeOfDayHours = Number.NaN;
+        },
+      },
+      {
+        label: "settings.audio.masterVolume Infinity",
+        mutate: (p) => {
+          p.settings.audio.masterVolume = Number.POSITIVE_INFINITY;
+        },
+      },
+      {
+        label: "settings.accessibility.uiScale NaN",
+        mutate: (p) => {
+          p.settings.accessibility.uiScale = Number.NaN;
+        },
+      },
+      {
+        label: "settings.accessibility.mouseSensitivity Infinity",
+        mutate: (p) => {
+          p.settings.accessibility.mouseSensitivity = Number.POSITIVE_INFINITY;
+        },
+      },
+      {
+        label: "missions.objectiveTimerRemaining Infinity",
+        nullableField: true,
+        mutate: (p) => {
+          p.missions.objectiveTimerRemaining = Number.POSITIVE_INFINITY;
+        },
+      },
+    ];
+
+    for (const testCase of nonFiniteCases) {
+      const broken = makeBaseV2Payload();
+      testCase.mutate(broken);
+
+      const directRes = migrateSavePayload(broken);
+      expect(directRes.ok, `Expected migrateSavePayload to reject ${testCase.label}`).toBe(false);
+
+      if (!testCase.nullableField) {
+        // Non-nullable fields serialized through JSON (where NaN/Infinity become null) also fail verification
+        const signedBroken = JSON.stringify({
+          payload: broken,
+          checksum: computeSaveChecksum(broken),
+        });
+        const parsedRes = parseAndVerifySave(signedBroken);
+        expect(parsedRes.ok, `Expected parseAndVerifySave to reject ${testCase.label}`).toBe(false);
+      }
+    }
+
+    // Stringified "NaN"/"Infinity" in nullable numeric fields are also rejected by parseAndVerifySave
+    const stringifiedTimerPayload: Record<string, unknown> = {
+      ...makeBaseV2Payload(),
+      missions: {
+        ...makeBaseV2Payload().missions,
+        objectiveTimerRemaining: "Infinity",
+      },
+    };
+    const stringifiedTimerRaw = JSON.stringify({
+      payload: stringifiedTimerPayload,
+      checksum: computeSaveChecksum(stringifiedTimerPayload),
+    });
+    expect(parseAndVerifySave(stringifiedTimerRaw).ok).toBe(false);
+
+    // 4. Tampered checksum
+    const validRaw = JSON.stringify(createSaveEnvelope(makeBaseV2Payload()));
+    const tamperedRaw = validRaw.replace('"credits":480', '"credits":999999');
+    const tamperedRes = parseAndVerifySave(tamperedRaw);
+    expect(tamperedRes.ok).toBe(false);
+    if (!tamperedRes.ok) {
+      expect(tamperedRes.error.toLowerCase()).toContain("checksum");
+    }
+
+    // 5. Unsupported future schema version (schemaVersion: 99) with valid checksum
+    const futurePayload: Record<string, unknown> = {
+      ...makeBaseV2Payload(),
+      schemaVersion: 99,
+    };
+    const futureEnvelopeJson = JSON.stringify({
+      payload: futurePayload,
+      checksum: computeSaveChecksum(futurePayload),
+    });
+    const futureParsed = parseAndVerifySave(futureEnvelopeJson);
+    expect(futureParsed.ok).toBe(false);
+    if (!futureParsed.ok) {
+      expect(futureParsed.error).toContain("99");
+      expect(futureParsed.error.toLowerCase()).toContain("unsupported");
+    }
+
+    const futureMigrated = migrateSavePayload(futurePayload);
+    expect(futureMigrated.ok).toBe(false);
+    if (!futureMigrated.ok) {
+      expect(futureMigrated.error).toContain("99");
+    }
+  });
+
+  it("A55 (part 1): verifies legacy v1 checksum before migration and upgrades cleanly to v2 without data loss", () => {
+    // Seated v1 save (no seatId, no occupancyRestorePolicy, no savedVehiclePosition)
+    const v1Seated = makeLegacyV1Payload("h12-sedan");
+    const v1SeatedEnvelopeJson = JSON.stringify({
+      payload: v1Seated,
+      checksum: computeSaveChecksum(v1Seated),
+    });
+
+    const migratedSeated = parseAndVerifySave(v1SeatedEnvelopeJson);
+    expect(migratedSeated.ok).toBe(true);
+    if (!migratedSeated.ok) return;
+
+    expect(migratedSeated.migratedFromVersion).toBe(1);
+    expect(migratedSeated.warnings.length).toBeGreaterThan(0);
+    expect(migratedSeated.payload.schemaVersion).toBe(2);
+
+    // Occupancy defaults populated for v2
+    expect(migratedSeated.payload.player.inVehicleId).toBe("h12-sedan");
+    expect(migratedSeated.payload.player.seatId).toBe("driver");
+    expect(migratedSeated.payload.player.occupancyRestorePolicy).toBe(OCCUPANCY_RESTORE_POLICY);
+    expect(migratedSeated.payload.player.savedVehiclePosition).toEqual([188.25, 0.4, 265.75]);
+    expect(migratedSeated.payload.player.savedVehicleYawRad).toBe(1.15);
+
+    // Progression, missions, environment, and settings preserved intact
+    expect(migratedSeated.payload.progression.credits).toBe(640);
+    expect(migratedSeated.payload.progression.activeOutfitId).toBe("outfit_engineer_jacket");
+    expect(migratedSeated.payload.progression.unlockedOutfits).toEqual([
+      "outfit_campus_default",
+      "outfit_windbreaker",
+      "outfit_engineer_jacket",
+    ]);
+    expect(migratedSeated.payload.progression.discoveredLandmarks).toEqual([
+      "civic_hall_plaza",
+      "scholar_avenue",
+      "central_library",
+    ]);
+    expect(migratedSeated.payload.progression.photosTaken).toBe(11);
+    expect(migratedSeated.payload.progression.inventory).toHaveLength(2);
+    expect(migratedSeated.payload.missions).toEqual({
+      activeMissionId: "m03_monsoon_relay",
+      activeObjectiveIndex: 1,
+      completedMissionIds: ["m01_orientation", "m02_circuit_blueprint"],
+      objectiveTimerRemaining: 42.5,
+    });
+    expect(migratedSeated.payload.environment).toEqual({
+      timeOfDayHours: 18.5,
+      weather: "monsoon_rain",
+    });
+    expect(migratedSeated.payload.settings.audio.masterVolume).toBe(0.6);
+    expect(migratedSeated.payload.settings.accessibility.highContrastHud).toBe(true);
+    expect(migratedSeated.payload.settings.accessibility.uiScale).toBe(1.15);
+    expect(migratedSeated.payload.settings.keyBindings.vehicle).toBe("KeyG");
+
+    // On-foot v1 save migrates with seatId: null
+    const v1OnFoot = makeLegacyV1Payload(null);
+    const v1OnFootEnvelopeJson = JSON.stringify({
+      payload: v1OnFoot,
+      checksum: computeSaveChecksum(v1OnFoot),
+    });
+    const migratedOnFoot = parseAndVerifySave(v1OnFootEnvelopeJson);
+    expect(migratedOnFoot.ok).toBe(true);
+    if (!migratedOnFoot.ok) return;
+
+    expect(migratedOnFoot.migratedFromVersion).toBe(1);
+    expect(migratedOnFoot.payload.schemaVersion).toBe(2);
+    expect(migratedOnFoot.payload.player.inVehicleId).toBeNull();
+    expect(migratedOnFoot.payload.player.seatId).toBeNull();
+    expect(migratedOnFoot.payload.player.occupancyRestorePolicy).toBe(OCCUPANCY_RESTORE_POLICY);
+
+    // Out-of-bounds finite legacy settings clamp safely during v1 -> v2 migration
+    const v1Drifted = makeLegacyV1Payload(null);
+    (v1Drifted.environment as Record<string, unknown>).timeOfDayHours = 25.5;
+    ((v1Drifted.settings as Record<string, unknown>).audio as Record<string, unknown>).masterVolume = 1.4;
+    const migratedDrifted = migrateSavePayload(v1Drifted);
+    expect(migratedDrifted.ok).toBe(true);
+    if (!migratedDrifted.ok) return;
+    expect(migratedDrifted.payload.environment.timeOfDayHours).toBe(24);
+    expect(migratedDrifted.payload.settings.audio.masterVolume).toBe(1);
+    expect(migratedDrifted.warnings.some((w) => w.includes("Clamped legacy"))).toBe(true);
+  });
+
+  it("A55 (part 2): recovers prior valid save from backup via AtomicSlotStorage on interrupted/corrupt primary write", async () => {
+    const backing = new Map<string, string>();
+    let failPrimaryWriteWithCorruption = false;
+
+    const faultInjectableStore: SlotKeyValueStore = {
+      get: (key) => backing.get(key),
+      set: (key, value) => {
+        if (failPrimaryWriteWithCorruption && !key.endsWith("__backup")) {
+          // Simulate power loss / tab crash leaving truncated JSON in primary slot
+          backing.set(key, value.slice(0, 64));
+          throw new Error("Simulated interrupted primary write");
+        }
+        backing.set(key, value);
+      },
+      delete: (key) => {
+        backing.delete(key);
+      },
+    };
+
+    const storage = new AtomicSlotStorage(faultInjectableStore);
+
+    // Save #1 -> primary stores 300 credits, no backup yet
+    const save1 = makeBaseV2Payload({ progression: { credits: 300 } });
+    await storage.save("autosave", save1);
+    expect(backing.has("autosave")).toBe(true);
+    expect(backing.has(getBackupSlotKey("autosave"))).toBe(false);
+
+    // Save #2 -> Save #1 promoted to autosave__backup, primary updated to 750 credits
+    const save2 = makeBaseV2Payload({
+      progression: { credits: 750 },
+      player: {
+        position: [45, 0.5, -120],
+        yawRad: 0.9,
+        inVehicleId: "h12-scooter",
+        seatId: "driver",
+        occupancyRestorePolicy: OCCUPANCY_RESTORE_POLICY,
+        savedVehiclePosition: [45, 0.5, -120],
+        savedVehicleYawRad: 0.9,
+      },
+    });
+    await storage.save("autosave", save2);
+    expect(backing.has(getBackupSlotKey("autosave"))).toBe(true);
+
+    const loadedBeforeCrash = await storage.loadWithDetails("autosave");
+    expect(loadedBeforeCrash.recoveredFromBackup).toBe(false);
+    expect(loadedBeforeCrash.payload?.progression.credits).toBe(750);
+
+    // Save #3 -> backup receives Save #2 (750 credits), then primary write interrupts mid-stream
+    failPrimaryWriteWithCorruption = true;
+    const save3 = makeBaseV2Payload({ progression: { credits: 1200 } });
+    await expect(storage.save("autosave", save3)).rejects.toThrow(
+      "Simulated interrupted primary write"
+    );
+
+    // Verify primary is indeed corrupted
+    expect(parseAndVerifySave(backing.get("autosave") ?? "").ok).toBe(false);
+
+    // Automatic recovery from autosave__backup restores Save #2 cleanly!
+    const recoveredDetails = await storage.loadWithDetails("autosave");
+    expect(recoveredDetails.recoveredFromBackup).toBe(true);
+    expect(recoveredDetails.payload?.progression.credits).toBe(750);
+    expect(recoveredDetails.payload?.player.inVehicleId).toBe("h12-scooter");
+    expect(recoveredDetails.payload?.player.seatId).toBe("driver");
+    expect(recoveredDetails.payload?.player.occupancyRestorePolicy).toBe(OCCUPANCY_RESTORE_POLICY);
+    expect(recoveredDetails.warnings.some((w) => w.includes("autosave__backup"))).toBe(true);
+
+    const recoveredViaLoad = await storage.load("autosave");
+    expect(recoveredViaLoad?.progression.credits).toBe(750);
+
+    const recoveredDirect = await storage.recoverFromBackup("autosave");
+    expect(recoveredDirect?.progression.credits).toBe(750);
+    expect(await storage.has("autosave")).toBe(true);
+
+    // A second failed write while primary is already corrupted must NOT overwrite the valid backup
+    const save4 = makeBaseV2Payload({ progression: { credits: 1500 } });
+    await expect(storage.save("autosave", save4)).rejects.toThrow(
+      "Simulated interrupted primary write"
+    );
+    const stillRecovered = await storage.load("autosave");
+    expect(stillRecovered?.progression.credits).toBe(750);
+
+    // Once storage recovers, a fresh valid write succeeds and restores normal non-backup loads
+    failPrimaryWriteWithCorruption = false;
+    await storage.save("autosave", save4);
+    const freshLoad = await storage.loadWithDetails("autosave");
+    expect(freshLoad.recoveredFromBackup).toBe(false);
+    expect(freshLoad.payload?.progression.credits).toBe(1500);
+  });
+
+  it("supports atomic transactional rollback and legacy v1 backup recovery in AtomicSlotStorage", async () => {
+    // 1. Transactional rollback leaves prior primary slot completely untouched
+    const committed = new Map<string, string>();
+    let abortOnPrimarySet = false;
+
+    const transactionalStore: SlotKeyValueStore = {
+      get: (key) => committed.get(key),
+      set: (key, value) => {
+        committed.set(key, value);
+      },
+      runTransaction: async (_mode, fn) => {
+        const staged = new Map(committed);
+        const tx: SlotTransactionStore = {
+          get: (key) => staged.get(key),
+          set: (key, value) => {
+            if (abortOnPrimarySet && !key.endsWith("__backup")) {
+              throw new Error("Simulated IndexedDB transaction abort");
+            }
+            staged.set(key, value);
+          },
+          delete: (key) => {
+            staged.delete(key);
+          },
+        };
+        const result = await fn(tx);
+        committed.clear();
+        for (const [k, v] of staged.entries()) {
+          committed.set(k, v);
+        }
+        return result;
+      },
+    };
+
+    const txStorage = new AtomicSlotStorage(transactionalStore);
+    await txStorage.save("slot1", makeBaseV2Payload({ progression: { credits: 500 } }));
+
+    abortOnPrimarySet = true;
+    await expect(
+      txStorage.save("slot1", makeBaseV2Payload({ progression: { credits: 900 } }))
+    ).rejects.toThrow("Simulated IndexedDB transaction abort");
+
+    const afterAbort = await txStorage.loadWithDetails("slot1");
+    expect(afterAbort.recoveredFromBackup).toBe(false);
+    expect(afterAbort.payload?.progression.credits).toBe(500);
+
+    // 2. Corrupted primary slot with valid legacy v1 backup recovers AND migrates to v2
+    const { backing, store } = createInMemoryKvStore();
+    const v1Backup = makeLegacyV1Payload("h12-sedan");
+    backing.set("legacySlot", "{corrupt-primary");
+    backing.set(
+      getBackupSlotKey("legacySlot"),
+      JSON.stringify({ payload: v1Backup, checksum: computeSaveChecksum(v1Backup) })
+    );
+
+    const legacyStorage = new AtomicSlotStorage(store);
+    const recoveredLegacy = await legacyStorage.loadWithDetails("legacySlot");
+    expect(recoveredLegacy.recoveredFromBackup).toBe(true);
+    expect(recoveredLegacy.migratedFromVersion).toBe(1);
+    expect(recoveredLegacy.payload?.schemaVersion).toBe(2);
+    expect(recoveredLegacy.payload?.player.seatId).toBe("driver");
+    expect(recoveredLegacy.payload?.progression.credits).toBe(640);
+
+    // 3. Both primary and backup corrupted throws cleanly and recoverFromBackup returns null
+    backing.set("brokenSlot", "{corrupt-primary");
+    backing.set(getBackupSlotKey("brokenSlot"), "{corrupt-backup");
+    await expect(legacyStorage.load("brokenSlot")).rejects.toThrow();
+    expect(await legacyStorage.recoverFromBackup("brokenSlot")).toBeNull();
+    expect(await legacyStorage.has("brokenSlot")).toBe(false);
+    expect(await legacyStorage.load("emptySlot")).toBeNull();
+  });
+});

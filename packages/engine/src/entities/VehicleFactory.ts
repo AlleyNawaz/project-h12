@@ -1,7 +1,21 @@
 import * as THREE from "three";
-import type { VehicleSpec } from "@h12/content";
+import type { VehicleSeatSocketSpec, VehicleSpec } from "@h12/content";
 import { cloneNormalizedGlb } from "../assets/AssetLoader";
 import type { VehiclePhysicsState } from "../physics/PhysicsWorld";
+
+export { THREE };
+
+export interface VehicleSeatRuntimeSocket {
+  readonly seatId: "driver";
+  readonly spec: VehicleSeatSocketSpec;
+  readonly seatAnchor: THREE.Object3D;
+  readonly leftGripTarget: THREE.Object3D;
+  readonly rightGripTarget: THREE.Object3D;
+  readonly leftFootpegTarget: THREE.Object3D;
+  readonly rightFootpegTarget: THREE.Object3D;
+  readonly passengerAnchor: THREE.Object3D | null;
+  ready: boolean;
+}
 
 export interface VehicleVisualRig {
   spec: VehicleSpec;
@@ -11,6 +25,7 @@ export interface VehicleVisualRig {
   brakeLightMat: THREE.MeshStandardMaterial;
   headlightMat: THREE.MeshStandardMaterial;
   headlightSpot: THREE.SpotLight;
+  seatSocket: VehicleSeatRuntimeSocket;
   dispose: (scene: THREE.Scene) => void;
 }
 
@@ -662,7 +677,7 @@ function buildSculptedTouringMotorcycle(
   wheelsOut: THREE.Object3D[],
   frontPivotsOut: THREE.Object3D[],
   disposables: Array<{ dispose(): void }>
-): THREE.Group {
+): { leanGroup: THREE.Group; seatSocket: VehicleSeatRuntimeSocket } {
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     disposables.push(g);
     return g;
@@ -755,6 +770,7 @@ function buildSculptedTouringMotorcycle(
 
   const wheelR = spec.wheelRadiusM;
   const halfWB = spec.wheelbaseM * 0.5;
+  const ss = spec.seatSocket;
 
   const motoRoot = new THREE.Group();
   motoRoot.name = "TouringMotorcycleRoot";
@@ -827,7 +843,11 @@ function buildSculptedTouringMotorcycle(
   // ---------------------------------------------------------------------------
   const frontSteerPivot = new THREE.Group();
   frontSteerPivot.name = "MotorcycleFrontSteerPivot";
-  frontSteerPivot.position.set(0, 0, -halfWB);
+  frontSteerPivot.position.set(
+    ss.steerPivotLocal[0],
+    ss.steerPivotLocal[1],
+    ss.steerPivotLocal[2]
+  );
   leanGroup.add(frontSteerPivot);
 
   const frontWheelMount = new THREE.Group();
@@ -960,13 +980,17 @@ function buildSculptedTouringMotorcycle(
     frontSteerPivot.add(riser);
   }
 
+  const gripX = Math.max(0.22, Math.abs(ss.rightGripLocal[0]));
+  const gripY = ss.rightGripLocal[1];
+  const gripZ = ss.rightGripLocal[2];
+
   const barCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.36, 0.94, 0.3),
-    new THREE.Vector3(-0.22, 0.955, 0.25),
-    new THREE.Vector3(-0.07, 0.93, 0.225),
-    new THREE.Vector3(0.07, 0.93, 0.225),
-    new THREE.Vector3(0.22, 0.955, 0.25),
-    new THREE.Vector3(0.36, 0.94, 0.3),
+    new THREE.Vector3(-(gripX + 0.045), gripY - 0.005, gripZ + 0.015),
+    new THREE.Vector3(-(gripX - 0.095), gripY + 0.01, gripZ - 0.035),
+    new THREE.Vector3(-0.07, gripY - 0.015, 0.225),
+    new THREE.Vector3(0.07, gripY - 0.015, 0.225),
+    new THREE.Vector3(gripX - 0.095, gripY + 0.01, gripZ - 0.035),
+    new THREE.Vector3(gripX + 0.045, gripY - 0.005, gripZ + 0.015),
   ]);
   const barGeo = trackGeo(new THREE.TubeGeometry(barCurve, 22, 0.014, 8, false));
   const handlebars = new THREE.Mesh(barGeo, chromeMat);
@@ -980,22 +1004,22 @@ function buildSculptedTouringMotorcycle(
   const mirrorHeadGeo = trackGeo(new THREE.SphereGeometry(0.048, 12, 10));
   for (const side of [-1, 1] as const) {
     const grip = new THREE.Mesh(gripGeo, leatherMat);
-    grip.position.set(side * 0.315, 0.945, 0.285);
+    grip.position.set(side * gripX, gripY, gripZ);
     grip.rotation.y = -side * 0.32;
     frontSteerPivot.add(grip);
 
     const lever = new THREE.Mesh(leverGeo, alloyMat);
-    lever.position.set(side * 0.27, 0.935, 0.235);
+    lever.position.set(side * (gripX - 0.045), gripY - 0.01, gripZ - 0.05);
     lever.rotation.y = -side * 0.32;
     frontSteerPivot.add(lever);
 
     const stalk = new THREE.Mesh(mirrorStalkGeo, chromeMat);
-    stalk.position.set(side * 0.26, 1.015, 0.255);
+    stalk.position.set(side * (gripX - 0.055), gripY + 0.07, gripZ - 0.03);
     stalk.rotation.z = -side * 0.38;
     frontSteerPivot.add(stalk);
 
     const mirror = new THREE.Mesh(mirrorHeadGeo, chromeMat);
-    mirror.position.set(side * 0.315, 1.08, 0.25);
+    mirror.position.set(side * gripX, gripY + 0.135, gripZ - 0.035);
     mirror.scale.set(1.25, 0.72, 0.35);
     frontSteerPivot.add(mirror);
   }
@@ -1154,7 +1178,7 @@ function buildSculptedTouringMotorcycle(
   const riderSeatGeo = trackGeo(new THREE.CapsuleGeometry(0.115, 0.26, 8, 14));
   riderSeatGeo.rotateX(Math.PI / 2);
   const riderSeat = new THREE.Mesh(riderSeatGeo, leatherMat);
-  riderSeat.position.set(0, 0.695, 0.22);
+  riderSeat.position.set(ss.pelvisLocal[0], ss.pelvisLocal[1] - 0.085, ss.pelvisLocal[2]);
   riderSeat.scale.set(1.22, 0.62, 1.0);
   riderSeat.rotation.x = -0.05;
   riderSeat.castShadow = true;
@@ -1163,7 +1187,12 @@ function buildSculptedTouringMotorcycle(
   const pillionSeatGeo = trackGeo(new THREE.CapsuleGeometry(0.105, 0.24, 8, 14));
   pillionSeatGeo.rotateX(Math.PI / 2);
   const pillionSeat = new THREE.Mesh(pillionSeatGeo, leatherMat);
-  pillionSeat.position.set(0, 0.765, 0.56);
+  const pillionAnchorLocal = ss.passengerSeatLocal ?? [0, 0.84, 0.56];
+  pillionSeat.position.set(
+    pillionAnchorLocal[0],
+    pillionAnchorLocal[1] - 0.075,
+    pillionAnchorLocal[2]
+  );
   pillionSeat.scale.set(1.16, 0.64, 1.0);
   pillionSeat.rotation.x = -0.08;
   pillionSeat.castShadow = true;
@@ -1270,7 +1299,8 @@ function buildSculptedTouringMotorcycle(
     const pegGeo = trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.11, 8));
     pegGeo.rotateZ(Math.PI / 2);
     const peg = new THREE.Mesh(pegGeo, alloyMat);
-    peg.position.set(side * 0.21, 0.28, 0.14);
+    const pegX = Math.max(0.14, Math.abs(ss.rightFootpegLocal[0]));
+    peg.position.set(side * pegX, ss.rightFootpegLocal[1] - 0.015, ss.rightFootpegLocal[2]);
     leanGroup.add(peg);
   }
 
@@ -1282,11 +1312,143 @@ function buildSculptedTouringMotorcycle(
     frameMat
   );
 
+  // ---------------------------------------------------------------------------
+  // 5. Calibrated 3D Rider Seat, Handlebar Grip & Footpeg Sockets
+  // ---------------------------------------------------------------------------
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.name = "SeatSocket_driver";
+  seatAnchor.position.set(ss.pelvisLocal[0], ss.pelvisLocal[1], ss.pelvisLocal[2]);
+  seatAnchor.rotation.y = ss.riderForwardYawOffsetRad;
+  leanGroup.add(seatAnchor);
+
+  const leftGripTarget = new THREE.Object3D();
+  leftGripTarget.name = "GripTarget_left";
+  leftGripTarget.position.set(ss.leftGripLocal[0], ss.leftGripLocal[1], ss.leftGripLocal[2]);
+  frontSteerPivot.add(leftGripTarget);
+
+  const rightGripTarget = new THREE.Object3D();
+  rightGripTarget.name = "GripTarget_right";
+  rightGripTarget.position.set(ss.rightGripLocal[0], ss.rightGripLocal[1], ss.rightGripLocal[2]);
+  frontSteerPivot.add(rightGripTarget);
+
+  const leftFootpegTarget = new THREE.Object3D();
+  leftFootpegTarget.name = "FootpegTarget_left";
+  leftFootpegTarget.position.set(
+    ss.leftFootpegLocal[0],
+    ss.leftFootpegLocal[1],
+    ss.leftFootpegLocal[2]
+  );
+  leanGroup.add(leftFootpegTarget);
+
+  const rightFootpegTarget = new THREE.Object3D();
+  rightFootpegTarget.name = "FootpegTarget_right";
+  rightFootpegTarget.position.set(
+    ss.rightFootpegLocal[0],
+    ss.rightFootpegLocal[1],
+    ss.rightFootpegLocal[2]
+  );
+  leanGroup.add(rightFootpegTarget);
+
+  let passengerAnchor: THREE.Object3D | null = null;
+  if (ss.passengerSeatLocal) {
+    passengerAnchor = new THREE.Object3D();
+    passengerAnchor.name = "SeatSocket_passenger";
+    passengerAnchor.position.set(
+      ss.passengerSeatLocal[0],
+      ss.passengerSeatLocal[1],
+      ss.passengerSeatLocal[2]
+    );
+    passengerAnchor.rotation.y = ss.riderForwardYawOffsetRad;
+    leanGroup.add(passengerAnchor);
+  }
+
+  const seatSocket: VehicleSeatRuntimeSocket = {
+    seatId: ss.seatId,
+    spec: ss,
+    seatAnchor,
+    leftGripTarget,
+    rightGripTarget,
+    leftFootpegTarget,
+    rightFootpegTarget,
+    passengerAnchor,
+    ready: true,
+  };
+
   group.add(motoRoot);
   wheelsOut.push(frontWheelSpin, rearWheelSpin);
   frontPivotsOut.push(frontSteerPivot);
 
-  return leanGroup;
+  return { leanGroup, seatSocket };
+}
+
+function buildCabinSeatSocket(
+  group: THREE.Group,
+  spec: VehicleSpec
+): VehicleSeatRuntimeSocket {
+  const ss = spec.seatSocket;
+  const cabinSocketGroup = new THREE.Group();
+  cabinSocketGroup.name = "VehicleCabinSocketGroup";
+  cabinSocketGroup.position.y = computeChassisGroundOffsetY(spec);
+  group.add(cabinSocketGroup);
+
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.name = "SeatSocket_driver";
+  seatAnchor.position.set(ss.pelvisLocal[0], ss.pelvisLocal[1], ss.pelvisLocal[2]);
+  seatAnchor.rotation.y = ss.riderForwardYawOffsetRad;
+  cabinSocketGroup.add(seatAnchor);
+
+  const leftGripTarget = new THREE.Object3D();
+  leftGripTarget.name = "GripTarget_left";
+  leftGripTarget.position.set(ss.leftGripLocal[0], ss.leftGripLocal[1], ss.leftGripLocal[2]);
+  cabinSocketGroup.add(leftGripTarget);
+
+  const rightGripTarget = new THREE.Object3D();
+  rightGripTarget.name = "GripTarget_right";
+  rightGripTarget.position.set(ss.rightGripLocal[0], ss.rightGripLocal[1], ss.rightGripLocal[2]);
+  cabinSocketGroup.add(rightGripTarget);
+
+  const leftFootpegTarget = new THREE.Object3D();
+  leftFootpegTarget.name = "FootpegTarget_left";
+  leftFootpegTarget.position.set(
+    ss.leftFootpegLocal[0],
+    ss.leftFootpegLocal[1],
+    ss.leftFootpegLocal[2]
+  );
+  cabinSocketGroup.add(leftFootpegTarget);
+
+  const rightFootpegTarget = new THREE.Object3D();
+  rightFootpegTarget.name = "FootpegTarget_right";
+  rightFootpegTarget.position.set(
+    ss.rightFootpegLocal[0],
+    ss.rightFootpegLocal[1],
+    ss.rightFootpegLocal[2]
+  );
+  cabinSocketGroup.add(rightFootpegTarget);
+
+  let passengerAnchor: THREE.Object3D | null = null;
+  if (ss.passengerSeatLocal) {
+    passengerAnchor = new THREE.Object3D();
+    passengerAnchor.name = "SeatSocket_passenger";
+    passengerAnchor.position.set(
+      ss.passengerSeatLocal[0],
+      ss.passengerSeatLocal[1],
+      ss.passengerSeatLocal[2]
+    );
+    passengerAnchor.rotation.y = ss.riderForwardYawOffsetRad;
+    cabinSocketGroup.add(passengerAnchor);
+  }
+
+  return {
+    seatId: ss.seatId,
+    spec: ss,
+    seatAnchor,
+    leftGripTarget,
+    rightGripTarget,
+    leftFootpegTarget,
+    rightFootpegTarget,
+    passengerAnchor,
+    ready: true,
+  };
 }
 
 export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): VehicleVisualRig {
@@ -1315,8 +1477,12 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
   };
 
   let disposed = false;
+  let seatSocket: VehicleSeatRuntimeSocket;
 
   if (spec.modelUrl) {
+    // Mount calibrated cabin sockets synchronously so seating/IK work immediately (including headless tests).
+    seatSocket = buildCabinSeatSocket(group, spec);
+
     // Load sculpted CC0 Kenney Car Kit GLB asynchronously with articulated real wheels & clearcoat PBR.
     const modelUrl = spec.modelUrl;
     if (typeof window !== "undefined") {
@@ -1363,14 +1529,15 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
             headlightSpot.position.set(0, lampWorldY, frontZ);
             headlightSpot.target.position.set(0, holder.position.y + 0.15, frontZ - 22);
           }
+          group.updateMatrixWorld(true);
         })
         .catch(() => {
           // Non-fatal in offline/headless contexts; rig remains valid and safely disposable.
         });
     }
   } else {
-    // Sculpted multi-part Touring Motorcycle (h12-scooter / motorcycle class without GLB)
-    const leanGroup = buildSculptedTouringMotorcycle(
+    // Sculpted multi-part Touring / Commuter Motorcycle (motorcycle class without GLB)
+    const built = buildSculptedTouringMotorcycle(
       group,
       spec,
       headlightMat,
@@ -1379,7 +1546,8 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
       frontWheelPivots,
       disposables
     );
-    meta.motorcycleLeanGroup = leanGroup;
+    meta.motorcycleLeanGroup = built.leanGroup;
+    seatSocket = built.seatSocket;
     meta.wheelSpinSign = -1;
     meta.suspensionScale = 1;
 
@@ -1389,6 +1557,7 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
   }
 
   scene.add(group);
+  group.updateMatrixWorld(true);
 
   const rig: VehicleVisualRig = {
     spec,
@@ -1398,8 +1567,10 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
     brakeLightMat,
     headlightMat,
     headlightSpot,
+    seatSocket,
     dispose(s: THREE.Scene) {
       disposed = true;
+      seatSocket.ready = false;
       s.remove(group);
       for (const d of disposables) d.dispose();
       disposables.length = 0;
@@ -1414,7 +1585,8 @@ export function syncVehicleRig(
   rig: VehicleVisualRig,
   phys: VehiclePhysicsState,
   lightsOn: boolean,
-  isDriven: boolean
+  isDriven: boolean,
+  dt = 1 / 60
 ): void {
   rig.group.position.copy(phys.position);
   rig.group.quaternion.copy(phys.quaternion);
@@ -1448,21 +1620,38 @@ export function syncVehicleRig(
     w.position.y = deltaWorldM * suspScale;
   }
 
-  // Smooth authentic banking lean on the Margalla Touring Motorcycle
+  // Smooth authentic banking lean on motorcycles: upright at standstill while driven, kickstand tilt only when parked
   if (meta?.motorcycleLeanGroup) {
-    const speedFactor = Math.min(1, Math.abs(phys.speedMs) / 14);
-    const targetLean = isDriven
-      ? THREE.MathUtils.clamp(phys.steerAngle * speedFactor * 0.58, -0.34, 0.34)
-      : Math.abs(phys.speedMs) < 0.25
-        ? 0.075
-        : 0;
-    meta.currentLeanRad += (targetLean - meta.currentLeanRad) * 0.16;
+    const absSpeed = Math.abs(phys.speedMs);
+    let targetLean = 0;
+    if (isDriven) {
+      if (absSpeed >= 0.35) {
+        const speedFactor = Math.min(1, (absSpeed - 0.35) / 13.65);
+        const leanScale = rig.seatSocket.spec.leanFactor;
+        targetLean = THREE.MathUtils.clamp(
+          phys.steerAngle * speedFactor * 0.58 * leanScale,
+          -0.34,
+          0.34
+        );
+      } else {
+        targetLean = 0;
+      }
+    } else if (absSpeed < 0.25) {
+      targetLean = 0.075;
+    }
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 1 / 60;
+    const leanAlpha = 1 - Math.exp(-10.5 * safeDt);
+    meta.currentLeanRad += (targetLean - meta.currentLeanRad) * leanAlpha;
+    if (Math.abs(targetLean) < 1e-4 && Math.abs(meta.currentLeanRad) < 1e-4) {
+      meta.currentLeanRad = 0;
+    }
     meta.motorcycleLeanGroup.rotation.z = meta.currentLeanRad;
   }
 
   rig.brakeLightMat.emissiveIntensity = phys.braking ? 2.4 : lightsOn ? 0.65 : 0.12;
   rig.headlightMat.emissiveIntensity = lightsOn || isDriven ? 2.0 : 0.2;
   rig.headlightSpot.intensity = lightsOn && isDriven ? 32 : 0;
+  rig.group.updateMatrixWorld(true);
 }
 
 /**

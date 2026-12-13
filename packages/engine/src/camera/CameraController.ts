@@ -39,12 +39,30 @@ export class CameraController {
     return next;
   }
 
+  public cycleCameraMode(isDriving: boolean): CameraMode {
+    if (isDriving) {
+      const next: CameraMode = this.mode === "first_person" ? "vehicle_chase" : "first_person";
+      this.setMode(next);
+      return next;
+    }
+    return this.cycleOnFootMode();
+  }
+
   public getYaw(): number {
     return this.yaw;
   }
 
+  public getPitch(): number {
+    return this.pitch;
+  }
+
   public setYaw(yaw: number): void {
     this.yaw = yaw;
+  }
+
+  public setOrbitAngles(yaw: number, pitch: number): void {
+    this.yaw = yaw;
+    this.pitch = Math.max(-0.55, Math.min(1.15, pitch));
   }
 
   public applyLookDelta(dx: number, dy: number): void {
@@ -67,13 +85,16 @@ export class CameraController {
     targetYaw: number,
     isDriving: boolean,
     vehicleSpeedMs: number,
-    raycastObstacle: RaycastDistanceFn
+    raycastObstacle: RaycastDistanceFn,
+    firstPersonEyePos?: THREE.Vector3
   ): void {
     const effectiveMode: CameraMode =
       this.mode === "photo_orbit"
         ? "photo_orbit"
         : isDriving
-          ? "vehicle_chase"
+          ? this.mode === "first_person"
+            ? "first_person"
+            : "vehicle_chase"
           : this.mode;
 
     // Gentle chase alignment when driving fast
@@ -85,8 +106,20 @@ export class CameraController {
       this.yaw += diff * Math.min(1, dt * 2.4);
     }
 
-    const pivot = targetPos.clone();
-    pivot.y += effectiveMode === "first_person" ? 1.62 : effectiveMode === "vehicle_chase" ? 1.7 : 1.55;
+    const pivot =
+      effectiveMode === "first_person" && firstPersonEyePos
+        ? firstPersonEyePos.clone()
+        : targetPos.clone();
+    if (!(effectiveMode === "first_person" && firstPersonEyePos)) {
+      pivot.y +=
+        effectiveMode === "first_person"
+          ? isDriving
+            ? 0.62
+            : 1.62
+          : effectiveMode === "vehicle_chase"
+            ? 1.55
+            : 1.55;
+    }
 
     const desiredPos = new THREE.Vector3();
     const desiredLook = pivot.clone();

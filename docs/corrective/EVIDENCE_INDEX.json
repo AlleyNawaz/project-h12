@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0.0",
+  "baseSha": "c3ac25cbcf920ff1d0b092f981d0a9116a81912b",
+  "environment": {
+    "os": "macOS 27.2.1 (26B131)",
+    "cpu": "Apple M1",
+    "ramBytes": 8589934592,
+    "browser": "Brave Browser 159.1.101.63",
+    "node": "v26.13.1",
+    "pnpm": "12.18.0"
+  },
+  "records": [
+    {
+      "featureId": "PACK-AUDIT",
+      "caseId": "INTEGRITY",
+      "status": "PASS",
+      "testedSha": "c3ac25cbcf920ff1d0b092f981d0a9116a81912b",
+      "command": "python3 tools/verify_pack.py .",
+      "exitCode": 0,
+      "summary": "Verified 136 bespoke requirements, 72 authored cases, 24 features, 52 integrity files, 2,000,000 generated matrix rows."
+    },
+    {
+      "featureId": "H12-F01",
+      "caseId": "A07,A08,A23,A61",
+      "status": "PASS",
+      "testedSha": "8971a37360200745e92d143a81368801e5a14cf7",
+      "remoteRef": "origin/fix/h12-f01-occupancy",
+      "command": "pnpm test tests/occupancy.test.ts",
+      "exitCode": 0,
+      "summary": "15/15 pure occupancy reducer & seat-reservation tests passed."
+    },
+    {
+      "featureId": "H12-F02-SOCKETS",
+      "caseId": "A64,A65",
+      "status": "PASS",
+      "testedSha": "a9952252dd5a4061ddb51fa5bec260f50d549d2f",
+      "remoteRef": "origin/fix/h12-f02-seat-sockets",
+      "command": "pnpm test tests/vehicle-sockets.test.ts",
+      "exitCode": 0,
+      "summary": "5/5 vehicle 3D seat socket, dual-bike fixture, and strict Zod spec validation tests passed."
+    },
+    {
+      "featureId": "H12-F02,H12-F07",
+      "caseId": "A03,A04,A05,A06,A16,A64",
+      "status": "PASS",
+      "testedSha": "ee44976fd6707473312fed734eefb67aa5482259",
+      "remoteRef": "origin/fix/h12-f02-visible-rider",
+      "command": "pnpm test tests/rider-contract.test.ts",
+      "exitCode": 0,
+      "summary": "8/8 real-GLB seated rider IK & swap-resilience tests passed across 5 adult rigs."
+    },
+    {
+      "featureId": "H12-F03,H12-F04",
+      "caseId": "A01,A02,A08,A09,A10,A11,A12,A13,A14,A15,A17,A19,A65",
+      "status": "PASS",
+      "testedSha": "c842357c028e0037b8b5ecf005bd1a23d336d64f",
+      "remoteRef": "origin/fix/h12-f03-f04-motorcycle-physics",
+      "command": "pnpm test tests/motorcycle.test.ts tests/physics-regression.test.ts",
+      "exitCode": 0,
+      "summary": "18/18 physics tests passed: 2-wheel contact, Rapier ramp/curb support, brake-to-reverse (~7.6m from 30km/h), 20s telemetry ring, freeze detector, CCD, safe capsule exit."
+    },
+    {
+      "featureId": "H12-F05-INPUT",
+      "caseId": "A07,A18,A60",
+      "status": "PASS",
+      "testedSha": "81225f2a79becca56db131d4905a2a9ebe42ccbb",
+      "remoteRef": "origin/fix/h12-f05-input-focus",
+      "command": "pnpm test tests/input-focus.test.ts",
+      "exitCode": 0,
+      "summary": "9/9 input focus-loss clearing, post-blur pointer-lock recovery, edge-triggered repeat blocking, and leak-free cleanup tests passed."
+    },
+    {
+      "featureId": "H12-F06-SAVE",
+      "caseId": "A21,A22,A55",
+      "status": "PASS",
+      "testedSha": "84a6fb13c28a02088c5d01f70511ee6f7b25f12a",
+      "remoteRef": "origin/fix/h12-f06-save-migration",
+      "command": "pnpm test tests/save-migration.test.ts",
+      "exitCode": 0,
+      "summary": "5/5 schema v2 occupancy restore policy, v1 migration, 512 KiB size guard, and atomic backup recovery tests passed."
+    },
+    {
+      "featureId": "H12-F08-GATE-A",
+      "caseId": "A03,A06,A07,A08,A09,A10,A16,A18,A21,A23,A60,A63",
+      "status": "PASS",
+      "testedSha": "feat/h12-corrective-p0-gate-a (post-review-fixes)",
+      "command": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:gis && pnpm build && node tests/e2e/verify-motorcycle-p0.mjs && node tests/e2e/verify-rebuild.mjs",
+      "exitCode": 0,
+      "artifacts": [
+        ".qa-artifacts/p0-moto-rear.png",
+        ".qa-artifacts/p0-moto-side.png",
+        ".qa-artifacts/p0-moto-front.png",
+        ".qa-artifacts/p0-moto-turning.png",
+        ".qa-artifacts/p0-moto-first-person.png",
+        ".qa-artifacts/p0-moto-photo.png",
+        ".qa-artifacts/p0-moto-dismount.png",
+        ".qa-artifacts/p0-commuter-bike.png",
+        ".qa-artifacts/p0-motorcycle-qa-report.json",
+        ".qa-artifacts/rebuild-qa-report.json"
+      ],
+      "summary": "77/77 Vitest, 4/4 GIS, 5/5 typecheck, 0 lint warnings, Next.js build (11/11 routes), and both real-browser WebGPU QA suites PASS (79-90 FPS WebGPU, 0 console/HTTP/page errors, production QA-mutator gating verified, held-F repeat suppression verified, visible seated rider on both motorcycles with 0.000m saddle/wrist/foot IK error, unobstructed rear/side/front/1st-person/photo shots, 65.91m driving, 92.4 km/h peak, Guard 0, Freeze none)."
+    },
+    {
+      "featureId": "H12-F08-SOAK",
+      "caseId": "A24",
+      "status": "NOT_RUN",
+      "testedSha": null,
+      "command": "10-minute continuous ride + 30-minute wall-clock soak",
+      "exitCode": null,
+      "summary": "Full real-time 10-min/30-min wall-clock soak deferred to dedicated soak pass; never extrapolated from short runs."
+    }
+  ]
+}

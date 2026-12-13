@@ -343,6 +343,8 @@ export function PlayExperience() {
             objectiveTimerRemaining={hud.objectiveTimerRemaining}
             progression={hud.progression}
             vitals={hud.vitals}
+            occupancy={hud.occupancy}
+            diagnostics={hud.diagnostics}
             zoneKind={hud.zoneKind}
             arena={hud.arena}
             activeDialogue={hud.activeDialogue}

@@ -8,19 +8,48 @@ import {
 } from "@h12/content";
 import { WeatherPresetSchema } from "../environment/EnvironmentSimulation";
 
-export const SAVE_SCHEMA_VERSION = 1;
+export const SAVE_SCHEMA_VERSION = 2;
+
+/** Maximum allowed size for serialized save JSON payloads (512 KiB). */
+export const MAX_SAVE_BYTES = 512 * 1024;
+
+/**
+ * Explicit occupancy restore policy for Schema v2 saves.
+ *
+ * When a player saves while seated inside a vehicle, the save preserves the
+ * vehicle identity (`inVehicleId`), seat assignment (`seatId`), and vehicle
+ * transform (`savedVehiclePosition`, `savedVehicleYawRad`). On restore, the
+ * runtime places the player safely on foot near the saved vehicle rather than
+ * forcing an immediate physics-coupled seat re-entry, preventing seat traps,
+ * terrain clipping, and occupancy desynchronization.
+ */
+export const OCCUPANCY_RESTORE_POLICY = "safe_on_foot_near_vehicle_v2" as const;
+export type OccupancyRestorePolicy = typeof OCCUPANCY_RESTORE_POLICY;
+
+export const SaveSeatIdSchema = z.enum(["driver", "passenger_front", "pillion"]);
+export type SaveSeatId = z.infer<typeof SaveSeatIdSchema>;
+
+const FiniteVec3Schema = z.tuple([
+  z.number().finite(),
+  z.number().finite(),
+  z.number().finite(),
+]);
 
 export const SavePayloadSchema = z.object({
-  schemaVersion: z.number().int().min(1),
+  schemaVersion: z.number().int().finite().min(1),
   worldVersion: z.string(),
   savedAtIso: z.string(),
   player: z.object({
-    position: z.tuple([z.number(), z.number(), z.number()]),
-    yawRad: z.number(),
+    position: FiniteVec3Schema,
+    yawRad: z.number().finite(),
     inVehicleId: z.string().nullable(),
+    seatId: SaveSeatIdSchema.nullable().optional(),
+    occupancyRestorePolicy: z.literal(OCCUPANCY_RESTORE_POLICY).optional(),
+    savedVehiclePosition: FiniteVec3Schema.nullable().optional(),
+    savedVehicleYawRad: z.number().finite().nullable().optional(),
   }),
   progression: z.object({
-    credits: z.number().int().nonnegative(),
+    credits: z.number().int().finite().nonnegative(),
     activeOutfitId: z.string(),
     unlockedOutfits: z.array(z.string()),
     inventory: z.array(
@@ -28,37 +57,37 @@ export const SavePayloadSchema = z.object({
         id: z.string(),
         name: z.string(),
         category: z.enum(["gear", "pass", "photo", "collectible"]),
-        quantity: z.number().int().positive(),
+        quantity: z.number().int().finite().positive(),
       })
     ),
-    photosTaken: z.number().int().nonnegative(),
+    photosTaken: z.number().int().finite().nonnegative(),
     discoveredLandmarks: z.array(z.string()),
   }),
   missions: z.object({
     activeMissionId: z.string().nullable(),
-    activeObjectiveIndex: z.number().int().nonnegative(),
+    activeObjectiveIndex: z.number().int().finite().nonnegative(),
     completedMissionIds: z.array(z.string()),
-    objectiveTimerRemaining: z.number().nullable(),
+    objectiveTimerRemaining: z.number().finite().nullable(),
   }),
   environment: z.object({
-    timeOfDayHours: z.number().min(0).max(24),
+    timeOfDayHours: z.number().finite().min(0).max(24),
     weather: WeatherPresetSchema,
   }),
   settings: z.object({
     graphics: GraphicsSettingsSchema,
     audio: z.object({
       muted: z.boolean(),
-      masterVolume: z.number().min(0).max(1),
-      ambienceVolume: z.number().min(0).max(1),
-      sfxVolume: z.number().min(0).max(1),
-      musicVolume: z.number().min(0).max(1),
+      masterVolume: z.number().finite().min(0).max(1),
+      ambienceVolume: z.number().finite().min(0).max(1),
+      sfxVolume: z.number().finite().min(0).max(1),
+      musicVolume: z.number().finite().min(0).max(1),
     }),
     accessibility: z.object({
       subtitles: z.boolean(),
       highContrastHud: z.boolean(),
       reducedMotion: z.boolean(),
-      uiScale: z.number().min(0.85).max(1.35),
-      mouseSensitivity: z.number().min(0.3).max(2.5),
+      uiScale: z.number().finite().min(0.85).max(1.35),
+      mouseSensitivity: z.number().finite().min(0.3).max(2.5),
       invertY: z.boolean(),
     }),
     keyBindings: z.record(z.string(), z.string()),
@@ -74,8 +103,81 @@ export const SaveEnvelopeSchema = z.object({
 
 export type SaveEnvelope = z.infer<typeof SaveEnvelopeSchema>;
 
+export type SaveMigrationResult =
+  | {
+      ok: true;
+      payload: SavePayload;
+      migratedFromVersion: number;
+      warnings: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+const RawEnvelopeSchema = z.object({
+  payload: z.record(z.string(), z.unknown()),
+  checksum: z.string().min(8),
+});
+
+const utf8Encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+
+function getUtf8ByteLength(text: string): number {
+  if (utf8Encoder) {
+    return utf8Encoder.encode(text).byteLength;
+  }
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function exceedsMaxSaveBytes(serialized: string): boolean {
+  return serialized.length > MAX_SAVE_BYTES || getUtf8ByteLength(serialized) > MAX_SAVE_BYTES;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function clampFiniteIfNeeded(
+  value: unknown,
+  min: number,
+  max: number,
+  fieldPath: string,
+  warnings: string[]
+): unknown {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return value;
+  }
+  if (value < min || value > max) {
+    const clamped = Math.min(max, Math.max(min, value));
+    warnings.push(`Clamped legacy ${fieldPath} from ${value} to ${clamped}.`);
+    return clamped;
+  }
+  return value;
+}
+
+function formatZodError(error: z.ZodError): string {
+  const first = error.issues[0];
+  if (!first) return "Save file schema validation failed.";
+  const path = first.path.length > 0 ? `${first.path.map(String).join(".")}: ` : "";
+  return `Save file schema validation failed (${path}${first.message}).`;
+}
+
 /** Deterministic FNV-1a 64-bit hex checksum for pure sync verification across Node and browser. */
-export function computeSaveChecksum(payload: SavePayload): string {
+export function computeSaveChecksum(payload: SavePayload | Record<string, unknown>): string {
   const canonical = JSON.stringify(payload);
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
@@ -91,19 +193,277 @@ export function computeSaveChecksum(payload: SavePayload): string {
 
 export function createSaveEnvelope(payload: SavePayload): SaveEnvelope {
   const validated = SavePayloadSchema.parse(payload);
+  const normalized: SavePayload =
+    validated.schemaVersion === SAVE_SCHEMA_VERSION
+      ? {
+          ...validated,
+          player: {
+            ...validated.player,
+            seatId:
+              validated.player.seatId !== undefined
+                ? validated.player.seatId
+                : validated.player.inVehicleId
+                  ? "driver"
+                  : null,
+            occupancyRestorePolicy:
+              validated.player.occupancyRestorePolicy ?? OCCUPANCY_RESTORE_POLICY,
+          },
+        }
+      : validated;
+
   return {
-    payload: validated,
-    checksum: computeSaveChecksum(validated),
+    payload: normalized,
+    checksum: computeSaveChecksum(normalized),
   };
 }
 
-export function parseAndVerifySave(rawJson: string): {
-  ok: true;
-  payload: SavePayload;
-} | {
-  ok: false;
-  error: string;
-} {
+/**
+ * Validates and migrates a raw save payload to the latest `SAVE_SCHEMA_VERSION`.
+ *
+ * - Migrates `schemaVersion === 1` saves cleanly to v2 without dropping progress or settings.
+ * - Normalizes v2 occupancy metadata (`seatId`, `occupancyRestorePolicy`).
+ * - Rejects unsupported future versions (`schemaVersion > SAVE_SCHEMA_VERSION`) explicitly.
+ */
+export function migrateSavePayload(raw: unknown): SaveMigrationResult {
+  if (!isRecord(raw)) {
+    return { ok: false, error: "Save payload must be a JSON object." };
+  }
+
+  const rawVersion = raw.schemaVersion;
+  if (
+    typeof rawVersion !== "number" ||
+    !Number.isFinite(rawVersion) ||
+    !Number.isInteger(rawVersion) ||
+    rawVersion < 1
+  ) {
+    return { ok: false, error: "Save payload has an invalid schemaVersion." };
+  }
+
+  if (rawVersion > SAVE_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      error: `Unsupported future save schema version ${rawVersion} (maximum supported: ${SAVE_SCHEMA_VERSION}).`,
+    };
+  }
+
+  const warnings: string[] = [];
+
+  if (rawVersion === 1) {
+    const rawPlayer = isRecord(raw.player) ? raw.player : undefined;
+    const rawEnv = isRecord(raw.environment) ? raw.environment : undefined;
+    const rawSettings = isRecord(raw.settings) ? raw.settings : undefined;
+    const rawAudio = rawSettings && isRecord(rawSettings.audio) ? rawSettings.audio : undefined;
+    const rawAccessibility =
+      rawSettings && isRecord(rawSettings.accessibility) ? rawSettings.accessibility : undefined;
+    const rawGraphics =
+      rawSettings && isRecord(rawSettings.graphics) ? rawSettings.graphics : undefined;
+
+    const inVehicleId =
+      rawPlayer && typeof rawPlayer.inVehicleId === "string" && rawPlayer.inVehicleId.length > 0
+        ? rawPlayer.inVehicleId
+        : null;
+
+    const migratedSeatId =
+      rawPlayer && rawPlayer.seatId !== undefined
+        ? inVehicleId
+          ? rawPlayer.seatId ?? "driver"
+          : null
+        : inVehicleId
+          ? "driver"
+          : null;
+
+    const migratedVehiclePos =
+      rawPlayer && rawPlayer.savedVehiclePosition !== undefined
+        ? rawPlayer.savedVehiclePosition
+        : inVehicleId && rawPlayer && Array.isArray(rawPlayer.position)
+          ? [...rawPlayer.position]
+          : null;
+
+    const migratedVehicleYaw =
+      rawPlayer && rawPlayer.savedVehicleYawRad !== undefined
+        ? rawPlayer.savedVehicleYawRad
+        : inVehicleId && rawPlayer && typeof rawPlayer.yawRad === "number"
+          ? rawPlayer.yawRad
+          : null;
+
+    const candidate: Record<string, unknown> = {
+      ...raw,
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      player: rawPlayer
+        ? {
+            ...rawPlayer,
+            inVehicleId,
+            seatId: migratedSeatId,
+            occupancyRestorePolicy: OCCUPANCY_RESTORE_POLICY,
+            savedVehiclePosition: migratedVehiclePos,
+            savedVehicleYawRad: migratedVehicleYaw,
+          }
+        : raw.player,
+      environment: rawEnv
+        ? {
+            ...rawEnv,
+            timeOfDayHours: clampFiniteIfNeeded(
+              rawEnv.timeOfDayHours,
+              0,
+              24,
+              "environment.timeOfDayHours",
+              warnings
+            ),
+          }
+        : raw.environment,
+      settings: rawSettings
+        ? {
+            ...rawSettings,
+            graphics: rawGraphics
+              ? {
+                  ...rawGraphics,
+                  renderScale: clampFiniteIfNeeded(
+                    rawGraphics.renderScale,
+                    0.5,
+                    2.0,
+                    "settings.graphics.renderScale",
+                    warnings
+                  ),
+                  drawDistanceM: clampFiniteIfNeeded(
+                    rawGraphics.drawDistanceM,
+                    180,
+                    1200,
+                    "settings.graphics.drawDistanceM",
+                    warnings
+                  ),
+                  vegetationDensity: clampFiniteIfNeeded(
+                    rawGraphics.vegetationDensity,
+                    0.25,
+                    1.0,
+                    "settings.graphics.vegetationDensity",
+                    warnings
+                  ),
+                }
+              : rawSettings.graphics,
+            audio: rawAudio
+              ? {
+                  ...rawAudio,
+                  masterVolume: clampFiniteIfNeeded(
+                    rawAudio.masterVolume,
+                    0,
+                    1,
+                    "settings.audio.masterVolume",
+                    warnings
+                  ),
+                  ambienceVolume: clampFiniteIfNeeded(
+                    rawAudio.ambienceVolume,
+                    0,
+                    1,
+                    "settings.audio.ambienceVolume",
+                    warnings
+                  ),
+                  sfxVolume: clampFiniteIfNeeded(
+                    rawAudio.sfxVolume,
+                    0,
+                    1,
+                    "settings.audio.sfxVolume",
+                    warnings
+                  ),
+                  musicVolume: clampFiniteIfNeeded(
+                    rawAudio.musicVolume,
+                    0,
+                    1,
+                    "settings.audio.musicVolume",
+                    warnings
+                  ),
+                }
+              : rawSettings.audio,
+            accessibility: rawAccessibility
+              ? {
+                  ...rawAccessibility,
+                  uiScale: clampFiniteIfNeeded(
+                    rawAccessibility.uiScale,
+                    0.85,
+                    1.35,
+                    "settings.accessibility.uiScale",
+                    warnings
+                  ),
+                  mouseSensitivity: clampFiniteIfNeeded(
+                    rawAccessibility.mouseSensitivity,
+                    0.3,
+                    2.5,
+                    "settings.accessibility.mouseSensitivity",
+                    warnings
+                  ),
+                }
+              : rawSettings.accessibility,
+          }
+        : raw.settings,
+    };
+
+    const validated = SavePayloadSchema.safeParse(candidate);
+    if (!validated.success) {
+      return { ok: false, error: formatZodError(validated.error) };
+    }
+
+    warnings.push(
+      `Migrated save payload from schema v1 to v2 (occupancy restore policy: ${OCCUPANCY_RESTORE_POLICY}).`
+    );
+    return {
+      ok: true,
+      payload: validated.data,
+      migratedFromVersion: 1,
+      warnings,
+    };
+  }
+
+  // Current version (schemaVersion === SAVE_SCHEMA_VERSION)
+  const validated = SavePayloadSchema.safeParse(raw);
+  if (!validated.success) {
+    return { ok: false, error: formatZodError(validated.error) };
+  }
+
+  const data = validated.data;
+  const hasVehicle =
+    typeof data.player.inVehicleId === "string" && data.player.inVehicleId.length > 0;
+
+  let normalizedSeatId: SaveSeatId | null;
+  if (hasVehicle) {
+    if (data.player.seatId === undefined || data.player.seatId === null) {
+      normalizedSeatId = "driver";
+      warnings.push('Normalized missing seatId to "driver" for seated vehicle save.');
+    } else {
+      normalizedSeatId = data.player.seatId;
+    }
+  } else {
+    if (data.player.seatId !== undefined && data.player.seatId !== null) {
+      warnings.push("Cleared seatId because player.inVehicleId is null.");
+    }
+    normalizedSeatId = null;
+  }
+
+  const normalizedPayload: SavePayload = {
+    ...data,
+    player: {
+      ...data.player,
+      inVehicleId: hasVehicle ? data.player.inVehicleId : null,
+      seatId: normalizedSeatId,
+      occupancyRestorePolicy: data.player.occupancyRestorePolicy ?? OCCUPANCY_RESTORE_POLICY,
+    },
+  };
+
+  return {
+    ok: true,
+    payload: normalizedPayload,
+    migratedFromVersion: rawVersion,
+    warnings,
+  };
+}
+
+export function parseAndVerifySave(rawJson: string): SaveMigrationResult {
+  if (typeof rawJson !== "string") {
+    return { ok: false, error: "Invalid JSON save format." };
+  }
+
+  if (exceedsMaxSaveBytes(rawJson)) {
+    return { ok: false, error: "Save file exceeds maximum allowed size (512 KiB)." };
+  }
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
@@ -111,17 +471,19 @@ export function parseAndVerifySave(rawJson: string): {
     return { ok: false, error: "Invalid JSON save format." };
   }
 
-  const envRes = SaveEnvelopeSchema.safeParse(parsed);
-  if (!envRes.success) {
+  const rawEnvRes = RawEnvelopeSchema.safeParse(parsed);
+  if (!rawEnvRes.success) {
     return { ok: false, error: "Save file schema validation failed." };
   }
 
-  const expected = computeSaveChecksum(envRes.data.payload);
-  if (expected !== envRes.data.checksum) {
+  // Verify checksum against the original raw parsed payload BEFORE migration so
+  // legacy v1 saves with valid v1 checksums pass integrity verification cleanly.
+  const expected = computeSaveChecksum(rawEnvRes.data.payload);
+  if (expected !== rawEnvRes.data.checksum) {
     return { ok: false, error: "Save checksum mismatch: file may be corrupted or modified." };
   }
 
-  return { ok: true, payload: envRes.data.payload };
+  return migrateSavePayload(rawEnvRes.data.payload);
 }
 
 export function createDefaultSettings(): SavePayload["settings"] {
@@ -131,6 +493,179 @@ export function createDefaultSettings(): SavePayload["settings"] {
     accessibility: { ...DEFAULT_ACCESSIBILITY_SETTINGS },
     keyBindings: { ...DEFAULT_KEY_BINDINGS },
   };
+}
+
+export const BACKUP_SLOT_SUFFIX = "__backup";
+
+export function getBackupSlotKey(slotId: string): string {
+  return `${slotId}${BACKUP_SLOT_SUFFIX}`;
+}
+
+export interface SlotTransactionStore {
+  get(key: string): Promise<string | undefined> | string | undefined;
+  set(key: string, value: string): Promise<void> | void;
+  delete?(key: string): Promise<void> | void;
+}
+
+export interface SlotKeyValueStore extends SlotTransactionStore {
+  runTransaction?<T>(
+    mode: "readonly" | "readwrite",
+    fn: (tx: SlotTransactionStore) => Promise<T> | T
+  ): Promise<T>;
+}
+
+export interface AtomicLoadDetails {
+  payload: SavePayload | null;
+  recoveredFromBackup: boolean;
+  migratedFromVersion: number | null;
+  warnings: string[];
+}
+
+function resolveSlotLoad(
+  slotId: string,
+  primaryRaw: string | undefined,
+  backupRaw: string | undefined
+): AtomicLoadDetails {
+  const backupKey = getBackupSlotKey(slotId);
+
+  if (primaryRaw === undefined) {
+    if (backupRaw !== undefined) {
+      const backupVerified = parseAndVerifySave(backupRaw);
+      if (backupVerified.ok) {
+        return {
+          payload: backupVerified.payload,
+          recoveredFromBackup: true,
+          migratedFromVersion: backupVerified.migratedFromVersion,
+          warnings: [
+            ...backupVerified.warnings,
+            `Primary save slot "${slotId}" was missing; recovered from backup "${backupKey}".`,
+          ],
+        };
+      }
+    }
+    return {
+      payload: null,
+      recoveredFromBackup: false,
+      migratedFromVersion: null,
+      warnings: [],
+    };
+  }
+
+  const primaryVerified = parseAndVerifySave(primaryRaw);
+  if (primaryVerified.ok) {
+    return {
+      payload: primaryVerified.payload,
+      recoveredFromBackup: false,
+      migratedFromVersion: primaryVerified.migratedFromVersion,
+      warnings: primaryVerified.warnings,
+    };
+  }
+
+  if (backupRaw !== undefined) {
+    const backupVerified = parseAndVerifySave(backupRaw);
+    if (backupVerified.ok) {
+      return {
+        payload: backupVerified.payload,
+        recoveredFromBackup: true,
+        migratedFromVersion: backupVerified.migratedFromVersion,
+        warnings: [
+          ...backupVerified.warnings,
+          `Primary save slot "${slotId}" failed verification (${primaryVerified.error}); recovered from backup "${backupKey}".`,
+        ],
+      };
+    }
+    throw new Error(
+      `${primaryVerified.error} Backup recovery also failed: ${backupVerified.error}`
+    );
+  }
+
+  throw new Error(primaryVerified.error);
+}
+
+/**
+ * Pure, testable atomic slot storage wrapper with backup-on-write and automatic
+ * recovery from `${slotId}__backup` on corrupted or interrupted primary writes.
+ */
+export class AtomicSlotStorage {
+  private readonly store: SlotKeyValueStore;
+
+  constructor(store: SlotKeyValueStore) {
+    this.store = store;
+  }
+
+  public async save(slotId: string, payload: SavePayload): Promise<SaveEnvelope> {
+    const envelope = createSaveEnvelope(payload);
+    const serialized = JSON.stringify(envelope);
+    if (exceedsMaxSaveBytes(serialized)) {
+      throw new Error("Save file exceeds maximum allowed size (512 KiB).");
+    }
+
+    const backupKey = getBackupSlotKey(slotId);
+    const performWrite = async (tx: SlotTransactionStore): Promise<void> => {
+      const existingRaw = await tx.get(slotId);
+      if (typeof existingRaw === "string" && parseAndVerifySave(existingRaw).ok) {
+        await tx.set(backupKey, existingRaw);
+      }
+      await tx.set(slotId, serialized);
+    };
+
+    if (this.store.runTransaction) {
+      await this.store.runTransaction("readwrite", performWrite);
+    } else {
+      await performWrite(this.store);
+    }
+
+    return envelope;
+  }
+
+  public async loadWithDetails(slotId: string): Promise<AtomicLoadDetails> {
+    const backupKey = getBackupSlotKey(slotId);
+    const readBoth = async (
+      tx: SlotTransactionStore
+    ): Promise<{ primaryRaw: string | undefined; backupRaw: string | undefined }> => {
+      const primaryRaw = await tx.get(slotId);
+      const backupRaw = await tx.get(backupKey);
+      return { primaryRaw, backupRaw };
+    };
+
+    const { primaryRaw, backupRaw } = this.store.runTransaction
+      ? await this.store.runTransaction("readonly", readBoth)
+      : await readBoth(this.store);
+
+    return resolveSlotLoad(slotId, primaryRaw, backupRaw);
+  }
+
+  public async load(slotId: string): Promise<SavePayload | null> {
+    const details = await this.loadWithDetails(slotId);
+    return details.payload;
+  }
+
+  public async recoverFromBackup(slotId: string): Promise<SavePayload | null> {
+    const backupKey = getBackupSlotKey(slotId);
+    const readBackup = async (tx: SlotTransactionStore): Promise<string | undefined> => {
+      return await tx.get(backupKey);
+    };
+
+    const backupRaw = this.store.runTransaction
+      ? await this.store.runTransaction("readonly", readBackup)
+      : await readBackup(this.store);
+
+    if (backupRaw === undefined) {
+      return null;
+    }
+
+    const verified = parseAndVerifySave(backupRaw);
+    return verified.ok ? verified.payload : null;
+  }
+
+  public async has(slotId: string): Promise<boolean> {
+    try {
+      const payload = await this.load(slotId);
+      return payload !== null;
+    } catch {
+      return false;
+    }
+  }
 }
 
 const DB_NAME = "project-h12-saves";
@@ -158,32 +693,102 @@ function openSaveDb(): Promise<IDBDatabase> {
 export async function saveToSlot(slotId: string, payload: SavePayload): Promise<SaveEnvelope> {
   const envelope = createSaveEnvelope(payload);
   const serialized = JSON.stringify(envelope);
+  if (exceedsMaxSaveBytes(serialized)) {
+    throw new Error("Save file exceeds maximum allowed size (512 KiB).");
+  }
+
+  const backupKey = getBackupSlotKey(slotId);
   const db = await openSaveDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put(serialized, slotId);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write failed."));
-  });
-  db.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const getReq = store.get(slotId);
+
+      getReq.onsuccess = () => {
+        try {
+          const existingRaw = typeof getReq.result === "string" ? getReq.result : undefined;
+          if (existingRaw !== undefined && parseAndVerifySave(existingRaw).ok) {
+            store.put(existingRaw, backupKey);
+          }
+          store.put(serialized, slotId);
+        } catch (err) {
+          tx.abort();
+          reject(err instanceof Error ? err : new Error("IndexedDB write failed."));
+        }
+      };
+      getReq.onerror = () => reject(getReq.error ?? new Error("IndexedDB read failed."));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write failed."));
+      tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted."));
+    });
+  } finally {
+    db.close();
+  }
   return envelope;
 }
 
-export async function loadFromSlot(slotId: string): Promise<SavePayload | null> {
+export async function recoverSlotFromBackup(slotId: string): Promise<SavePayload | null> {
+  const backupKey = getBackupSlotKey(slotId);
   const db = await openSaveDb();
-  const raw = await new Promise<string | undefined>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly");
-    const req = tx.objectStore(STORE_NAME).get(slotId);
-    req.onsuccess = () => resolve(typeof req.result === "string" ? req.result : undefined);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB read failed."));
-  });
-  db.close();
-  if (!raw) return null;
-  const verified = parseAndVerifySave(raw);
-  if (!verified.ok) {
-    throw new Error(verified.error);
+  let backupRaw: string | undefined;
+  try {
+    backupRaw = await new Promise<string | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(backupKey);
+      req.onsuccess = () => resolve(typeof req.result === "string" ? req.result : undefined);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB backup read failed."));
+    });
+  } finally {
+    db.close();
   }
-  return verified.payload;
+
+  if (backupRaw === undefined) {
+    return null;
+  }
+
+  const verified = parseAndVerifySave(backupRaw);
+  return verified.ok ? verified.payload : null;
+}
+
+export async function loadFromSlot(slotId: string): Promise<SavePayload | null> {
+  const backupKey = getBackupSlotKey(slotId);
+  const db = await openSaveDb();
+  let primaryRaw: string | undefined;
+  let backupRaw: string | undefined;
+  try {
+    const pair = await new Promise<{
+      primaryRaw: string | undefined;
+      backupRaw: string | undefined;
+    }>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const store = tx.objectStore(STORE_NAME);
+      const primaryReq = store.get(slotId);
+      const backupReq = store.get(backupKey);
+      let loadedPrimary: string | undefined;
+      let loadedBackup: string | undefined;
+
+      primaryReq.onsuccess = () => {
+        loadedPrimary = typeof primaryReq.result === "string" ? primaryReq.result : undefined;
+      };
+      backupReq.onsuccess = () => {
+        loadedBackup = typeof backupReq.result === "string" ? backupReq.result : undefined;
+      };
+      primaryReq.onerror = () => reject(primaryReq.error ?? new Error("IndexedDB read failed."));
+      backupReq.onerror = () =>
+        reject(backupReq.error ?? new Error("IndexedDB backup read failed."));
+      tx.oncomplete = () => resolve({ primaryRaw: loadedPrimary, backupRaw: loadedBackup });
+      tx.onerror = () => reject(tx.error ?? new Error("IndexedDB read failed."));
+      tx.onabort = () => reject(tx.error ?? new Error("IndexedDB read aborted."));
+    });
+    primaryRaw = pair.primaryRaw;
+    backupRaw = pair.backupRaw;
+  } finally {
+    db.close();
+  }
+
+  const details = resolveSlotLoad(slotId, primaryRaw, backupRaw);
+  return details.payload;
 }
 
 export async function hasSaveSlot(slotId: string): Promise<boolean> {
