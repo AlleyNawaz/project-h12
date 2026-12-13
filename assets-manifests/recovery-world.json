@@ -1,0 +1,340 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "PROJECT H-12",
+  "ticket": "N08",
+  "updatedAt": "2026-12-13",
+  "traceability": [
+    "ART-01",
+    "ART-03",
+    "ART-04",
+    "ART-08",
+    "ART-10",
+    "PLAY-01",
+    "PERF-03"
+  ],
+  "final_art_gate": "OPEN",
+  "final_art_gate_reason": "Poly Haven 1K PBR material maps and HDRI skies establish an approved lighting/surface baseline, but stylized Quaternius/Kenney CC0 world GLBs and runtime procedural focal-slice architecture remain provisional development fixtures requiring commissioned realistic replacements before commercial photorealism signoff.",
+  "sourceManifests": {
+    "cc0Assets": "assets-manifests/assets-cc0.json",
+    "worldTiles": "assets-manifests/world-tiles.json",
+    "dataSources": "assets-manifests/sources.json",
+    "realismGapAudit": "docs/corrective/ASSET_GAPS.md"
+  },
+  "focalSlice": {
+    "name": "Knowledge Commons & Civic Hall 200 m Public-Life Slice",
+    "coordinateSystem": "Local metric meters shifted from EPSG:32643 (+X East, +Y Up, +Z South)",
+    "spawnAnchorMeters": [224.43, 0.0, 311.2],
+    "radiusMeters": 200,
+    "arrivalPlazaCenterMeters": [218.43, 0.0, 311.2],
+    "arrivalPlazaRadiusMeters": 22.2,
+    "pedestrianWalkwayClearanceXZ": {
+      "minX": 214.0,
+      "maxX": 234.0,
+      "minZ": 288.0,
+      "maxZ": 316.0,
+      "protects": [
+        "Player spawn [224.43, 311.2] and opening camera sightline",
+        "Bilal Qureshi Transit Plaza [221.5, 297.0]",
+        "Parked Touring Sedan [220.4, 307.8] and arrival drop-off bay",
+        "Parked motorcycles and north transit bay [225..229.5, 294..303.5]"
+      ]
+    }
+  },
+  "pbrMaterialSets": [
+    {
+      "id": "asphalt_02",
+      "manifestIds": [
+        "ph_tex_asphalt_02_diff",
+        "ph_tex_asphalt_02_nor_gl",
+        "ph_tex_asphalt_02_rough"
+      ],
+      "relDir": "textures/asphalt_02",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "usage": "Campus avenues, Knowledge Commons drop-off connector (road_1213442936), and wet-road rain roughness modulation",
+      "status": "APPROVED_BASE_PBR"
+    },
+    {
+      "id": "bark_brown_01",
+      "manifestIds": [
+        "ph_tex_bark_brown_01_diff",
+        "ph_tex_bark_brown_01_nor_gl",
+        "ph_tex_bark_brown_01_rough"
+      ],
+      "relDir": "textures/bark_brown_01",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "usage": "Tree trunks and timber accents across campus groves",
+      "status": "APPROVED_BASE_PBR"
+    },
+    {
+      "id": "brick_wall_005",
+      "manifestIds": [
+        "ph_tex_brick_wall_005_diff",
+        "ph_tex_brick_wall_005_nor_gl",
+        "ph_tex_brick_wall_005_rough"
+      ],
+      "relDir": "textures/brick_wall_005",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "usage": "Warm Islamabad terracotta academic masonry facades",
+      "status": "APPROVED_BASE_PBR"
+    },
+    {
+      "id": "brushed_concrete_04",
+      "manifestIds": [
+        "ph_tex_brushed_concrete_04_diff",
+        "ph_tex_brushed_concrete_04_nor_gl",
+        "ph_tex_brushed_concrete_04_rough"
+      ],
+      "relDir": "textures/brushed_concrete_04",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "usage": "Academic concrete plinths, eaves cornices, raised road curbs, Arrival Plaza perimeter stone apron, and drop-off bay curbs",
+      "status": "APPROVED_BASE_PBR"
+    },
+    {
+      "id": "concrete_pavers_02",
+      "manifestIds": [
+        "ph_tex_concrete_pavers_02_diff",
+        "ph_tex_concrete_pavers_02_nor_gl",
+        "ph_tex_concrete_pavers_02_rough"
+      ],
+      "relDir": "textures/concrete_pavers_02",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "usage": "Terrain-conforming Knowledge Commons Arrival Plaza travertine paver deck, footways, and architectural terraces",
+      "status": "APPROVED_BASE_PBR"
+    },
+    {
+      "id": "grass_ground",
+      "manifestIds": [
+        "ph_tex_grass_ground_diff",
+        "ph_tex_grass_ground_nor_gl",
+        "ph_tex_grass_ground_rough"
+      ],
+      "relDir": "textures/grass_ground",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "usage": "Potohar campus lawns, Concordia Commons green belts, and sports turf",
+      "status": "APPROVED_BASE_PBR"
+    }
+  ],
+  "hdriSkySets": [
+    {
+      "id": "ph_hdri_kloofendal_43d_clear_puresky",
+      "relPath": "hdri/kloofendal_43d_clear_puresky.hdr",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "slot": "Midday clear sky + PMREM IBL",
+      "status": "APPROVED_BASE_IBL"
+    },
+    {
+      "id": "ph_hdri_belfast_sunset_puresky",
+      "relPath": "hdri/belfast_sunset_puresky.hdr",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "slot": "Golden hour sunset sky + PMREM IBL",
+      "status": "APPROVED_BASE_IBL"
+    },
+    {
+      "id": "ph_hdri_kloofendal_overcast_puresky",
+      "relPath": "hdri/kloofendal_overcast_puresky.hdr",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "slot": "Monsoon overcast sky + wet-surface PMREM IBL",
+      "status": "APPROVED_BASE_IBL"
+    },
+    {
+      "id": "ph_hdri_clarens_night_01",
+      "relPath": "hdri/clarens_night_01.hdr",
+      "source": "Poly Haven",
+      "license": "CC0-1.0",
+      "slot": "Clear night sky + ambient moonlight IBL",
+      "status": "APPROVED_BASE_IBL"
+    }
+  ],
+  "cc0WorldFixtures": [
+    {
+      "id": "quat_cafe_sign",
+      "relPath": "models/architecture/cafe_sign.glb",
+      "source": "Quaternius Buildings 3",
+      "license": "CC0-1.0",
+      "role": "Knowledge Commons Espresso Kiosk showcase pavilion",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace stylized low-poly kiosk with authored Sector H-12 modernist campus pavilion"
+    },
+    {
+      "id": "quat_shop_columns",
+      "relPath": "models/architecture/shop_columns.glb",
+      "source": "Quaternius Buildings 3",
+      "license": "CC0-1.0",
+      "role": "Scholar Overlook colonnade shopfront",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace stylized European shopfront with contemporary Islamabad brick-and-louver facade"
+    },
+    {
+      "id": "quat_shop_balcony",
+      "relPath": "models/architecture/shop_balcony.glb",
+      "source": "Quaternius Buildings 3",
+      "license": "CC0-1.0",
+      "role": "Scholar Overlook balcony shopfront",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace stylized European shopfront with contemporary Islamabad academic block"
+    },
+    {
+      "id": "quat_bench_1",
+      "relPath": "models/props/bench_1.glb",
+      "source": "Quaternius Medieval Village",
+      "license": "CC0-1.0",
+      "role": "GPU-instanced timber park benches (14 across Arrival Plaza, overlook, and Scholar Ave)",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace medieval timber bench with contemporary concrete-and-slat university seating"
+    },
+    {
+      "id": "kenney_light_curved",
+      "relPath": "models/props/light_curved.glb",
+      "source": "Kenney City Roads",
+      "license": "CC0-1.0",
+      "role": "GPU-instanced roadside curved street lamps with merged geometry and PBR metal override",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace low-poly pole with detailed Islamabad avenue luminaire + emissive lens"
+    },
+    {
+      "id": "kenney_light_double",
+      "relPath": "models/props/light_double.glb",
+      "source": "Kenney City Roads",
+      "license": "CC0-1.0",
+      "role": "GPU-instanced Scholar Avenue median twin-arm street lamps",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace low-poly twin pole with realistic boulevard double-arm street lamp"
+    },
+    {
+      "id": "quat_sign_stop",
+      "relPath": "models/props/sign_stop.glb",
+      "source": "Quaternius Street Pack",
+      "license": "CC0-1.0",
+      "role": "GPU-instanced junction stop signs",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace generic low-poly sign with bilingual Urdu/English Islamabad traffic signage"
+    },
+    {
+      "id": "quat_sign_noparking",
+      "relPath": "models/props/sign_noparking.glb",
+      "source": "Quaternius Street Pack",
+      "license": "CC0-1.0",
+      "role": "GPU-instanced campus curb no-parking signs",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace generic low-poly sign with realistic painted metal campus signage"
+    },
+    {
+      "id": "quat_nature_trees_bundle",
+      "manifestIds": [
+        "quat_pine_tree_1",
+        "quat_pine_tree_2",
+        "quat_birch_tree_1",
+        "quat_birch_tree_autumn_1",
+        "quat_common_tree_1",
+        "quat_common_tree_2",
+        "quat_common_tree_3"
+      ],
+      "relDir": "models/nature",
+      "source": "Quaternius Nature Pack",
+      "license": "CC0-1.0",
+      "role": "GPU-instanced branching urban forest (566 Chir Pine, Eucalyptus, Amaltas, Kachnar, and Olive shade stand-ins)",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace single-LOD faceted canopies with multi-LOD native Islamabad botanical species"
+    },
+    {
+      "id": "quat_nature_shrubs_bundle",
+      "manifestIds": [
+        "quat_bush_1",
+        "quat_bush_2"
+      ],
+      "relDir": "models/nature",
+      "source": "Quaternius Nature Pack",
+      "license": "CC0-1.0",
+      "role": "GPU-instanced ornamental shrubs framing outer lawns and medians (cleared from Arrival/Bilal corridor)",
+      "status": "PROVISIONAL_CC0_FIXTURE",
+      "replacementGap": "Replace low-poly shrubs with authored bougainvillea and native campus hedge clusters"
+    }
+  ],
+  "proceduralSliceArchitecture": [
+    {
+      "id": "h12_arrival_plaza_deck",
+      "sceneName": "H12_ArrivalPlaza",
+      "sourceModule": "packages/engine/src/world/WorldBuilder.ts",
+      "materialSet": "concrete_pavers_02",
+      "description": "Terrain-conforming 22.2 m circular travertine paver deck + gapped recessed concrete perimeter stone apron curb eliminating diagonal road/plaza plane intersection",
+      "status": "PROVISIONAL_PROCEDURAL_FIXTURE",
+      "replacementGap": "Upgrade to authored modular plaza paving slabs with storm drains, tactile strips, and expansion joint decals"
+    },
+    {
+      "id": "h12_arrival_bay_apron_curbs",
+      "sceneName": "H12_RaisedCurbs",
+      "sourceModule": "packages/engine/src/world/WorldBuilder.ts",
+      "materialSet": "brushed_concrete_04",
+      "description": "Subdivided terrain-hugging road ribbons plus batched precast concrete curbs and recessed arrival-bay stone apron curbs capping road_1213442936",
+      "status": "PROVISIONAL_PROCEDURAL_FIXTURE",
+      "replacementGap": "Replace continuous strip extrusions with chamfered modular curb blocks and gutter grates"
+    },
+    {
+      "id": "h12_campus_buildings_tiled",
+      "sceneName": "tile_*",
+      "sourceModule": "packages/engine/src/world/WorldBuilder.ts",
+      "materialSet": "brick_wall_005, brushed_concrete_04, concrete_pavers_02",
+      "description": "62 real-footprint H-12 buildings with plinths, eaves, parapets, colonnade porticos, landmark awnings, and rooftop units batched per 128 m tile and material for draw-call hygiene",
+      "status": "PROVISIONAL_PROCEDURAL_FIXTURE",
+      "replacementGap": "Commission authored hero landmark facades (Knowledge Commons, Civic Hall, Concordia) with modeled recessed glazing and sun-shading louvers"
+    },
+    {
+      "id": "h12_cafeteria_courtyard_pergola",
+      "sceneName": "H12_CafeteriaCourtyard_Pergola",
+      "sourceModule": "packages/engine/src/world/WorldBuilder.ts",
+      "materialSet": "concrete_pavers_02 + canvas fascia signboard",
+      "description": "Naveed Ansari's Chai & Courtyard Canteen shaded timber pergola, 3 tables, 6 stools, and warm lantern string batched by material (7 draw calls)",
+      "status": "PROVISIONAL_PROCEDURAL_FIXTURE",
+      "replacementGap": "Replace primitive pergola/stools with authored Pakistani university dhaba/courtyard canteen kit"
+    },
+    {
+      "id": "h12_wayfinding_totems",
+      "sceneName": "H12_WayfindingTotem_0..2",
+      "sourceModule": "packages/engine/src/world/WorldBuilder.ts",
+      "materialSet": "brushed_concrete_04 + 1:1 aspect 384x1024 high-contrast canvas signage",
+      "description": "Three architectural wayfinding monoliths (Knowledge Commons repositioned to [231.5, 307.5] plaza edge, Scholar Avenue, Transit & Bikes) with unclipped directional typography",
+      "status": "PROVISIONAL_PROCEDURAL_FIXTURE",
+      "replacementGap": "Replace canvas monoliths with authored brushed-aluminum bilingual Urdu/English H-12 wayfinding totems"
+    },
+    {
+      "id": "h12_society_noticeboard_and_consequences",
+      "sceneName": "H12_SocietyNoticeboard, H12_WorldConsequence_*",
+      "sourceModule": "packages/engine/src/world/WorldBuilder.ts",
+      "materialSet": "Procedural timber/steel + canvas posters",
+      "description": "Society Plaza noticeboard and post-mission Evening Showcase / Amina Exhibition courtyard installations with batched static sub-parts",
+      "status": "PROVISIONAL_PROCEDURAL_FIXTURE",
+      "replacementGap": "Replace procedural boards/easels with authored campus event stalls, lighting trusses, and textured fabric banners"
+    },
+    {
+      "id": "h12_mission_waypoint_beacon",
+      "sceneName": "H12_MissionWaypoint",
+      "sourceModule": "packages/engine/src/world/WorldBuilder.ts",
+      "materialSet": "Transparent additive/alpha-blended rings + thin vertical thread (opacity <= 0.11)",
+      "description": "Grounded crisp double objective ring with proximity-faded thin vertical light thread keeping NPCs and courtyard clear at close range",
+      "status": "PROVISIONAL_PROCEDURAL_FIXTURE",
+      "replacementGap": "Refine into custom depth-softened Fresnel shader marker with subtle ground decal projection"
+    }
+  ],
+  "summary": {
+    "approvedBasePbrSets": 6,
+    "approvedBaseIblSkies": 4,
+    "provisionalCc0FixtureEntries": 10,
+    "provisionalProceduralFixtureEntries": 7,
+    "final_art_gate": "OPEN"
+  }
+}
