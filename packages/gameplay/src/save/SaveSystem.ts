@@ -292,6 +292,7 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
       player: rawPlayer
         ? {
             ...rawPlayer,
+            inVehicleId,
             seatId: migratedSeatId,
             occupancyRestorePolicy: OCCUPANCY_RESTORE_POLICY,
             savedVehiclePosition: migratedVehiclePos,
