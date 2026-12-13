@@ -774,9 +774,13 @@ describe("SaveSystem v2 occupancy policy, safety guards, migration, and atomic r
     expect(backing.has(getPreMigrationBackupKey("slot_v2_clean"))).toBe(false);
   });
 
-  it("P2-03: hasSaveSlot surfaces corrupt IndexedDB slots so Continue triggers categorized recovery instead of hiding", async () => {
-    const storeMap = new Map<string, string>();
+  it("P2-03: hasSaveSlot surfaces corrupt, empty-string, and non-string IndexedDB slots so Continue triggers categorized recovery instead of hiding", async () => {
+    const storeMap = new Map<string, unknown>();
     storeMap.set("autosave", "{corrupted-json-not-valid");
+    storeMap.set("empty_slot", "");
+    storeMap.set("object_slot", { corrupted: true });
+    storeMap.set("number_slot", 12345);
+    storeMap.set("null_slot", null);
 
     const fakeIndexedDb = {
       open: () => {
@@ -840,6 +844,19 @@ describe("SaveSystem v2 occupancy policy, safety guards, migration, and atomic r
     try {
       expect(await hasSaveSlot("autosave")).toBe(true);
       await expect(loadFromSlot("autosave")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("empty_slot")).toBe(true);
+      await expect(loadFromSlot("empty_slot")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("object_slot")).toBe(true);
+      await expect(loadFromSlot("object_slot")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("number_slot")).toBe(true);
+      await expect(loadFromSlot("number_slot")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("null_slot")).toBe(true);
+      await expect(loadFromSlot("null_slot")).rejects.toThrow(/valid JSON/i);
+
       expect(await hasSaveSlot("nonexistent_slot")).toBe(false);
     } finally {
       if (previousIndexedDb === undefined) {

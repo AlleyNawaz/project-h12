@@ -87,6 +87,7 @@ export interface RigRenderabilityReport {
   readonly meshCount: number;
   readonly skinnedMeshCount: number;
   readonly visibleMeshCount: number;
+  readonly visibleSkinnedMeshCount: number;
   readonly boneCount: number;
   readonly visibleAncestry: boolean;
   readonly hasFiniteWorldBounds: boolean;
@@ -240,9 +241,20 @@ let customTemplateLoader: CharacterTemplateLoader | null = null;
 let characterFetchTimeoutMs = DEFAULT_FETCH_TIMEOUT_MS;
 let nextCharacterInstanceSeq = 0;
 
-function delayMs(ms: number): Promise<void> {
+function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -603,10 +615,39 @@ function sanitizeTemplateSkinnedMeshes(template: THREE.Group): void {
   });
 }
 
+function isBoundSkinnedMeshWithValidSkeleton(mesh: THREE.SkinnedMesh): boolean {
+  const posAttr = mesh.geometry?.getAttribute("position");
+  const swAttr = mesh.geometry?.getAttribute("skinWeight");
+  const siAttr = mesh.geometry?.getAttribute("skinIndex");
+  if (!posAttr || posAttr.count === 0) return false;
+  if (!swAttr || !siAttr || swAttr.count !== posAttr.count || siAttr.count !== posAttr.count) {
+    return false;
+  }
+  const skeleton = mesh.skeleton;
+  if (!skeleton || !Array.isArray(skeleton.bones) || skeleton.bones.length < 4) {
+    return false;
+  }
+  if (!Array.isArray(skeleton.boneInverses) || skeleton.boneInverses.length !== skeleton.bones.length) {
+    return false;
+  }
+  for (let i = 0; i < skeleton.bones.length; i += 1) {
+    if (!(skeleton.bones[i] instanceof THREE.Bone)) {
+      return false;
+    }
+  }
+  if (!mesh.bindMatrix || !mesh.bindMatrixInverse) return false;
+  const bm = mesh.bindMatrix.elements;
+  const bmi = mesh.bindMatrixInverse.elements;
+  for (let i = 0; i < 16; i += 1) {
+    if (!Number.isFinite(bm[i]) || !Number.isFinite(bmi[i])) return false;
+  }
+  return true;
+}
+
 /**
  * Validates a decoded character template before caching/mounting (`GPU-01`):
- * requires >= 1 Mesh/SkinnedMesh, finite non-empty bounding box (`height > 0.1`),
- * and valid repaired skinWeights on every SkinnedMesh.
+ * requires >= 1 bound SkinnedMesh with valid skeleton/bone bindings, finite non-empty
+ * bounding box (`height > 0.1`), and valid repaired skinWeights on every SkinnedMesh.
  */
 function validateCharacterTemplate(template: THREE.Group, modelUrl: string, attempts: number): void {
   let meshCount = 0;
@@ -614,29 +655,41 @@ function validateCharacterTemplate(template: THREE.Group, modelUrl: string, atte
   let invalidSkinWeightCount = 0;
   let missingSkinAttrCount = 0;
   let invalidSkeletonCount = 0;
-  const boneSet = new Set<THREE.Bone>();
+  const boundBoneSet = new Set<THREE.Bone>();
 
   template.traverse((obj) => {
-    if (obj instanceof THREE.Bone) {
-      boneSet.add(obj);
-    }
     if (obj instanceof THREE.Mesh) {
       meshCount += 1;
     }
     if (obj instanceof THREE.SkinnedMesh) {
       skinnedMeshCount += 1;
-      const skeletonBones = obj.skeleton?.bones ?? [];
-      if (skeletonBones.length < 4) {
+      const skeleton = obj.skeleton;
+      const skeletonBones = skeleton?.bones ?? [];
+      const hasValidInverses =
+        Boolean(skeleton) &&
+        Array.isArray(skeleton.boneInverses) &&
+        skeleton.boneInverses.length === skeletonBones.length;
+      const allRealBones =
+        skeletonBones.length >= 4 &&
+        skeletonBones.every((b) => b instanceof THREE.Bone);
+      if (!allRealBones || !hasValidInverses) {
         invalidSkeletonCount += 1;
       } else {
         for (const b of skeletonBones) {
-          boneSet.add(b);
+          boundBoneSet.add(b);
         }
       }
       const posAttr = obj.geometry.getAttribute("position");
       const swAttr = obj.geometry.getAttribute("skinWeight");
       const siAttr = obj.geometry.getAttribute("skinIndex");
-      if (!posAttr || !swAttr || !siAttr || swAttr.count === 0 || siAttr.count === 0) {
+      if (
+        !posAttr ||
+        !swAttr ||
+        !siAttr ||
+        posAttr.count === 0 ||
+        swAttr.count !== posAttr.count ||
+        siAttr.count !== posAttr.count
+      ) {
         missingSkinAttrCount += 1;
       } else {
         for (let i = 0; i < swAttr.count; i++) {
@@ -662,20 +715,20 @@ function validateCharacterTemplate(template: THREE.Group, modelUrl: string, atte
     );
   }
 
-  if (invalidSkeletonCount > 0 || missingSkinAttrCount > 0 || boneSet.size < 6) {
+  if (invalidSkeletonCount > 0 || missingSkinAttrCount > 0 || boundBoneSet.size < 6) {
     throw new RigLoadError(
       "invalid_rig",
-      `Invalid rig "${modelUrl}": missing valid skeleton/skinning attributes (bones=${boneSet.size}, badSkeletons=${invalidSkeletonCount}, missingSkinAttrs=${missingSkinAttrCount})`,
+      `Invalid rig "${modelUrl}": missing valid bound skeleton/skinning attributes (boundBones=${boundBoneSet.size}, badSkeletons=${invalidSkeletonCount}, missingSkinAttrs=${missingSkinAttrCount})`,
       attempts
     );
   }
 
-  const allBones = [...boneSet];
+  const allBoundBones = [...boundBoneSet];
   const hasBoneAlias = (key: RigBoneKey): boolean => {
     const aliases = BONE_ALIASES[key];
-    return allBones.some((b) => {
+    return allBoundBones.some((b) => {
       const norm = normalizeBoneName(b.name);
-      return aliases.some((alias) => norm === alias || norm.endsWith(alias));
+      return aliases.some((alias) => norm === alias);
     });
   };
 
@@ -687,7 +740,7 @@ function validateCharacterTemplate(template: THREE.Group, modelUrl: string, atte
   if (!hasHips || !hasSpineOrHead || !hasArm || !hasLeg) {
     throw new RigLoadError(
       "invalid_rig",
-      `Invalid rig "${modelUrl}": missing core humanoid bone bindings (hips=${hasHips}, upperBody=${hasSpineOrHead}, arms=${hasArm}, legs=${hasLeg})`,
+      `Invalid rig "${modelUrl}": missing core humanoid bone bindings on bound SkinnedMesh skeleton (hips=${hasHips}, upperBody=${hasSpineOrHead}, arms=${hasArm}, legs=${hasLeg})`,
       attempts
     );
   }
@@ -721,27 +774,89 @@ function validateCharacterTemplate(template: THREE.Group, modelUrl: string, atte
   }
 }
 
-async function fetchWithBoundedTimeout(
+async function fetchGlbArrayBufferWithBoundedTimeout(
   modelUrl: string,
   outerSignal: AbortSignal,
   timeoutMs: number,
   attempt: number
-): Promise<Response> {
+): Promise<ArrayBuffer> {
   if (outerSignal.aborted) {
     throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
   }
   const attemptController = new AbortController();
   let timedOut = false;
-  const onOuterAbort = () => attemptController.abort();
+  let activeResponse: Response | null = null;
+
+  let rejectOnAbort: ((err: Error) => void) | null = null;
+  const abortPromise = new Promise<never>((_, reject) => {
+    rejectOnAbort = reject;
+  });
+
+  const triggerAbort = () => {
+    if (!attemptController.signal.aborted) {
+      attemptController.abort();
+    }
+    try {
+      void activeResponse?.body?.cancel?.();
+    } catch {
+      // Ignore stream cancel errors on synthetic or locked responses
+    }
+    if (outerSignal.aborted) {
+      rejectOnAbort?.(
+        new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt)
+      );
+    } else if (timedOut) {
+      rejectOnAbort?.(
+        new RigLoadError("network", `Timed out after ${timeoutMs}ms fetching "${modelUrl}"`, attempt)
+      );
+    }
+  };
+
+  const onOuterAbort = () => triggerAbort();
   outerSignal.addEventListener("abort", onOuterAbort, { once: true });
   const timer = setTimeout(() => {
     timedOut = true;
-    attemptController.abort();
+    triggerAbort();
   }, timeoutMs);
 
   try {
-    return await globalThis.fetch(modelUrl, { signal: attemptController.signal });
+    const response = await Promise.race([
+      globalThis.fetch(modelUrl, { signal: attemptController.signal }),
+      abortPromise,
+    ]);
+    activeResponse = response;
+
+    if (!response.ok) {
+      throw new RigLoadError(
+        "http_status",
+        `HTTP ${response.status} fetching "${modelUrl}"`,
+        attempt,
+        response.status
+      );
+    }
+
+    const rawContentType = response.headers?.get?.("content-type") ?? "";
+    const contentType = rawContentType.toLowerCase();
+    if (contentType.includes("text/html") || contentType.includes("application/xhtml")) {
+      throw new RigLoadError(
+        "html_fallback",
+        `Received HTML fallback (content-type: "${rawContentType}") instead of binary GLB for "${modelUrl}"`,
+        attempt
+      );
+    }
+    if (contentType.includes("application/json")) {
+      throw new RigLoadError(
+        "invalid_glb_header",
+        `Received JSON response (content-type: "${rawContentType}") instead of binary GLB for "${modelUrl}"`,
+        attempt
+      );
+    }
+
+    return await Promise.race([response.arrayBuffer(), abortPromise]);
   } catch (err) {
+    if (err instanceof RigLoadError) {
+      throw err;
+    }
     if (outerSignal.aborted) {
       throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
     }
@@ -768,75 +883,39 @@ async function fetchCharacterGlbWithRetry(
     if (signal.aborted) {
       throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
     }
-    let response: Response;
+    let arrayBuffer: ArrayBuffer;
     try {
-      response = await fetchWithBoundedTimeout(
+      arrayBuffer = await fetchGlbArrayBufferWithBoundedTimeout(
         modelUrl,
         signal,
         characterFetchTimeoutMs,
         attempt
       );
     } catch (err) {
-      if (err instanceof RigLoadError && err.kind === "disposed") {
-        throw err;
+      if (err instanceof RigLoadError) {
+        if (err.kind === "disposed" || err.kind === "html_fallback" || err.kind === "invalid_glb_header") {
+          throw err;
+        }
+        if (err.kind === "http_status") {
+          const status = err.statusCode ?? 0;
+          const isTransient = status >= 500 || status === 408 || status === 429;
+          if (isTransient && attempt < maxAttempts && !signal.aborted) {
+            await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt, signal);
+            continue;
+          }
+          throw err;
+        }
       }
       if (attempt < maxAttempts && !signal.aborted) {
-        await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt);
+        await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt, signal);
         continue;
+      }
+      if (err instanceof RigLoadError) {
+        throw err;
       }
       throw new RigLoadError(
         "network",
         `Network error fetching "${modelUrl}" after ${attempt} attempts: ${err instanceof Error ? err.message : String(err)}`,
-        attempt
-      );
-    }
-
-    if (!response.ok) {
-      const status = response.status;
-      const isTransient = status >= 500 || status === 408 || status === 429;
-      if (isTransient && attempt < maxAttempts) {
-        await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt);
-        continue;
-      }
-      throw new RigLoadError(
-        "http_status",
-        `HTTP ${status} fetching "${modelUrl}"`,
-        attempt,
-        status
-      );
-    }
-
-    const rawContentType = response.headers?.get?.("content-type") ?? "";
-    const contentType = rawContentType.toLowerCase();
-    if (contentType.includes("text/html") || contentType.includes("application/xhtml")) {
-      throw new RigLoadError(
-        "html_fallback",
-        `Received HTML fallback (content-type: "${rawContentType}") instead of binary GLB for "${modelUrl}"`,
-        attempt
-      );
-    }
-    if (contentType.includes("application/json")) {
-      throw new RigLoadError(
-        "invalid_glb_header",
-        `Received JSON response (content-type: "${rawContentType}") instead of binary GLB for "${modelUrl}"`,
-        attempt
-      );
-    }
-
-    let arrayBuffer: ArrayBuffer;
-    try {
-      arrayBuffer = await response.arrayBuffer();
-    } catch (err) {
-      if (signal.aborted) {
-        throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
-      }
-      if (attempt < maxAttempts) {
-        await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt);
-        continue;
-      }
-      throw new RigLoadError(
-        "network",
-        `Failed reading GLB response body for "${modelUrl}": ${err instanceof Error ? err.message : String(err)}`,
         attempt
       );
     }
@@ -1272,42 +1351,56 @@ export class RiggedCharacter {
     let meshCount = 0;
     let skinnedMeshCount = 0;
     let visibleMeshCount = 0;
+    let visibleSkinnedMeshCount = 0;
+    const liveBoundBones = new Set<THREE.Bone>();
     let worldBoundsMin: [number, number, number] | null = null;
     let worldBoundsMax: [number, number, number] | null = null;
     let hasFiniteWorldBounds = false;
 
-    if (rigReady && this.modelWrapper) {
+    if (rigReady) {
       scratchBoxA.makeEmpty();
-      for (const mesh of this.allMeshes) {
+      this.root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const posAttr = obj.geometry?.getAttribute("position");
+        if (!posAttr || posAttr.count === 0) return;
+
         meshCount += 1;
-        if (mesh instanceof THREE.SkinnedMesh) {
-          skinnedMeshCount += 1;
+        let locallyVisible = true;
+        let cur: THREE.Object3D | null = obj;
+        while (cur && cur !== this.root) {
+          if (!cur.visible) {
+            locallyVisible = false;
+            break;
+          }
+          cur = cur.parent;
         }
-        const locallyVisible = this.isMeshVisibleInWrapper(mesh);
         const meshVis = visibleAncestry && locallyVisible;
         if (meshVis) {
           visibleMeshCount += 1;
         }
-        if (locallyVisible && nonZeroScale) {
-          if (mesh instanceof THREE.SkinnedMesh) {
-            mesh.computeBoundingBox();
-            if (mesh.boundingBox && !mesh.boundingBox.isEmpty()) {
-              scratchBoxB.copy(mesh.boundingBox).applyMatrix4(mesh.matrixWorld);
+
+        if (obj instanceof THREE.SkinnedMesh && isBoundSkinnedMeshWithValidSkeleton(obj)) {
+          skinnedMeshCount += 1;
+          for (const b of obj.skeleton.bones) {
+            liveBoundBones.add(b);
+          }
+          if (meshVis) {
+            visibleSkinnedMeshCount += 1;
+          }
+          if (locallyVisible && nonZeroScale) {
+            obj.computeBoundingBox();
+            if (obj.boundingBox && !obj.boundingBox.isEmpty()) {
+              scratchBoxB.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
               scratchBoxA.union(scratchBoxB);
             }
-            expandSkinnedMeshBounds(mesh, SKINNED_BOUNDS_MARGIN_M);
-          } else {
-            mesh.geometry.computeBoundingBox();
-            if (mesh.geometry.boundingBox && !mesh.geometry.boundingBox.isEmpty()) {
-              scratchBoxB.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
-              scratchBoxA.union(scratchBoxB);
-            }
+            expandSkinnedMeshBounds(obj, SKINNED_BOUNDS_MARGIN_M);
           }
         }
-      }
+      });
 
       if (
         nonZeroScale &&
+        skinnedMeshCount > 0 &&
         !scratchBoxA.isEmpty() &&
         Number.isFinite(scratchBoxA.min.x) &&
         Number.isFinite(scratchBoxA.min.y) &&
@@ -1345,6 +1438,8 @@ export class RiggedCharacter {
       failureReason = "hidden_ancestor";
     } else if (!nonZeroScale) {
       failureReason = "zero_scale";
+    } else if (visibleSkinnedMeshCount === 0) {
+      failureReason = "no_visible_skinned_meshes";
     } else if (visibleMeshCount === 0) {
       failureReason = "no_visible_meshes";
     } else if (!hasFiniteWorldBounds) {
@@ -1358,7 +1453,8 @@ export class RiggedCharacter {
       meshCount,
       skinnedMeshCount,
       visibleMeshCount,
-      boneCount: this.totalBoneCount,
+      visibleSkinnedMeshCount,
+      boneCount: liveBoundBones.size,
       visibleAncestry,
       hasFiniteWorldBounds,
       nonZeroScale,
@@ -1542,7 +1638,9 @@ export class RiggedCharacter {
           ? 1 - Math.exp(-blendRate * clampedDt)
           : 1;
     this.applyBlendedPose(alpha);
-    this.applyFirstPersonHeadVisibility();
+    if (this.firstPersonHeadHidden) {
+      this.applyFirstPersonHeadVisibility();
+    }
 
     this.boundsRefreshAccumS += clampedDt;
     if (stateChanged || exitingMounted || this.boundsRefreshAccumS >= BOUNDS_REFRESH_INTERVAL_S) {
@@ -1764,8 +1862,8 @@ export class RiggedCharacter {
 
   private applyFirstPersonHeadVisibility(): void {
     if (!this.modelWrapper) return;
-    for (const mesh of this.allMeshes) {
-      mesh.visible = this.headMeshSet.has(mesh) ? !this.firstPersonHeadHidden : true;
+    for (const mesh of this.headMeshSet) {
+      mesh.visible = !this.firstPersonHeadHidden;
     }
 
     const helmetSlot = this.mountedAccessories.get("helmet");
@@ -3010,7 +3108,9 @@ export class RiggedCharacter {
       this.applyWorldSpaceCharOrientation("footR", scratchQuatRootWorld, 0.1, -0.06, 0);
     }
 
-    this.applyFirstPersonHeadVisibility();
+    if (this.firstPersonHeadHidden) {
+      this.applyFirstPersonHeadVisibility();
+    }
     this.root.updateMatrixWorld(true);
     this.refreshSkinnedMeshBounds();
   }

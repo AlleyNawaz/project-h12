@@ -619,7 +619,9 @@ export function PlayExperience() {
 
     try {
       const readyEngine = await Promise.race([initFlow, timeoutPromise]);
-      clearLaunchTimeout();
+      if (launchGenerationRef.current === generation) {
+        clearLaunchTimeout();
+      }
 
       if (!readyEngine || isStale() || timedOut) {
         if (inFlightEngineRef.current === readyEngine) {

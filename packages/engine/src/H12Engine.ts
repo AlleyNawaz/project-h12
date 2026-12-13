@@ -518,7 +518,9 @@ export class H12Engine {
     const playerRenderablyValid =
       playerReady &&
       playerReport.rigReady &&
+      playerReport.visibleAncestry &&
       playerReport.skinnedMeshCount > 0 &&
+      playerReport.visibleSkinnedMeshCount > 0 &&
       playerReport.visibleMeshCount > 0 &&
       playerReport.hasFiniteWorldBounds &&
       playerReport.nonZeroScale;

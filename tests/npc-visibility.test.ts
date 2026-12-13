@@ -412,4 +412,71 @@ describe("NPC Visibility & 12-Stage Renderability Pipeline (T005, T006, T008, T0
       system.dispose(scene);
     }
   }, 30_000);
+
+  it("P1-02 & P1-05 (strict visibility): hiding character roots blocks focal readiness and hiding Bilal skinned meshes disables ring & interaction even with visible accessories", async () => {
+    setCharacterTemplateLoader((url) => loadRealGlbFromDisk(url));
+    const worldData = getH12World();
+    const scene = new THREE.Scene();
+    const system = new NpcAndTrafficSystem(scene, worldData, 24, 0);
+    const bilalPos = new THREE.Vector3(221.5, sampleTerrainHeight(221.5, 297.0), 297.0);
+
+    try {
+      const initialReady = await system.waitForFocalPopulationReady({
+        minStoryNpcs: 2,
+        minPedestrians: 4,
+        timeoutMs: 15_000,
+      });
+      expect(initialReady.ok).toBe(true);
+
+      // 1. Hide all SkinnedMeshes on Bilal while keeping static accessory meshes visible (P1-05)
+      const bilalGroup = scene.getObjectByName("StoryNpc_npc_bilal") as THREE.Group;
+      expect(bilalGroup).toBeTruthy();
+      const bilalRing = bilalGroup.children.find((c) => c instanceof THREE.Mesh);
+      let hiddenSkinned = 0;
+      let staticMeshes = 0;
+      bilalGroup.traverse((obj) => {
+        if (obj instanceof THREE.SkinnedMesh) {
+          obj.visible = false;
+          hiddenSkinned += 1;
+        } else if (obj instanceof THREE.Mesh && obj !== bilalRing) {
+          obj.visible = true;
+          staticMeshes += 1;
+        }
+      });
+      expect(hiddenSkinned).toBeGreaterThan(0);
+      expect(staticMeshes).toBeGreaterThan(0);
+
+      system.update(1 / 60, bilalPos, 0.85, { timeOfDayHours: 17.1, rainIntensity: 0 });
+      expect(bilalRing?.visible).toBe(false);
+      expect(system.findNearestStoryNpc(bilalPos, 6)?.id).not.toBe("npc_bilal");
+
+      // 2. Restore Bilal skinned meshes, then hide EVERY RiggedCharacterRoot (P1-02)
+      bilalGroup.traverse((obj) => {
+        if (obj instanceof THREE.SkinnedMesh) {
+          obj.visible = true;
+        }
+      });
+      let hiddenRoots = 0;
+      scene.traverse((obj) => {
+        if (obj.name === "RiggedCharacterRoot") {
+          obj.visible = false;
+          hiddenRoots += 1;
+        }
+      });
+      expect(hiddenRoots).toBeGreaterThanOrEqual(8);
+
+      const hiddenFocal = await system.waitForFocalPopulationReady({
+        minStoryNpcs: 2,
+        minPedestrians: 4,
+        timeoutMs: 5_000,
+      });
+      expect(hiddenFocal.ok).toBe(false);
+      expect(hiddenFocal.storyReady).toBe(0);
+      expect(hiddenFocal.pedestriansReady).toBe(0);
+      const hiddenReport = system.getPopulationPipelineReport(undefined, bilalPos);
+      expect(hiddenReport.renderedCandidates).toBe(0);
+    } finally {
+      system.dispose(scene);
+    }
+  }, 30_000);
 });

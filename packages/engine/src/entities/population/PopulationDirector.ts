@@ -122,6 +122,7 @@ export interface ObjectRenderabilityInspection {
   meshCount: number;
   skinnedMeshCount: number;
   visibleMeshCount: number;
+  visibleSkinnedMeshCount: number;
   hasFiniteBounds: boolean;
   worldBoxHeightM: number;
   rigValid: boolean;
@@ -166,6 +167,7 @@ export interface ClassifyActorReasonInput {
   readonly budgetEnabled: boolean;
   readonly meshCount: number;
   readonly visibleMeshCount: number;
+  readonly visibleSkinnedMeshCount?: number;
   readonly hasFiniteBounds: boolean;
   readonly inCameraFrustum: boolean;
   readonly hasCamera: boolean;
@@ -336,8 +338,57 @@ export function classifyPopulationLodTier(
 }
 
 /**
- * Lightweight per-frame honesty check (zero heap allocations, no matrix recomputation)
- * verifying that `root` reaches `sceneRoot` with visible ancestry and at least one visible Mesh.
+ * Verifies that a SkinnedMesh has valid vertex skinning attributes, a bound skeleton (>= 4 bones
+ * with matching boneInverses), and finite bind matrices so unbound/synthetic SkinnedMesh shells
+ * with cached bounding boxes cannot pass rig-validity or renderability checks.
+ */
+export function isValidBoundSkinnedMesh(mesh: THREE.SkinnedMesh): boolean {
+  const posAttr = mesh.geometry?.getAttribute("position");
+  const swAttr = mesh.geometry?.getAttribute("skinWeight");
+  const siAttr = mesh.geometry?.getAttribute("skinIndex");
+  if (!posAttr || posAttr.count === 0) return false;
+  if (!swAttr || !siAttr || swAttr.count !== posAttr.count || siAttr.count !== posAttr.count) {
+    return false;
+  }
+
+  const skeleton = mesh.skeleton;
+  if (!skeleton || !Array.isArray(skeleton.bones) || skeleton.bones.length < 4) {
+    return false;
+  }
+  if (!Array.isArray(skeleton.boneInverses) || skeleton.boneInverses.length !== skeleton.bones.length) {
+    return false;
+  }
+  for (let i = 0; i < skeleton.bones.length; i += 1) {
+    if (!(skeleton.bones[i] instanceof THREE.Bone)) {
+      return false;
+    }
+  }
+  if (!mesh.bindMatrix || !mesh.bindMatrixInverse) {
+    return false;
+  }
+  const bm = mesh.bindMatrix.elements;
+  const bmi = mesh.bindMatrixInverse.elements;
+  for (let i = 0; i < 16; i += 1) {
+    if (!Number.isFinite(bm[i]) || !Number.isFinite(bmi[i])) {
+      return false;
+    }
+  }
+
+  let hasPositiveWeight = false;
+  const checkCount = Math.min(swAttr.count, 32);
+  for (let i = 0; i < checkCount; i += 1) {
+    const sum = swAttr.getX(i) + swAttr.getY(i) + swAttr.getZ(i) + swAttr.getW(i);
+    if (Number.isFinite(sum) && sum > 1e-4) {
+      hasPositiveWeight = true;
+      break;
+    }
+  }
+  return hasPositiveWeight;
+}
+
+/**
+ * Lightweight per-frame honesty check verifying that `root` reaches `sceneRoot` with visible
+ * ancestry and at least one visible bound SkinnedMesh (not merely static accessory meshes).
  */
 export function hasLoadedVisibleMeshHierarchy(
   root: THREE.Object3D,
@@ -359,11 +410,8 @@ export function hasLoadedVisibleMeshHierarchy(
   while (stack.length > 0) {
     const node = stack.pop()!;
     if (!node.visible) continue;
-    if (node instanceof THREE.Mesh) {
-      const posAttr = node.geometry?.getAttribute("position");
-      if (posAttr && posAttr.count > 0) {
-        return true;
-      }
+    if (node instanceof THREE.SkinnedMesh && isValidBoundSkinnedMesh(node)) {
+      return true;
     }
     for (let i = 0; i < node.children.length; i += 1) {
       stack.push(node.children[i]!);
@@ -408,10 +456,11 @@ export function inspectObjectRenderability(
   let meshCount = 0;
   let skinnedMeshCount = 0;
   let visibleMeshCount = 0;
-  let anyMeshHasValidScale = false;
+  let visibleSkinnedMeshCount = 0;
+  let anySkinnedMeshHasValidScale = false;
 
   scratchBox.makeEmpty();
-  const meshesForTightFallback: THREE.Mesh[] = [];
+  const skinnedMeshesForTightFallback: THREE.SkinnedMesh[] = [];
 
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -419,42 +468,39 @@ export function inspectObjectRenderability(
     if (!posAttr || posAttr.count === 0) return;
 
     meshCount += 1;
-    if (obj instanceof THREE.SkinnedMesh) {
-      skinnedMeshCount += 1;
+    const locallyVisible = isVisibleUpToRoot(obj, root);
+    const meshIsVisible = ancestorVisible && locallyVisible;
+    if (meshIsVisible) {
+      visibleMeshCount += 1;
     }
 
-    const locallyVisible = isVisibleUpToRoot(obj, root);
-    if (ancestorVisible && locallyVisible) {
-      visibleMeshCount += 1;
+    if (!(obj instanceof THREE.SkinnedMesh)) {
+      return;
+    }
+    if (!isValidBoundSkinnedMesh(obj)) {
+      return;
+    }
+
+    skinnedMeshCount += 1;
+    if (meshIsVisible) {
+      visibleSkinnedMeshCount += 1;
     }
 
     const meshScaleOk = extractMatrixWorldScaleValid(obj.matrixWorld);
     if (!meshScaleOk) return;
-    anyMeshHasValidScale = true;
+    anySkinnedMeshHasValidScale = true;
 
-    meshesForTightFallback.push(obj);
+    skinnedMeshesForTightFallback.push(obj);
 
-    if (obj instanceof THREE.SkinnedMesh) {
-      if (obj.boundingBox && isFiniteNonEmptyBox(obj.boundingBox)) {
-        scratchMeshBox.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
-        if (isFiniteNonEmptyBox(scratchMeshBox)) {
-          scratchBox.union(scratchMeshBox);
-        }
-      } else {
-        obj.computeBoundingBox();
-        if (obj.boundingBox && isFiniteNonEmptyBox(obj.boundingBox)) {
-          scratchMeshBox.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
-          if (isFiniteNonEmptyBox(scratchMeshBox)) {
-            scratchBox.union(scratchMeshBox);
-          }
-        }
+    if (obj.boundingBox && isFiniteNonEmptyBox(obj.boundingBox)) {
+      scratchMeshBox.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
+      if (isFiniteNonEmptyBox(scratchMeshBox)) {
+        scratchBox.union(scratchMeshBox);
       }
     } else {
-      if (!obj.geometry.boundingBox) {
-        obj.geometry.computeBoundingBox();
-      }
-      if (obj.geometry.boundingBox && isFiniteNonEmptyBox(obj.geometry.boundingBox)) {
-        scratchMeshBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+      obj.computeBoundingBox();
+      if (obj.boundingBox && isFiniteNonEmptyBox(obj.boundingBox)) {
+        scratchMeshBox.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
         if (isFiniteNonEmptyBox(scratchMeshBox)) {
           scratchBox.union(scratchMeshBox);
         }
@@ -465,14 +511,14 @@ export function inspectObjectRenderability(
   let worldBoxHeightM = isFiniteNonEmptyBox(scratchBox) ? scratchBox.max.y - scratchBox.min.y : 0;
 
   // If padded SkinnedMesh frustum-culling bounds exceed MAX_HUMANOID_HEIGHT_M (or appear empty),
-  // compute tight skinned/mesh vertex world bounds to measure true physical character height.
+  // compute tight bound-SkinnedMesh vertex world bounds to measure true physical character height.
   if (
-    meshesForTightFallback.length > 0 &&
+    skinnedMeshesForTightFallback.length > 0 &&
     (!isFiniteNonEmptyBox(scratchBox) || worldBoxHeightM >= MAX_HUMANOID_HEIGHT_M)
   ) {
     scratchTightBox.makeEmpty();
-    for (let i = 0; i < meshesForTightFallback.length; i += 1) {
-      expandTightMeshWorldBounds(meshesForTightFallback[i]!, scratchTightBox);
+    for (let i = 0; i < skinnedMeshesForTightFallback.length; i += 1) {
+      expandTightMeshWorldBounds(skinnedMeshesForTightFallback[i]!, scratchTightBox);
     }
     if (isFiniteNonEmptyBox(scratchTightBox)) {
       scratchBox.copy(scratchTightBox);
@@ -480,10 +526,10 @@ export function inspectObjectRenderability(
     }
   }
 
-  const effectiveValidScale = hasValidScale && (meshCount === 0 || anyMeshHasValidScale);
+  const effectiveValidScale = hasValidScale && skinnedMeshCount > 0 && anySkinnedMeshHasValidScale;
   const hasFiniteBounds =
     effectiveValidScale &&
-    meshCount > 0 &&
+    skinnedMeshCount > 0 &&
     isFiniteNonEmptyBox(scratchBox) &&
     Number.isFinite(worldBoxHeightM) &&
     worldBoxHeightM > MIN_HUMANOID_HEIGHT_M &&
@@ -517,12 +563,17 @@ export function inspectObjectRenderability(
   }
 
   const renderedCandidate =
-    rigValid && sceneAttached && ancestorVisible && hasFiniteBounds && meshCount > 0 && visibleMeshCount > 0;
+    rigValid &&
+    sceneAttached &&
+    ancestorVisible &&
+    hasFiniteBounds &&
+    skinnedMeshCount > 0 &&
+    visibleSkinnedMeshCount > 0;
 
   let reason: ActorVisibilityReason;
   if (!sceneAttached || !rigValid || meshCount === 0 || !hasFiniteBounds) {
     reason = "zero_meshes_or_invalid_bounds";
-  } else if (!ancestorVisible || visibleMeshCount === 0) {
+  } else if (!ancestorVisible || visibleSkinnedMeshCount === 0) {
     reason = "ancestor_hidden";
   } else if (cameraOrFrustum) {
     reason = inCameraFrustum ? "visible_in_frustum" : "offscreen_outside_frustum";
@@ -537,6 +588,7 @@ export function inspectObjectRenderability(
     meshCount,
     skinnedMeshCount,
     visibleMeshCount,
+    visibleSkinnedMeshCount,
     hasFiniteBounds,
     worldBoxHeightM,
     rigValid,
@@ -562,7 +614,11 @@ export function classifyActorReason(input: ClassifyActorReasonInput): ActorVisib
   if (!input.scheduleVisible) {
     return "hidden_by_schedule";
   }
-  if (!input.ancestorVisible || input.visibleMeshCount === 0) {
+  if (
+    !input.ancestorVisible ||
+    input.visibleMeshCount === 0 ||
+    (input.visibleSkinnedMeshCount !== undefined && input.visibleSkinnedMeshCount === 0)
+  ) {
     return "ancestor_hidden";
   }
   const maxRenderDistanceM = input.maxRenderDistanceM ?? DEFAULT_MAX_RENDER_DISTANCE_M;

@@ -880,17 +880,31 @@ export async function loadFromSlot(slotId: string): Promise<SavePayload | null> 
       const backupReq = store.get(backupKey);
       let loadedPrimary: string | undefined;
       let loadedBackup: string | undefined;
+      let primaryCorruptType = false;
+      let backupCorruptType = false;
 
       primaryReq.onsuccess = () => {
-        loadedPrimary = typeof primaryReq.result === "string" ? primaryReq.result : undefined;
+        if (typeof primaryReq.result === "string") {
+          loadedPrimary = primaryReq.result;
+        } else if (primaryReq.result !== undefined) {
+          primaryCorruptType = true;
+        }
       };
       backupReq.onsuccess = () => {
-        loadedBackup = typeof backupReq.result === "string" ? backupReq.result : undefined;
+        if (typeof backupReq.result === "string") {
+          loadedBackup = backupReq.result;
+        } else if (backupReq.result !== undefined) {
+          backupCorruptType = true;
+        }
       };
       primaryReq.onerror = () => reject(primaryReq.error ?? new Error("IndexedDB read failed."));
       backupReq.onerror = () =>
         reject(backupReq.error ?? new Error("IndexedDB backup read failed."));
-      tx.oncomplete = () => resolve({ primaryRaw: loadedPrimary, backupRaw: loadedBackup });
+      tx.oncomplete = () =>
+        resolve({
+          primaryRaw: primaryCorruptType ? "__H12_CORRUPT_NON_STRING_RECORD__" : loadedPrimary,
+          backupRaw: backupCorruptType ? "__H12_CORRUPT_NON_STRING_RECORD__" : loadedBackup,
+        });
       tx.onerror = () => reject(tx.error ?? new Error("IndexedDB read failed."));
       tx.onabort = () => reject(tx.error ?? new Error("IndexedDB read aborted."));
     });
@@ -942,10 +956,10 @@ export async function hasSaveSlot(slotId: string): Promise<boolean> {
         let primaryPresent = false;
         let backupPresent = false;
         primaryReq.onsuccess = () => {
-          primaryPresent = typeof primaryReq.result === "string" && primaryReq.result.length > 0;
+          primaryPresent = primaryReq.result !== undefined;
         };
         backupReq.onsuccess = () => {
-          backupPresent = typeof backupReq.result === "string" && backupReq.result.length > 0;
+          backupPresent = backupReq.result !== undefined;
         };
         tx.oncomplete = () => resolve(primaryPresent || backupPresent);
         tx.onerror = () => resolve(false);

@@ -12,6 +12,7 @@ import {
   type CharacterActionState,
   type CharacterModelKey,
 } from "../packages/engine/src/entities/RiggedCharacter";
+import { inspectObjectRenderability } from "../packages/engine/src/entities/population/PopulationDirector";
 
 const PUBLIC_ROOT = path.resolve(import.meta.dirname, "../apps/web/public");
 
@@ -859,6 +860,149 @@ describe("RiggedCharacter Load State Machine, Renderability & Natural Animation 
         expect(char2.getRenderabilityReport().skinnedMeshCount).toBeGreaterThan(0);
       } finally {
         char2.dispose();
+        setCharacterFetchTimeoutForTests(null);
+      }
+    });
+
+    it("P1-01 (strict): rejects decoy unrelated humanoid bones and unbound SkinnedMesh shells with cached bounds", async () => {
+      // A: Non-humanoid SkinnedMesh skeleton + detached decoy humanoid bones must be rejected
+      setCharacterTemplateLoader(async () => {
+        const fakeGroup = new THREE.Group();
+        const geo = new THREE.BoxGeometry(0.5, 1.8, 0.35);
+        const count = geo.getAttribute("position").count;
+        const sw = new Float32Array(count * 4);
+        const si = new Uint16Array(count * 4);
+        for (let i = 0; i < count; i++) {
+          sw[i * 4] = 1;
+        }
+        geo.setAttribute("skinWeight", new THREE.BufferAttribute(sw, 4));
+        geo.setAttribute("skinIndex", new THREE.BufferAttribute(si, 4));
+
+        const dummyBones = Array.from({ length: 6 }, (_, idx) => {
+          const b = new THREE.Bone();
+          b.name = `PropJoint_${idx}`;
+          return b;
+        });
+        const skeleton = new THREE.Skeleton(dummyBones);
+        const skinned = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial());
+        skinned.position.y = 0.9;
+        skinned.add(dummyBones[0]!);
+        skinned.bind(skeleton);
+        fakeGroup.add(skinned);
+
+        // Add unrelated decoy bones with humanoid names NOT bound to skinned.skeleton
+        for (const decoyName of ["Hips", "Spine", "UpperArmL", "UpperLegL", "Head", "Chest"]) {
+          const decoy = new THREE.Bone();
+          decoy.name = decoyName;
+          fakeGroup.add(decoy);
+        }
+        return fakeGroup;
+      });
+
+      const scene = new THREE.Scene();
+      const char = new RiggedCharacter("/assets/models/characters/decoy_bones.glb", 1.78);
+      scene.add(char.root);
+      try {
+        expect(await char.waitForReady()).toBe(false);
+        expect(char.getLoadState()).toBe("failed");
+        expect(char.getLoadTelemetry().errorKind).toBe("invalid_rig");
+      } finally {
+        char.dispose();
+      }
+
+      // B: Unbound SkinnedMesh with pre-populated cached boundingBox must fail inspectObjectRenderability
+      const unboundGroup = new THREE.Group();
+      const unboundGeo = new THREE.BoxGeometry(0.5, 1.8, 0.35);
+      const unboundMesh = new THREE.SkinnedMesh(unboundGeo, new THREE.MeshStandardMaterial());
+      unboundMesh.boundingBox = new THREE.Box3(
+        new THREE.Vector3(-0.3, 0, -0.2),
+        new THREE.Vector3(0.3, 1.8, 0.2)
+      );
+      unboundGroup.add(unboundMesh);
+      scene.add(unboundGroup);
+      const inspection = inspectObjectRenderability(unboundGroup, scene);
+      expect(inspection.skinnedMeshCount).toBe(0);
+      expect(inspection.visibleSkinnedMeshCount).toBe(0);
+      expect(inspection.rigValid).toBe(false);
+      expect(inspection.renderedCandidate).toBe(false);
+    });
+
+    it("P1-02 (live root): clearing player root immediately reports 0 live meshes and failureReason no_meshes", async () => {
+      const scene = new THREE.Scene();
+      const char = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+      scene.add(char.root);
+      try {
+        expect(await char.waitForReady()).toBe(true);
+        const before = char.getRenderabilityReport();
+        expect(before.skinnedMeshCount).toBeGreaterThan(0);
+        expect(before.visibleSkinnedMeshCount).toBeGreaterThan(0);
+        expect(before.failureReason).toBeNull();
+
+        char.root.clear();
+        const after = char.getRenderabilityReport();
+        expect(after.meshCount).toBe(0);
+        expect(after.skinnedMeshCount).toBe(0);
+        expect(after.visibleMeshCount).toBe(0);
+        expect(after.visibleSkinnedMeshCount).toBe(0);
+        expect(after.hasFiniteWorldBounds).toBe(false);
+        expect(after.failureReason).toBe("no_meshes");
+      } finally {
+        char.dispose();
+      }
+    });
+
+    it("P1-03 (body stall): aborts and times out when fetch resolves headers immediately but response.arrayBuffer() hangs", async () => {
+      const realGlb = await readRealGlbArrayBuffer(CHARACTER_MODEL_URLS.man_casual);
+      setCharacterTemplateLoader(null);
+      setCharacterFetchTimeoutForTests(45);
+
+      let fetchCalls = 0;
+      let cancelCount = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+        fetchCalls += 1;
+        if (fetchCalls <= 3) {
+          // Headers resolve immediately with HTTP 200, but body stream hangs forever
+          const stalledResponse = {
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-type": "model/gltf-binary" }),
+            body: {
+              cancel: () => {
+                cancelCount += 1;
+                return Promise.resolve();
+              },
+            },
+            arrayBuffer: () => new Promise<ArrayBuffer>(() => undefined),
+          } as unknown as Response;
+          return Promise.resolve(stalledResponse);
+        }
+        return Promise.resolve(
+          makeMockResponse({
+            status: 200,
+            contentType: "model/gltf-binary",
+            body: realGlb,
+          })
+        );
+      });
+
+      // 1. Timeout aborts hung response.arrayBuffer()
+      const charTimeout = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+      try {
+        expect(await charTimeout.waitForReady()).toBe(false);
+        expect(charTimeout.getLoadState()).toBe("failed");
+        expect(charTimeout.getLoadTelemetry().errorKind).toBe("network");
+        expect(cancelCount).toBeGreaterThan(0);
+      } finally {
+        charTimeout.dispose();
+      }
+
+      // 2. Subsequent load recovers cleanly once body delivers valid GLB
+      const charRecovered = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+      try {
+        expect(await charRecovered.waitForReady()).toBe(true);
+        expect(charRecovered.getRenderabilityReport().visibleSkinnedMeshCount).toBeGreaterThan(0);
+      } finally {
+        charRecovered.dispose();
         setCharacterFetchTimeoutForTests(null);
       }
     });

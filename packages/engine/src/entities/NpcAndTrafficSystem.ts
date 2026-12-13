@@ -1813,7 +1813,7 @@ export class NpcAndTrafficSystem {
     const errorSet = new Set<string>();
 
     for (const story of focalStories) {
-      if (this.isActorRenderablyReady(story.character)) {
+      if (this.isActorVisuallyRenderable(story.character)) {
         storyReady += 1;
       } else {
         storyFailed += 1;
@@ -1825,13 +1825,13 @@ export class NpcAndTrafficSystem {
           story.character.getLastSwapError() ??
             (timedOut
               ? "Timed out waiting for story NPC model"
-              : "Story NPC model not renderably ready")
+              : "Story NPC model not visually renderable")
         );
       }
     }
 
     for (const ped of focalPeds) {
-      if (this.isActorRenderablyReady(ped.character)) {
+      if (this.isActorVisuallyRenderable(ped.character)) {
         pedestriansReady += 1;
       } else {
         pedestriansFailed += 1;
@@ -1840,7 +1840,7 @@ export class NpcAndTrafficSystem {
           ped.character.getLastSwapError() ??
             (timedOut
               ? "Timed out waiting for pedestrian model"
-              : "Pedestrian model not renderably ready")
+              : "Pedestrian model not visually renderable")
         );
       }
     }
@@ -2595,8 +2595,8 @@ export class NpcAndTrafficSystem {
         actorScheduleVisible &&
         actorBudgetEnabled &&
         inspection.hasFiniteBounds &&
-        inspection.meshCount > 0 &&
-        inspection.visibleMeshCount > 0;
+        inspection.skinnedMeshCount > 0 &&
+        inspection.visibleSkinnedMeshCount > 0;
 
       const reason = classifyActorReason({
         decoded: isDecoded,
@@ -2607,6 +2607,7 @@ export class NpcAndTrafficSystem {
         budgetEnabled: actorBudgetEnabled,
         meshCount: inspection.meshCount,
         visibleMeshCount: inspection.visibleMeshCount,
+        visibleSkinnedMeshCount: inspection.visibleSkinnedMeshCount,
         hasFiniteBounds: inspection.hasFiniteBounds,
         inCameraFrustum: inspection.inCameraFrustum,
         hasCamera,
