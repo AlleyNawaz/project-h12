@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+export const MIN_FOCAL_PEDESTRIAN_COUNT = 4;
+export const MAX_PEDESTRIAN_COUNT = 36;
+export const MIN_FOCAL_TRAFFIC_COUNT = 2;
+export const MAX_TRAFFIC_COUNT = 14;
+
+export const ALLOWED_SHADOW_MAP_SIZES = [0, 512, 1024, 2048, 4096] as const;
+export type ShadowMapSize = (typeof ALLOWED_SHADOW_MAP_SIZES)[number];
+
+export const PREFERRED_BACKENDS = ["auto", "webgpu", "webgl2"] as const;
+export type PreferredBackend = (typeof PREFERRED_BACKENDS)[number];
+
 export const GraphicsPresetIdSchema = z.enum([
   "low",
   "medium",
@@ -12,15 +23,21 @@ export type GraphicsPresetId = z.infer<typeof GraphicsPresetIdSchema>;
 
 export const GraphicsSettingsSchema = z.object({
   preset: GraphicsPresetIdSchema,
-  renderScale: z.number().min(0.5).max(2.0),
-  shadowMapSize: z.union([z.literal(0), z.literal(512), z.literal(1024), z.literal(2048), z.literal(4096)]),
-  drawDistanceM: z.number().min(180).max(1200),
-  vegetationDensity: z.number().min(0.25).max(1.0),
-  pedestrianCount: z.number().int().min(4).max(36),
-  trafficCount: z.number().int().min(2).max(14),
+  renderScale: z.number().finite().min(0.5).max(2.0),
+  shadowMapSize: z.union([
+    z.literal(0),
+    z.literal(512),
+    z.literal(1024),
+    z.literal(2048),
+    z.literal(4096),
+  ]),
+  drawDistanceM: z.number().finite().min(180).max(1200),
+  vegetationDensity: z.number().finite().min(0.25).max(1.0),
+  pedestrianCount: z.number().int().min(MIN_FOCAL_PEDESTRIAN_COUNT).max(MAX_PEDESTRIAN_COUNT),
+  trafficCount: z.number().int().min(MIN_FOCAL_TRAFFIC_COUNT).max(MAX_TRAFFIC_COUNT),
   antialias: z.boolean(),
   fogEnabled: z.boolean(),
-  preferredBackend: z.enum(["auto", "webgpu", "webgl2"]),
+  preferredBackend: z.enum(PREFERRED_BACKENDS),
 });
 export type GraphicsSettings = z.infer<typeof GraphicsSettingsSchema>;
 
@@ -86,6 +103,255 @@ export const GRAPHICS_PRESETS: Record<Exclude<GraphicsPresetId, "custom">, Graph
     preferredBackend: "auto",
   },
 };
+
+export interface SanitizedGraphicsResult {
+  settings: GraphicsSettings;
+  warnings: string[];
+  migrated: boolean;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function sanitizeFiniteRange(
+  rawValue: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+  fieldName: string,
+  warnings: string[]
+): { value: number; changed: boolean } {
+  if (typeof rawValue !== "number" || !Number.isFinite(rawValue)) {
+    warnings.push(
+      `Restored invalid saved ${fieldName} (${String(rawValue)}) to preset default (${fallback}).`
+    );
+    return { value: fallback, changed: true };
+  }
+  if (rawValue < min || rawValue > max) {
+    const clamped = Math.min(max, Math.max(min, rawValue));
+    warnings.push(`Clamped saved ${fieldName} (${rawValue}) to safe range [${min}, ${max}] (${clamped}).`);
+    return { value: clamped, changed: true };
+  }
+  return { value: rawValue, changed: false };
+}
+
+function sanitizeFocalCount(
+  rawValue: unknown,
+  min: number,
+  max: number,
+  presetFloor: number,
+  fieldName: string,
+  warnings: string[]
+): { value: number; changed: boolean } {
+  const safeFloor = Math.min(max, Math.max(min, Math.round(presetFloor)));
+  if (typeof rawValue !== "number" || !Number.isFinite(rawValue) || rawValue <= 0) {
+    warnings.push(
+      `Clamped invalid saved ${fieldName} (${String(rawValue)}) to focal minimum preset floor (${safeFloor}).`
+    );
+    return { value: safeFloor, changed: true };
+  }
+  if (rawValue < min) {
+    warnings.push(
+      `Clamped invalid saved ${fieldName} (${rawValue}) to focal minimum (${min}).`
+    );
+    return { value: min, changed: true };
+  }
+  if (rawValue > max) {
+    warnings.push(
+      `Clamped saved ${fieldName} (${rawValue}) to maximum (${max}).`
+    );
+    return { value: max, changed: true };
+  }
+  if (!Number.isInteger(rawValue)) {
+    const rounded = Math.min(max, Math.max(min, Math.round(rawValue)));
+    warnings.push(`Rounded non-integer saved ${fieldName} (${rawValue}) to ${rounded}.`);
+    return { value: rounded, changed: true };
+  }
+  return { value: rawValue, changed: false };
+}
+
+function sanitizeShadowMapSize(
+  rawValue: unknown,
+  fallback: ShadowMapSize,
+  warnings: string[]
+): { value: ShadowMapSize; changed: boolean } {
+  if (
+    typeof rawValue === "number" &&
+    Number.isFinite(rawValue) &&
+    (ALLOWED_SHADOW_MAP_SIZES as readonly number[]).includes(rawValue)
+  ) {
+    return { value: rawValue as ShadowMapSize, changed: false };
+  }
+  if (typeof rawValue === "number" && Number.isFinite(rawValue) && rawValue > 0) {
+    const positiveSizes: readonly ShadowMapSize[] = [512, 1024, 2048, 4096];
+    let nearest: ShadowMapSize = positiveSizes[0]!;
+    let bestDiff = Math.abs(rawValue - nearest);
+    for (const candidate of positiveSizes) {
+      const diff = Math.abs(rawValue - candidate);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        nearest = candidate;
+      }
+    }
+    warnings.push(`Snapped unsupported saved shadowMapSize (${rawValue}) to ${nearest}.`);
+    return { value: nearest, changed: true };
+  }
+  warnings.push(
+    `Restored invalid saved shadowMapSize (${String(rawValue)}) to preset default (${fallback}).`
+  );
+  return { value: fallback, changed: true };
+}
+
+/**
+ * Validates and migrates any legacy, partial, or corrupt graphics settings object into
+ * a schema-compliant `GraphicsSettings` snapshot with focal population minimums enforced
+ * (`pedestrianCount >= MIN_FOCAL_PEDESTRIAN_COUNT`, `trafficCount >= MIN_FOCAL_TRAFFIC_COUNT`).
+ */
+export function sanitizeGraphicsSettings(
+  raw: unknown,
+  fallbackPreset: Exclude<GraphicsPresetId, "custom"> = "high"
+): SanitizedGraphicsResult {
+  const safeFallbackPreset: Exclude<GraphicsPresetId, "custom"> =
+    fallbackPreset in GRAPHICS_PRESETS ? fallbackPreset : "high";
+  const fallbackDefaults = GRAPHICS_PRESETS[safeFallbackPreset];
+  const warnings: string[] = [];
+
+  if (!isPlainRecord(raw)) {
+    warnings.push(
+      `Missing or invalid saved graphics settings; restored "${safeFallbackPreset}" preset defaults.`
+    );
+    return {
+      settings: { ...fallbackDefaults },
+      warnings,
+      migrated: true,
+    };
+  }
+
+  let migrated = false;
+
+  const presetParsed = GraphicsPresetIdSchema.safeParse(raw.preset);
+  let preset: GraphicsPresetId;
+  if (presetParsed.success) {
+    preset = presetParsed.data;
+  } else {
+    preset = safeFallbackPreset;
+    migrated = true;
+    warnings.push(
+      `Restored invalid saved graphics preset (${String(raw.preset)}) to "${safeFallbackPreset}".`
+    );
+  }
+
+  const baseline = preset === "custom" ? fallbackDefaults : GRAPHICS_PRESETS[preset];
+
+  const renderScale = sanitizeFiniteRange(
+    raw.renderScale,
+    0.5,
+    2.0,
+    baseline.renderScale,
+    "renderScale",
+    warnings
+  );
+  if (renderScale.changed) migrated = true;
+
+  const shadowMapSize = sanitizeShadowMapSize(
+    raw.shadowMapSize,
+    baseline.shadowMapSize,
+    warnings
+  );
+  if (shadowMapSize.changed) migrated = true;
+
+  const drawDistanceM = sanitizeFiniteRange(
+    raw.drawDistanceM,
+    180,
+    1200,
+    baseline.drawDistanceM,
+    "drawDistanceM",
+    warnings
+  );
+  if (drawDistanceM.changed) migrated = true;
+
+  const vegetationDensity = sanitizeFiniteRange(
+    raw.vegetationDensity,
+    0.25,
+    1.0,
+    baseline.vegetationDensity,
+    "vegetationDensity",
+    warnings
+  );
+  if (vegetationDensity.changed) migrated = true;
+
+  const pedestrianCount = sanitizeFocalCount(
+    raw.pedestrianCount,
+    MIN_FOCAL_PEDESTRIAN_COUNT,
+    MAX_PEDESTRIAN_COUNT,
+    baseline.pedestrianCount,
+    "pedestrianCount",
+    warnings
+  );
+  if (pedestrianCount.changed) migrated = true;
+
+  const trafficCount = sanitizeFocalCount(
+    raw.trafficCount,
+    MIN_FOCAL_TRAFFIC_COUNT,
+    MAX_TRAFFIC_COUNT,
+    baseline.trafficCount,
+    "trafficCount",
+    warnings
+  );
+  if (trafficCount.changed) migrated = true;
+
+  let antialias: boolean;
+  if (typeof raw.antialias === "boolean") {
+    antialias = raw.antialias;
+  } else {
+    antialias = baseline.antialias;
+    migrated = true;
+    warnings.push(
+      `Restored invalid saved antialias (${String(raw.antialias)}) to ${String(baseline.antialias)}.`
+    );
+  }
+
+  let fogEnabled: boolean;
+  if (typeof raw.fogEnabled === "boolean") {
+    fogEnabled = raw.fogEnabled;
+  } else {
+    fogEnabled = baseline.fogEnabled;
+    migrated = true;
+    warnings.push(
+      `Restored invalid saved fogEnabled (${String(raw.fogEnabled)}) to ${String(baseline.fogEnabled)}.`
+    );
+  }
+
+  let preferredBackend: PreferredBackend;
+  if (
+    typeof raw.preferredBackend === "string" &&
+    (PREFERRED_BACKENDS as readonly string[]).includes(raw.preferredBackend)
+  ) {
+    preferredBackend = raw.preferredBackend as PreferredBackend;
+  } else {
+    preferredBackend = baseline.preferredBackend;
+    migrated = true;
+    warnings.push(
+      `Restored invalid saved preferredBackend (${String(raw.preferredBackend)}) to "${baseline.preferredBackend}".`
+    );
+  }
+
+  const settings = GraphicsSettingsSchema.parse({
+    preset,
+    renderScale: renderScale.value,
+    shadowMapSize: shadowMapSize.value,
+    drawDistanceM: drawDistanceM.value,
+    vegetationDensity: vegetationDensity.value,
+    pedestrianCount: pedestrianCount.value,
+    trafficCount: trafficCount.value,
+    antialias,
+    fogEnabled,
+    preferredBackend,
+  });
+
+  return { settings, warnings, migrated };
+}
 
 export type OutfitStyleCategory =
   | "everyday_cotton"

@@ -5,6 +5,7 @@ import {
   DEFAULT_KEY_BINDINGS,
   GRAPHICS_PRESETS,
   GraphicsSettingsSchema,
+  sanitizeGraphicsSettings,
 } from "@h12/content";
 import { WeatherPresetSchema } from "../environment/EnvironmentSimulation";
 
@@ -271,7 +272,12 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
     const rawAccessibility =
       rawSettings && isRecord(rawSettings.accessibility) ? rawSettings.accessibility : undefined;
     const rawGraphics =
-      rawSettings && isRecord(rawSettings.graphics) ? rawSettings.graphics : undefined;
+      rawSettings && "graphics" in rawSettings ? rawSettings.graphics : undefined;
+
+    const sanitizedV1Graphics = rawSettings ? sanitizeGraphicsSettings(rawGraphics) : null;
+    if (sanitizedV1Graphics && sanitizedV1Graphics.warnings.length > 0) {
+      warnings.push(...sanitizedV1Graphics.warnings);
+    }
 
     const inVehicleId =
       rawPlayer && typeof rawPlayer.inVehicleId === "string" && rawPlayer.inVehicleId.length > 0
@@ -329,32 +335,7 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
       settings: rawSettings
         ? {
             ...rawSettings,
-            graphics: rawGraphics
-              ? {
-                  ...rawGraphics,
-                  renderScale: clampFiniteIfNeeded(
-                    rawGraphics.renderScale,
-                    0.5,
-                    2.0,
-                    "settings.graphics.renderScale",
-                    warnings
-                  ),
-                  drawDistanceM: clampFiniteIfNeeded(
-                    rawGraphics.drawDistanceM,
-                    180,
-                    1200,
-                    "settings.graphics.drawDistanceM",
-                    warnings
-                  ),
-                  vegetationDensity: clampFiniteIfNeeded(
-                    rawGraphics.vegetationDensity,
-                    0.25,
-                    1.0,
-                    "settings.graphics.vegetationDensity",
-                    warnings
-                  ),
-                }
-              : rawSettings.graphics,
+            graphics: sanitizedV1Graphics ? sanitizedV1Graphics.settings : rawSettings.graphics,
             audio: rawAudio
               ? {
                   ...rawAudio,
@@ -428,7 +409,24 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
   }
 
   // Current version (schemaVersion === SAVE_SCHEMA_VERSION)
-  const validated = SavePayloadSchema.safeParse(raw);
+  // Sanitize graphics settings even on v2 payloads so legacy/corrupt pedestrianCount: 0,
+  // non-finite values, or missing graphics fields never erase focal NPCs or brick a save.
+  let v2Candidate: Record<string, unknown> = raw;
+  if (isRecord(raw.settings)) {
+    const sanitizedV2Graphics = sanitizeGraphicsSettings(raw.settings.graphics);
+    if (sanitizedV2Graphics.migrated) {
+      warnings.push(...sanitizedV2Graphics.warnings);
+      v2Candidate = {
+        ...raw,
+        settings: {
+          ...raw.settings,
+          graphics: sanitizedV2Graphics.settings,
+        },
+      };
+    }
+  }
+
+  const validated = SavePayloadSchema.safeParse(v2Candidate);
   if (!validated.success) {
     return { ok: false, error: formatZodError(validated.error) };
   }
@@ -516,6 +514,12 @@ export function getBackupSlotKey(slotId: string): string {
   return `${slotId}${BACKUP_SLOT_SUFFIX}`;
 }
 
+export const PRE_MIGRATION_BACKUP_SUFFIX = "__pre_migration_backup";
+
+export function getPreMigrationBackupKey(slotId: string): string {
+  return `${slotId}${PRE_MIGRATION_BACKUP_SUFFIX}`;
+}
+
 export interface SlotTransactionStore {
   get(key: string): Promise<string | undefined> | string | undefined;
   set(key: string, value: string): Promise<void> | void;
@@ -536,11 +540,24 @@ export interface AtomicLoadDetails {
   warnings: string[];
 }
 
-function resolveSlotLoad(
+interface ResolvedSlotLoad {
+  details: AtomicLoadDetails;
+  sourceRaw: string | undefined;
+  requiresPreMigrationBackup: boolean;
+}
+
+function shouldPreservePreMigrationBackup(verified: {
+  migratedFromVersion: number;
+  warnings: string[];
+}): boolean {
+  return verified.migratedFromVersion < SAVE_SCHEMA_VERSION || verified.warnings.length > 0;
+}
+
+function resolveSlotLoadWithSource(
   slotId: string,
   primaryRaw: string | undefined,
   backupRaw: string | undefined
-): AtomicLoadDetails {
+): ResolvedSlotLoad {
   const backupKey = getBackupSlotKey(slotId);
 
   if (primaryRaw === undefined) {
@@ -548,31 +565,43 @@ function resolveSlotLoad(
       const backupVerified = parseAndVerifySave(backupRaw);
       if (backupVerified.ok) {
         return {
-          payload: backupVerified.payload,
-          recoveredFromBackup: true,
-          migratedFromVersion: backupVerified.migratedFromVersion,
-          warnings: [
-            ...backupVerified.warnings,
-            `Primary save slot "${slotId}" was missing; recovered from backup "${backupKey}".`,
-          ],
+          details: {
+            payload: backupVerified.payload,
+            recoveredFromBackup: true,
+            migratedFromVersion: backupVerified.migratedFromVersion,
+            warnings: [
+              ...backupVerified.warnings,
+              `Primary save slot "${slotId}" was missing; recovered from backup "${backupKey}".`,
+            ],
+          },
+          sourceRaw: backupRaw,
+          requiresPreMigrationBackup: shouldPreservePreMigrationBackup(backupVerified),
         };
       }
     }
     return {
-      payload: null,
-      recoveredFromBackup: false,
-      migratedFromVersion: null,
-      warnings: [],
+      details: {
+        payload: null,
+        recoveredFromBackup: false,
+        migratedFromVersion: null,
+        warnings: [],
+      },
+      sourceRaw: undefined,
+      requiresPreMigrationBackup: false,
     };
   }
 
   const primaryVerified = parseAndVerifySave(primaryRaw);
   if (primaryVerified.ok) {
     return {
-      payload: primaryVerified.payload,
-      recoveredFromBackup: false,
-      migratedFromVersion: primaryVerified.migratedFromVersion,
-      warnings: primaryVerified.warnings,
+      details: {
+        payload: primaryVerified.payload,
+        recoveredFromBackup: false,
+        migratedFromVersion: primaryVerified.migratedFromVersion,
+        warnings: primaryVerified.warnings,
+      },
+      sourceRaw: primaryRaw,
+      requiresPreMigrationBackup: shouldPreservePreMigrationBackup(primaryVerified),
     };
   }
 
@@ -580,13 +609,17 @@ function resolveSlotLoad(
     const backupVerified = parseAndVerifySave(backupRaw);
     if (backupVerified.ok) {
       return {
-        payload: backupVerified.payload,
-        recoveredFromBackup: true,
-        migratedFromVersion: backupVerified.migratedFromVersion,
-        warnings: [
-          ...backupVerified.warnings,
-          `Primary save slot "${slotId}" failed verification (${primaryVerified.error}); recovered from backup "${backupKey}".`,
-        ],
+        details: {
+          payload: backupVerified.payload,
+          recoveredFromBackup: true,
+          migratedFromVersion: backupVerified.migratedFromVersion,
+          warnings: [
+            ...backupVerified.warnings,
+            `Primary save slot "${slotId}" failed verification (${primaryVerified.error}); recovered from backup "${backupKey}".`,
+          ],
+        },
+        sourceRaw: backupRaw,
+        requiresPreMigrationBackup: shouldPreservePreMigrationBackup(backupVerified),
       };
     }
     throw new Error(
@@ -598,7 +631,8 @@ function resolveSlotLoad(
 }
 
 /**
- * Pure, testable atomic slot storage wrapper with backup-on-write and automatic
+ * Pure, testable atomic slot storage wrapper with backup-on-write, pre-migration
+ * raw envelope preservation (`${slotId}__pre_migration_backup`), and automatic
  * recovery from `${slotId}__backup` on corrupted or interrupted primary writes.
  */
 export class AtomicSlotStorage {
@@ -606,6 +640,42 @@ export class AtomicSlotStorage {
 
   constructor(store: SlotKeyValueStore) {
     this.store = store;
+  }
+
+  private async readAndResolve(slotId: string): Promise<ResolvedSlotLoad> {
+    const backupKey = getBackupSlotKey(slotId);
+    const readBoth = async (
+      tx: SlotTransactionStore
+    ): Promise<{ primaryRaw: string | undefined; backupRaw: string | undefined }> => {
+      const primaryRaw = await tx.get(slotId);
+      const backupRaw = await tx.get(backupKey);
+      return { primaryRaw, backupRaw };
+    };
+
+    const { primaryRaw, backupRaw } = this.store.runTransaction
+      ? await this.store.runTransaction("readonly", readBoth)
+      : await readBoth(this.store);
+
+    return resolveSlotLoadWithSource(slotId, primaryRaw, backupRaw);
+  }
+
+  private async preservePreMigrationBackupIfAbsent(
+    slotId: string,
+    rawEnvelope: string
+  ): Promise<void> {
+    const preMigrationKey = getPreMigrationBackupKey(slotId);
+    const writePreMigration = async (tx: SlotTransactionStore): Promise<void> => {
+      const existing = await tx.get(preMigrationKey);
+      if (existing === undefined) {
+        await tx.set(preMigrationKey, rawEnvelope);
+      }
+    };
+
+    if (this.store.runTransaction) {
+      await this.store.runTransaction("readwrite", writePreMigration);
+    } else {
+      await writePreMigration(this.store);
+    }
   }
 
   public async save(slotId: string, payload: SavePayload): Promise<SaveEnvelope> {
@@ -616,10 +686,20 @@ export class AtomicSlotStorage {
     }
 
     const backupKey = getBackupSlotKey(slotId);
+    const preMigrationKey = getPreMigrationBackupKey(slotId);
     const performWrite = async (tx: SlotTransactionStore): Promise<void> => {
       const existingRaw = await tx.get(slotId);
-      if (typeof existingRaw === "string" && parseAndVerifySave(existingRaw).ok) {
-        await tx.set(backupKey, existingRaw);
+      if (typeof existingRaw === "string") {
+        const existingVerified = parseAndVerifySave(existingRaw);
+        if (existingVerified.ok) {
+          if (shouldPreservePreMigrationBackup(existingVerified)) {
+            const existingPreMigration = await tx.get(preMigrationKey);
+            if (existingPreMigration === undefined) {
+              await tx.set(preMigrationKey, existingRaw);
+            }
+          }
+          await tx.set(backupKey, existingRaw);
+        }
       }
       await tx.set(slotId, serialized);
     };
@@ -634,20 +714,11 @@ export class AtomicSlotStorage {
   }
 
   public async loadWithDetails(slotId: string): Promise<AtomicLoadDetails> {
-    const backupKey = getBackupSlotKey(slotId);
-    const readBoth = async (
-      tx: SlotTransactionStore
-    ): Promise<{ primaryRaw: string | undefined; backupRaw: string | undefined }> => {
-      const primaryRaw = await tx.get(slotId);
-      const backupRaw = await tx.get(backupKey);
-      return { primaryRaw, backupRaw };
-    };
-
-    const { primaryRaw, backupRaw } = this.store.runTransaction
-      ? await this.store.runTransaction("readonly", readBoth)
-      : await readBoth(this.store);
-
-    return resolveSlotLoad(slotId, primaryRaw, backupRaw);
+    const resolved = await this.readAndResolve(slotId);
+    if (resolved.requiresPreMigrationBackup && resolved.sourceRaw !== undefined) {
+      await this.preservePreMigrationBackupIfAbsent(slotId, resolved.sourceRaw);
+    }
+    return resolved.details;
   }
 
   public async load(slotId: string): Promise<SavePayload | null> {
@@ -675,8 +746,8 @@ export class AtomicSlotStorage {
 
   public async has(slotId: string): Promise<boolean> {
     try {
-      const payload = await this.load(slotId);
-      return payload !== null;
+      const resolved = await this.readAndResolve(slotId);
+      return resolved.details.payload !== null;
     } catch {
       return false;
     }
@@ -713,18 +784,33 @@ export async function saveToSlot(slotId: string, payload: SavePayload): Promise<
   }
 
   const backupKey = getBackupSlotKey(slotId);
+  const preMigrationKey = getPreMigrationBackupKey(slotId);
   const db = await openSaveDb();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
       const store = tx.objectStore(STORE_NAME);
       const getReq = store.get(slotId);
+      const getPreMigReq = store.get(preMigrationKey);
+      let existingRaw: string | undefined;
+      let existingPreMigration: string | undefined;
+      let readsCompleted = 0;
 
-      getReq.onsuccess = () => {
+      const finishWrite = () => {
+        readsCompleted += 1;
+        if (readsCompleted < 2) return;
         try {
-          const existingRaw = typeof getReq.result === "string" ? getReq.result : undefined;
-          if (existingRaw !== undefined && parseAndVerifySave(existingRaw).ok) {
-            store.put(existingRaw, backupKey);
+          if (existingRaw !== undefined) {
+            const existingVerified = parseAndVerifySave(existingRaw);
+            if (existingVerified.ok) {
+              if (
+                shouldPreservePreMigrationBackup(existingVerified) &&
+                existingPreMigration === undefined
+              ) {
+                store.put(existingRaw, preMigrationKey);
+              }
+              store.put(existingRaw, backupKey);
+            }
           }
           store.put(serialized, slotId);
         } catch (err) {
@@ -732,7 +818,19 @@ export async function saveToSlot(slotId: string, payload: SavePayload): Promise<
           reject(err instanceof Error ? err : new Error("IndexedDB write failed."));
         }
       };
+
+      getReq.onsuccess = () => {
+        existingRaw = typeof getReq.result === "string" ? getReq.result : undefined;
+        finishWrite();
+      };
+      getPreMigReq.onsuccess = () => {
+        existingPreMigration =
+          typeof getPreMigReq.result === "string" ? getPreMigReq.result : undefined;
+        finishWrite();
+      };
       getReq.onerror = () => reject(getReq.error ?? new Error("IndexedDB read failed."));
+      getPreMigReq.onerror = () =>
+        reject(getPreMigReq.error ?? new Error("IndexedDB pre-migration backup read failed."));
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("IndexedDB write failed."));
       tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted."));
@@ -802,8 +900,33 @@ export async function loadFromSlot(slotId: string): Promise<SavePayload | null> 
     db.close();
   }
 
-  const details = resolveSlotLoad(slotId, primaryRaw, backupRaw);
-  return details.payload;
+  const resolved = resolveSlotLoadWithSource(slotId, primaryRaw, backupRaw);
+  if (resolved.requiresPreMigrationBackup && resolved.sourceRaw !== undefined) {
+    const preMigrationKey = getPreMigrationBackupKey(slotId);
+    const rawToPreserve = resolved.sourceRaw;
+    const writeDb = await openSaveDb();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = writeDb.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        const existingReq = store.get(preMigrationKey);
+        existingReq.onsuccess = () => {
+          if (typeof existingReq.result !== "string") {
+            store.put(rawToPreserve, preMigrationKey);
+          }
+        };
+        existingReq.onerror = () =>
+          reject(existingReq.error ?? new Error("IndexedDB pre-migration backup read failed."));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error("IndexedDB pre-migration backup write failed."));
+        tx.onabort = () =>
+          reject(tx.error ?? new Error("IndexedDB pre-migration backup transaction aborted."));
+      });
+    } finally {
+      writeDb.close();
+    }
+  }
+  return resolved.details.payload;
 }
 
 export async function hasSaveSlot(slotId: string): Promise<boolean> {
