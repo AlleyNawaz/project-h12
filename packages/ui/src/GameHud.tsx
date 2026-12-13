@@ -103,7 +103,7 @@ export interface GameHudViewProps {
   objectiveDistanceM: number | null;
   objectiveTimerRemaining: number | null;
   progression: EconomyStateSnapshot;
-  activeDialogue: { npc: StoryNpc; lineIndex: number } | null;
+  activeDialogue: { npc: StoryNpc; lineIndex: number; replyText?: string | null } | null;
   notifications: ReadonlyArray<HudNotificationItem>;
   vehiclesMinimap: Array<{ id: string; name: string; x: number; z: number }>;
   trafficMinimap: Array<[number, number]>;
@@ -698,7 +698,7 @@ export function GameHud({
             className="mt-3 leading-relaxed text-[#f3efe6]"
             style={{ fontSize: scaledPx(14, uiScale) }}
           >
-            {activeDialogue.npc.dialogueLines[activeDialogue.lineIndex]}
+            {activeDialogue.replyText ?? activeDialogue.npc.dialogueLines[activeDialogue.lineIndex]}
           </p>
 
           {subtitlesEnabled && activeDialogueUrduDraft && (
