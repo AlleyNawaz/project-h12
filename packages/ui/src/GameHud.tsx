@@ -11,6 +11,7 @@ import {
   type PlayerVitalsSnapshot,
   type ZoneKind,
 } from "@h12/gameplay";
+import { useEffect } from "react";
 import { Minimap } from "./Minimap";
 
 const ARENA_FAST_TRAVEL_LABEL = "South Ring Quarry Arena (Fictional)";
@@ -43,6 +44,7 @@ export interface HudDiagnosticsSummary {
   freezeClassification: string;
   floorGuardCount: number;
 }
+
 export interface HudNotificationItem {
   id: number;
   title: string;
@@ -50,6 +52,38 @@ export interface HudNotificationItem {
   tone: "info" | "success" | "warning";
   category?: NotificationCategory | string;
   remainingSec?: number;
+}
+
+export interface HudAccessibilityOptions {
+  subtitles: boolean;
+  highContrastHud: boolean;
+  reducedMotion: boolean;
+  uiScale: number;
+}
+
+export interface HudDialogueChoice {
+  id: string;
+  label: string;
+  relationshipHint?: string;
+}
+
+export interface HudFoodMenuItem {
+  id: string;
+  name: string;
+  priceCredits: number;
+  staminaRestore: number;
+  description: string;
+}
+
+export interface HudFoodMenu {
+  vendorName: string;
+  items: ReadonlyArray<HudFoodMenuItem>;
+}
+
+export interface HudSubtitleBanner {
+  speaker: string;
+  text: string;
+  urduDraft?: string;
 }
 
 export interface GameHudViewProps {
@@ -69,7 +103,13 @@ export interface GameHudViewProps {
   objectiveDistanceM: number | null;
   objectiveTimerRemaining: number | null;
   progression: EconomyStateSnapshot;
-  activeDialogue: { npc: StoryNpc; lineIndex: number } | null;
+  activeDialogue: {
+    npc: StoryNpc;
+    lineIndex: number;
+    totalSteps?: number;
+    nodeText?: string | null;
+    replyText?: string | null;
+  } | null;
   notifications: ReadonlyArray<HudNotificationItem>;
   vehiclesMinimap: Array<{ id: string; name: string; x: number; z: number }>;
   trafficMinimap: Array<[number, number]>;
@@ -95,6 +135,17 @@ export interface GameHudViewProps {
   onStartSparring?: () => void;
   onStartPursuit?: () => void;
   onStopArenaMode?: () => void;
+  accessibility?: HudAccessibilityOptions;
+  activeDialogueChoices?: ReadonlyArray<HudDialogueChoice>;
+  onSelectDialogueChoice?: (choiceId: string) => void;
+  activeDialogueUrduDraft?: string | null;
+  activeDialogueLanguageTag?: string | null;
+  canSkipPresentation?: boolean;
+  onSkipPresentation?: () => void;
+  activeFoodMenu?: HudFoodMenu | null;
+  onPurchaseFood?: (itemId: string) => void;
+  onCloseFoodMenu?: () => void;
+  subtitleBanner?: HudSubtitleBanner | null;
 }
 
 function clampPercent(value: number, max: number): number {
@@ -102,6 +153,17 @@ function clampPercent(value: number, max: number): number {
     return 0;
   }
   return Math.max(0, Math.min(100, (value / max) * 100));
+}
+
+function clampUiScale(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return 1.0;
+  }
+  return Math.max(0.85, Math.min(1.35, value));
+}
+
+function scaledPx(basePx: number, scale: number): string {
+  return `${Math.round(basePx * scale)}px`;
 }
 
 export function GameHud({
@@ -147,10 +209,95 @@ export function GameHud({
   onStartSparring,
   onStartPursuit,
   onStopArenaMode,
+  accessibility,
+  activeDialogueChoices,
+  onSelectDialogueChoice,
+  activeDialogueUrduDraft,
+  activeDialogueLanguageTag,
+  canSkipPresentation,
+  onSkipPresentation,
+  activeFoodMenu,
+  onPurchaseFood,
+  onCloseFoodMenu,
+  subtitleBanner,
 }: GameHudViewProps) {
-  const panelBg = highContrast
-    ? "bg-[#0b0d0b]/95 border-[#f3efe6]/50"
-    : "bg-[#141714]/84 border-[#f3efe6]/18";
+  const effectiveHighContrast = accessibility?.highContrastHud ?? highContrast;
+  const subtitlesEnabled = accessibility?.subtitles ?? true;
+  const reducedMotion = accessibility?.reducedMotion ?? false;
+  const uiScale = clampUiScale(accessibility?.uiScale);
+
+  const motionClass = reducedMotion ? "transition-none" : "transition";
+  const barWidthMotion = reducedMotion
+    ? "transition-none"
+    : "transition-[width,background-color] duration-150";
+  const staminaMotion = reducedMotion
+    ? "transition-none"
+    : "transition-[width,opacity] duration-150";
+
+  const panelBg = effectiveHighContrast
+    ? "bg-[#080a08]/96 border-[#f3efe6]/75"
+    : "bg-[#141714]/88 border-[#f3efe6]/20";
+
+  // Keyboard shortcuts for active dialogue choices (1..9, Escape) and food stall menu (Escape)
+  useEffect(() => {
+    if (!activeDialogue && !activeFoodMenu) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isTextInput =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if (activeFoodMenu) {
+        if (event.key === "Escape" && onCloseFoodMenu) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          onCloseFoodMenu();
+        }
+        return;
+      }
+
+      if (activeDialogue) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          onCloseDialogue();
+          return;
+        }
+        if (
+          !isTextInput &&
+          activeDialogueChoices &&
+          activeDialogueChoices.length > 0 &&
+          onSelectDialogueChoice &&
+          event.key >= "1" &&
+          event.key <= "9"
+        ) {
+          const idx = Number(event.key) - 1;
+          const choice = activeDialogueChoices[idx];
+          if (choice) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            onSelectDialogueChoice(choice.id);
+          }
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [
+    activeDialogue,
+    activeDialogueChoices,
+    onSelectDialogueChoice,
+    onCloseDialogue,
+    activeFoodMenu,
+    onCloseFoodMenu,
+  ]);
 
   const resolvedVitals: PlayerVitalsSnapshot = vitals ?? {
     health: 100,
@@ -201,10 +348,23 @@ export function GameHud({
 
   const arenaCheckpointPos = arena?.activeCheckpointPos ?? null;
   const activeRivalCount = arena ? arena.rivals.filter((r) => !r.knockedOut).length : 0;
+  const hasDialogueChoices =
+    Boolean(activeDialogueChoices) && (activeDialogueChoices?.length ?? 0) > 0;
+  const urduLanguageBanner =
+    activeDialogueLanguageTag === "draft_pending_reviewer"
+      ? "Draft Urdu - pending language review"
+      : activeDialogueLanguageTag
+        ? activeDialogueLanguageTag
+        : "Roman Urdu";
 
   if (photoMode) {
     return (
-      <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-5 text-[#f3efe6]">
+      <div
+        data-ui-scale={uiScale.toFixed(2)}
+        data-reduced-motion={reducedMotion ? "true" : "false"}
+        data-high-contrast={effectiveHighContrast ? "true" : "false"}
+        className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-5 text-[#f3efe6]"
+      >
         <div className="flex items-start justify-between">
           <div className={`pointer-events-auto rounded border px-3.5 py-2 text-xs ${panelBg}`}>
             <p className="font-mono uppercase text-[#d4923a]">Sector H-12 Photo Mode</p>
@@ -222,7 +382,7 @@ export function GameHud({
               <a
                 href={lastPhotoDataUrl}
                 download="project-h12-photo.png"
-                className="cursor-pointer rounded bg-[#495b45] px-2.5 py-1.5 text-xs font-semibold text-[#f3efe6] transition hover:bg-[#576c52] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
+                className={`cursor-pointer rounded bg-[#495b45] px-2.5 py-1.5 text-xs font-semibold text-[#f3efe6] ${motionClass} hover:bg-[#576c52] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
               >
                 Download PNG
               </a>
@@ -230,18 +390,18 @@ export function GameHud({
           )}
         </div>
 
-        <div className="pointer-events-auto mx-auto flex items-center gap-3 rounded border border-[#f3efe6]/20 bg-[#141714]/90 px-4 py-2.5">
+        <div className="pointer-events-auto mx-auto flex items-center gap-3 rounded border border-[#f3efe6]/20 bg-[#141714]/92 px-4 py-2.5">
           <button
             type="button"
             onClick={onCapturePhoto}
-            className="cursor-pointer rounded bg-[#d4923a] px-4 py-2 text-sm font-semibold text-[#141614] transition hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
+            className={`min-h-[40px] cursor-pointer rounded bg-[#d4923a] px-4 py-2 text-sm font-semibold text-[#141614] ${motionClass} hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
           >
             Capture Frame
           </button>
           <button
             type="button"
             onClick={onTogglePhotoMode}
-            className="cursor-pointer rounded border border-[#f3efe6]/25 px-3.5 py-2 text-sm text-[#f3efe6] transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+            className={`min-h-[40px] cursor-pointer rounded border border-[#f3efe6]/25 px-3.5 py-2 text-sm text-[#f3efe6] ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]`}
           >
             Exit Photo Mode
           </button>
@@ -251,38 +411,42 @@ export function GameHud({
   }
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4 text-[#f3efe6]">
+    <div
+      data-ui-scale={uiScale.toFixed(2)}
+      data-reduced-motion={reducedMotion ? "true" : "false"}
+      data-high-contrast={effectiveHighContrast ? "true" : "false"}
+      className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4 text-[#f3efe6]"
+    >
       {/* Top Row: Location / Zone Badge / Clock / Credits + Mission & Arena Overlays */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
           <div className={`pointer-events-auto rounded border px-3.5 py-2.5 ${panelBg}`}>
             <div className="flex items-center gap-3 text-xs">
-              <span className="font-mono font-semibold text-[#d4923a]">{clockText} PKT</span>
-              <span className="text-[#c8c2b6] capitalize">{atmosphere.weather.replace("_", " ")}</span>
+              <span className="font-mono font-semibold text-[#f2be6b]">{clockText} PKT</span>
+              <span className="text-[#d4cec2] capitalize">{atmosphere.weather.replace("_", " ")}</span>
               <span className="font-mono text-[#a9c49d]">{progression.credits} CR</span>
             </div>
-            <p className="mt-0.5 text-sm font-semibold text-[#f3efe6]">{nearestLandmark}</p>
+            <p
+              className="mt-0.5 font-semibold text-[#f3efe6]"
+              style={{ fontSize: scaledPx(14, uiScale) }}
+            >
+              {nearestLandmark}
+            </p>
             <div className="mt-1.5 flex items-center">
               {resolvedZoneKind === "fictional_action_arena" ? (
-                <span className="inline-flex items-center gap-1.5 rounded-xs border border-[#d4923a]/65 bg-[#2b2113] px-2 py-0.5 text-[11px] font-medium text-[#f2be6b]">
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full bg-[#e5a245]"
-                  />
-                  South Ring Arena (Fictional)
+                <span className="inline-flex items-center gap-1.5 rounded-xs border border-[#d4923a]/70 bg-[#2b2113] px-2 py-0.5 text-[11px] font-medium text-[#f2be6b]">
+                  <span className="font-mono font-semibold">[ARENA]</span>
+                  <span>South Ring Arena (Fictional)</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#b8d4b2]">
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full bg-[#6da364]"
-                  />
-                  H-12 Peaceful Campus
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#c2e0bc]">
+                  <span className="font-mono font-semibold">[SAFE]</span>
+                  <span>H-12 Peaceful Campus</span>
                 </span>
               )}
             </div>
             {!pointerLocked && (
-              <p className="mt-1.5 text-[11px] text-[#c8c2b6]">
+              <p className="mt-1.5 text-[11px] text-[#d4cec2]">
                 Click world to lock mouse look, or drag viewport. Press Esc for menu.
               </p>
             )}
@@ -290,13 +454,13 @@ export function GameHud({
 
           {telemetryOpen && (
             <div className={`rounded border px-3 py-2 font-mono text-[11px] leading-relaxed ${panelBg}`}>
-              <p className="text-[#d4923a]">
+              <p className="text-[#f2be6b]">
                 {performance.backend.toUpperCase()} | {performance.fps} FPS | p50 {performance.frameMsP50}ms | p95 {performance.frameMsP95}ms
               </p>
               <p className="text-[#d4cec2]">
                 Physics {performance.physicsMs}ms | Calls {performance.drawCalls} | Tris {(performance.triangles / 1000).toFixed(1)}k | Tiles {performance.activeTiles}
               </p>
-              <p className="text-[#b5afa2]">
+              <p className="text-[#c8c2b6]">
                 XYZ [{playerPosition[0]}, {playerPosition[1]}, {playerPosition[2]}]
                 {performance.jsHeapMb !== null ? ` | Heap ${performance.jsHeapMb} MB` : ""}
               </p>
@@ -305,7 +469,7 @@ export function GameHud({
                   <p className="text-[#a9c49d]">
                     Occ {diagnostics.occupancyPhase} r{diagnostics.occupancyRevision} | Tick {diagnostics.simTick} | Inp r{diagnostics.inputRevision} | Freeze {diagnostics.freezeClassification}
                   </p>
-                  <p className="text-[#c8c2b6]">
+                  <p className="text-[#d4cec2]">
                     Rider {diagnostics.riderMounted ? "Mounted" : "OnFoot"} ({diagnostics.riderVisibleMeshes}m)
                     {diagnostics.saddleErrorM !== null ? ` | Sad ${diagnostics.saddleErrorM.toFixed(3)}m` : ""}
                     {diagnostics.wristErrorM !== null ? ` | Wr ${diagnostics.wristErrorM.toFixed(3)}m` : ""}
@@ -321,39 +485,62 @@ export function GameHud({
         {/* Top-Right Column: Active Mission Card + Fictional Action Arena Overlay */}
         <div className="flex flex-col items-end gap-2">
           {activeMission && activeObjective && (
-            <div className={`max-w-xs rounded border px-4 py-3 ${panelBg}`}>
+            <section
+              aria-label="Active Mission Objective"
+              className={`max-w-xs rounded border px-4 py-3 ${panelBg}`}
+            >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px] uppercase text-[#d4923a]">
-                  {activeMission.title}
+                <span className="font-mono text-[11px] uppercase text-[#f2be6b]">
+                  [GOAL] {activeMission.title}
                 </span>
                 {objectiveDistanceM !== null && (
                   <span className="font-mono text-xs text-[#f3efe6]">{objectiveDistanceM} m</span>
                 )}
               </div>
-              <p className="mt-1 text-sm font-medium text-[#f3efe6]">{activeObjective.title}</p>
-              <p className="mt-0.5 text-xs text-[#c8c2b6]">{activeObjective.hint}</p>
+              <p
+                className="mt-1 font-medium text-[#f3efe6]"
+                style={{ fontSize: scaledPx(14, uiScale) }}
+              >
+                {activeObjective.title}
+              </p>
+              <p
+                className="mt-0.5 text-[#d4cec2]"
+                style={{ fontSize: scaledPx(12, uiScale) }}
+              >
+                {activeObjective.hint}
+              </p>
               {objectiveTimerRemaining !== null && (
-                <p className="mt-1 font-mono text-xs text-[#e8a845]">
+                <p className="mt-1 font-mono text-xs text-[#f2be6b]">
                   Time Remaining: {Math.max(0, Math.ceil(objectiveTimerRemaining))}s
                 </p>
               )}
-            </div>
+            </section>
+          )}
+
+          {canSkipPresentation && onSkipPresentation && !activeDialogue && (
+            <button
+              type="button"
+              onClick={onSkipPresentation}
+              className={`pointer-events-auto min-h-[40px] cursor-pointer rounded border border-[#d4923a]/70 bg-[#181612]/94 px-3.5 py-1.5 text-xs font-semibold text-[#f3efe6] ${motionClass} hover:border-[#f2be6b] hover:bg-[#262015] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+            >
+              Skip Presentation
+            </button>
           )}
 
           {arena?.inArena === true && (
             <section
               aria-label="South Ring Fictional Action Arena Controls"
               className={`pointer-events-auto w-72 max-w-[calc(100vw-2rem)] rounded border px-3.5 py-3 ${
-                highContrast
-                  ? "border-[#f2be6b] bg-[#0b0d0b]/95"
-                  : "border-[#d4923a]/55 bg-[#171510]/90"
+                effectiveHighContrast
+                  ? "border-[#f2be6b] bg-[#080a08]/96"
+                  : "border-[#d4923a]/55 bg-[#171510]/92"
               }`}
             >
-              <div className="flex items-center justify-between gap-2 border-b border-[#f3efe6]/12 pb-2">
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-wide text-[#e5a650]">
-                  South Ring Arena
+              <div className="flex items-center justify-between gap-2 border-b border-[#f3efe6]/15 pb-2">
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wide text-[#f2be6b]">
+                  [ARENA] South Ring Arena
                 </span>
-                <span className="rounded-xs border border-[#d4923a]/40 bg-[#2b2113] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#f2be6b]">
+                <span className="rounded-xs border border-[#d4923a]/50 bg-[#2b2113] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#f2be6b]">
                   {arena.mode === "sparring"
                     ? "Sparring"
                     : arena.mode === "pursuit"
@@ -365,19 +552,19 @@ export function GameHud({
               {/* Score / Combo / Wave Readout */}
               <div className="mt-2 grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-xs bg-[#1f1d17] px-2 py-1.5">
-                  <span className="block font-mono text-[10px] uppercase text-[#c8c2b6]">Score</span>
+                  <span className="block font-mono text-[10px] uppercase text-[#d4cec2]">Score</span>
                   <span className="font-mono text-sm font-semibold text-[#f3efe6]">
                     {arena.score}
                   </span>
                 </div>
                 <div className="rounded-xs bg-[#1f1d17] px-2 py-1.5">
-                  <span className="block font-mono text-[10px] uppercase text-[#c8c2b6]">Combo</span>
+                  <span className="block font-mono text-[10px] uppercase text-[#d4cec2]">Combo</span>
                   <span className="font-mono text-sm font-semibold text-[#f2be6b]">
                     {arena.combo}x
                   </span>
                 </div>
                 <div className="rounded-xs bg-[#1f1d17] px-2 py-1.5">
-                  <span className="block font-mono text-[10px] uppercase text-[#c8c2b6]">Wave</span>
+                  <span className="block font-mono text-[10px] uppercase text-[#d4cec2]">Wave</span>
                   <span className="font-mono text-sm font-semibold text-[#f3efe6]">
                     {arena.wave}
                   </span>
@@ -386,8 +573,8 @@ export function GameHud({
 
               {/* Mode-Specific Live Status */}
               {arena.mode === "sparring" && (
-                <div className="mt-2 flex items-center justify-between rounded-xs border border-[#f3efe6]/12 bg-[#1e211c] px-2.5 py-1.5 text-xs">
-                  <span className="text-[#c8c2b6]">Active Rivals</span>
+                <div className="mt-2 flex items-center justify-between rounded-xs border border-[#f3efe6]/15 bg-[#1e211c] px-2.5 py-1.5 text-xs">
+                  <span className="text-[#d4cec2]">Active Rivals</span>
                   <span className="font-mono font-semibold text-[#f3efe6]">
                     {activeRivalCount} / {arena.rivals.length}
                   </span>
@@ -395,9 +582,9 @@ export function GameHud({
               )}
 
               {arena.mode === "pursuit" && (
-                <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-xs border border-[#d4923a]/30 bg-[#221c12] px-2.5 py-1.5 text-xs">
+                <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-xs border border-[#d4923a]/35 bg-[#221c12] px-2.5 py-1.5 text-xs">
                   <div>
-                    <span className="block font-mono text-[10px] uppercase text-[#c8c2b6]">Heat</span>
+                    <span className="block font-mono text-[10px] uppercase text-[#d4cec2]">Heat</span>
                     <div className="mt-0.5 flex items-center gap-1">
                       <span className="font-mono font-semibold text-[#f2be6b]">
                         {arena.pursuitHeat}/3
@@ -415,7 +602,7 @@ export function GameHud({
                     </div>
                   </div>
                   <div>
-                    <span className="block font-mono text-[10px] uppercase text-[#c8c2b6]">
+                    <span className="block font-mono text-[10px] uppercase text-[#d4cec2]">
                       Checkpoints
                     </span>
                     <span className="font-mono font-semibold text-[#f3efe6]">
@@ -423,7 +610,7 @@ export function GameHud({
                     </span>
                   </div>
                   <div className="text-right">
-                    <span className="block font-mono text-[10px] uppercase text-[#c8c2b6]">
+                    <span className="block font-mono text-[10px] uppercase text-[#d4cec2]">
                       Timer
                     </span>
                     <span className="font-mono font-semibold text-[#f2be6b]">
@@ -441,7 +628,7 @@ export function GameHud({
                       type="button"
                       disabled={!onStartSparring}
                       onClick={() => onStartSparring?.()}
-                      className="flex-1 cursor-pointer rounded bg-[#d4923a] px-2.5 py-1.5 text-xs font-semibold text-[#141614] transition hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45"
+                      className={`min-h-[38px] flex-1 cursor-pointer rounded bg-[#d4923a] px-2.5 py-1.5 text-xs font-semibold text-[#141614] ${motionClass} hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45`}
                     >
                       Start Sparring
                     </button>
@@ -449,7 +636,7 @@ export function GameHud({
                       type="button"
                       disabled={!onStartPursuit}
                       onClick={() => onStartPursuit?.()}
-                      className="flex-1 cursor-pointer rounded border border-[#d4923a]/65 bg-[#292115] px-2.5 py-1.5 text-xs font-semibold text-[#f3efe6] transition hover:border-[#f2be6b] hover:bg-[#352a19] active:bg-[#221b11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] disabled:cursor-not-allowed disabled:opacity-45"
+                      className={`min-h-[38px] flex-1 cursor-pointer rounded border border-[#d4923a]/65 bg-[#292115] px-2.5 py-1.5 text-xs font-semibold text-[#f3efe6] ${motionClass} hover:border-[#f2be6b] hover:bg-[#352a19] active:bg-[#221b11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] disabled:cursor-not-allowed disabled:opacity-45`}
                     >
                       Start Stunt Pursuit
                     </button>
@@ -459,14 +646,14 @@ export function GameHud({
                     type="button"
                     disabled={!onStopArenaMode}
                     onClick={() => onStopArenaMode?.()}
-                    className="w-full cursor-pointer rounded border border-[#f3efe6]/30 bg-[#222520] px-3 py-1.5 text-xs font-semibold text-[#f3efe6] transition hover:border-[#d4923a] hover:bg-[#2b2a22] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] disabled:cursor-not-allowed disabled:opacity-45"
+                    className={`min-h-[38px] w-full cursor-pointer rounded border border-[#f3efe6]/30 bg-[#222520] px-3 py-1.5 text-xs font-semibold text-[#f3efe6] ${motionClass} hover:border-[#d4923a] hover:bg-[#2b2a22] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] disabled:cursor-not-allowed disabled:opacity-45`}
                   >
                     Exit Mode
                   </button>
                 )}
               </div>
 
-              <p className="mt-2 border-t border-[#f3efe6]/10 pt-1.5 font-mono text-[11px] text-[#d4cec2]">
+              <p className="mt-2 border-t border-[#f3efe6]/12 pt-1.5 font-mono text-[11px] text-[#d4cec2]">
                 Click / J: Strike | K / Space: Dodge
               </p>
             </section>
@@ -475,40 +662,256 @@ export function GameHud({
       </div>
 
       {/* Subtle Center Reticle when Pointer Locked */}
-      {pointerLocked && !activeDialogue && !mapOpen && (
+      {pointerLocked && !activeDialogue && !mapOpen && !activeFoodMenu && (
         <div className="pointer-events-none fixed left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#f3efe6]/75" />
       )}
 
-      {/* Active NPC Dialogue Overlay */}
+      {/* Active NPC Dialogue Overlay with Accessible Subtitles & Branching Choices */}
       {activeDialogue && (
-        <div className="pointer-events-auto mx-auto mb-4 w-full max-w-xl rounded-md border border-[#d4923a]/50 bg-[#141714]/95 p-5 shadow-2xl">
-          <div className="flex items-center justify-between">
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label={`Dialogue with ${activeDialogue.npc.name}`}
+          className={`pointer-events-auto mx-auto mb-4 w-full max-w-2xl rounded-md border p-5 shadow-2xl ${
+            effectiveHighContrast
+              ? "border-[#f2be6b] bg-[#080a08]/98"
+              : "border-[#d4923a]/60 bg-[#121512]/96"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-mono text-xs uppercase text-[#d4923a]">{activeDialogue.npc.role}</p>
-              <h3 className="text-base font-semibold text-[#f3efe6]">{activeDialogue.npc.name}</h3>
+              <p className="font-mono text-xs uppercase text-[#f2be6b]">
+                {activeDialogue.npc.role}
+              </p>
+              <h3
+                className="font-semibold text-[#f3efe6]"
+                style={{ fontSize: scaledPx(17, uiScale) }}
+              >
+                {activeDialogue.npc.name}
+              </h3>
             </div>
-            <span className="font-mono text-xs text-[#b5afa2]">
-              {activeDialogue.lineIndex + 1} / {activeDialogue.npc.dialogueLines.length}
-            </span>
+            <div className="flex items-center gap-2">
+              {canSkipPresentation && onSkipPresentation && (
+                <button
+                  type="button"
+                  onClick={onSkipPresentation}
+                  className={`cursor-pointer rounded border border-[#f3efe6]/25 px-2.5 py-1 text-xs font-medium text-[#e4ddd0] ${motionClass} hover:border-[#d4923a] hover:text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                >
+                  Skip
+                </button>
+              )}
+              <span className="font-mono text-xs text-[#d4cec2]">
+                {activeDialogue.lineIndex + 1} /{" "}
+                {activeDialogue.totalSteps ?? activeDialogue.npc.dialogueLines.length}
+              </span>
+            </div>
           </div>
-          <p className="mt-3 text-sm leading-relaxed text-[#ece7dc]">
-            {activeDialogue.npc.dialogueLines[activeDialogue.lineIndex]}
+
+          <p
+            className="mt-3 leading-relaxed text-[#f3efe6]"
+            style={{ fontSize: scaledPx(14, uiScale) }}
+          >
+            {activeDialogue.replyText ??
+              activeDialogue.nodeText ??
+              activeDialogue.npc.dialogueLines[activeDialogue.lineIndex] ??
+              activeDialogue.npc.greeting}
           </p>
-          <div className="mt-4 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onCloseDialogue}
-              className="cursor-pointer rounded border border-[#f3efe6]/20 px-3 py-1.5 text-xs text-[#c8c2b6] transition hover:border-[#f3efe6]/45 hover:text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+
+          {subtitlesEnabled && activeDialogueUrduDraft && (
+            <div className="mt-3 rounded border border-[#d4923a]/40 bg-[#1b1e19] px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-[11px] font-semibold text-[#f2be6b]">
+                  {urduLanguageBanner}
+                </span>
+              </div>
+              <p
+                className="mt-1 leading-relaxed text-[#ece7dc]"
+                style={{ fontSize: scaledPx(13, uiScale) }}
+              >
+                {activeDialogueUrduDraft}
+              </p>
+            </div>
+          )}
+
+          {hasDialogueChoices && activeDialogueChoices && (
+            <div
+              role="group"
+              aria-label="Dialogue reply choices"
+              className="mt-4 space-y-2"
             >
-              Close
-            </button>
-            <button
-              type="button"
-              onClick={onAdvanceDialogue}
-              className="cursor-pointer rounded bg-[#d4923a] px-4 py-1.5 text-xs font-semibold text-[#141614] transition hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
-            >
-              {activeDialogue.lineIndex + 1 < activeDialogue.npc.dialogueLines.length ? "Next (E)" : "Finish (E)"}
-            </button>
+              {activeDialogueChoices.map((choice, idx) => (
+                <button
+                  key={choice.id}
+                  type="button"
+                  disabled={!onSelectDialogueChoice}
+                  onClick={() => onSelectDialogueChoice?.(choice.id)}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-start gap-3 rounded border px-3.5 py-2.5 text-left ${motionClass} ${
+                    effectiveHighContrast
+                      ? "border-[#f3efe6]/60 bg-[#121612] text-[#ffffff] hover:border-[#f2be6b] hover:bg-[#1d221c]"
+                      : "border-[#f3efe6]/22 bg-[#1a1e1a] text-[#f3efe6] hover:border-[#d4923a] hover:bg-[#242820]"
+                  } focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-50`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#d4923a]/70 bg-[#2b2113] font-mono text-xs font-semibold text-[#f2be6b]"
+                  >
+                    {idx + 1}
+                  </span>
+                  <span className="flex-1">
+                    <span
+                      className="block font-medium text-[#f3efe6]"
+                      style={{ fontSize: scaledPx(13, uiScale) }}
+                    >
+                      {choice.label}
+                    </span>
+                    {choice.relationshipHint && (
+                      <span className="mt-0.5 block font-mono text-[11px] text-[#d4cec2]">
+                        {choice.relationshipHint}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            {hasDialogueChoices && activeDialogueChoices ? (
+              <span className="font-mono text-[11px] text-[#d4cec2]">
+                Press 1-{activeDialogueChoices.length}, Tab + Enter, or click a reply
+              </span>
+            ) : (
+              <span className="font-mono text-[11px] text-[#d4cec2]">
+                Press E to continue or Esc to close
+              </span>
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onCloseDialogue}
+                className={`min-h-[38px] cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs text-[#e4ddd0] ${motionClass} hover:border-[#f3efe6]/55 hover:text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+              >
+                Close (Esc)
+              </button>
+              {(!hasDialogueChoices || !onSelectDialogueChoice) && (
+                <button
+                  type="button"
+                  onClick={onAdvanceDialogue}
+                  className={`min-h-[38px] cursor-pointer rounded bg-[#d4923a] px-4 py-1.5 text-xs font-semibold text-[#141614] ${motionClass} hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
+                >
+                  {activeDialogue.lineIndex + 1 < activeDialogue.npc.dialogueLines.length
+                    ? "Next (E)"
+                    : "Finish (E)"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cafeteria Food Stall Quick Panel */}
+      {activeFoodMenu && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${activeFoodMenu.vendorName} Menu`}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              onCloseFoodMenu?.();
+            }
+          }}
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#0b0d0b]/82 p-4"
+        >
+          <div
+            className={`w-full max-w-md rounded-md border p-5 shadow-2xl ${
+              effectiveHighContrast
+                ? "border-[#f2be6b] bg-[#080a08]"
+                : "border-[#d4923a]/55 bg-[#151815]"
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#f3efe6]/15 pb-3">
+              <div>
+                <p className="font-mono text-[11px] uppercase text-[#f2be6b]">
+                  Campus Refreshment Stall
+                </p>
+                <h2
+                  className="font-semibold text-[#f3efe6]"
+                  style={{ fontSize: scaledPx(17, uiScale) }}
+                >
+                  {activeFoodMenu.vendorName}
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded border border-[#6da364]/50 bg-[#1b241a] px-2.5 py-1 font-mono text-xs font-semibold text-[#b8e0b2]">
+                  {progression.credits} CR
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onCloseFoodMenu?.()}
+                  disabled={!onCloseFoodMenu}
+                  className={`min-h-[38px] cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1 text-xs font-medium text-[#f3efe6] ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-45`}
+                >
+                  Close (Esc)
+                </button>
+              </div>
+            </div>
+
+            {activeFoodMenu.items.length === 0 ? (
+              <p className="mt-4 rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-4 py-5 text-center text-xs text-[#d4cec2]">
+                No items available at this stall right now.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2.5">
+                {activeFoodMenu.items.map((item) => {
+                  const canAfford = progression.credits >= item.priceCredits;
+                  const deficit = item.priceCredits - progression.credits;
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 rounded border border-[#f3efe6]/18 bg-[#1b1f1b] px-3.5 py-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="font-semibold text-[#f3efe6]"
+                            style={{ fontSize: scaledPx(14, uiScale) }}
+                          >
+                            {item.name}
+                          </span>
+                          <span className="rounded-xs bg-[#263324] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#b8e0b2]">
+                            +{item.staminaRestore} STA
+                          </span>
+                        </div>
+                        <p
+                          className="mt-0.5 text-[#d4cec2]"
+                          style={{ fontSize: scaledPx(12, uiScale) }}
+                        >
+                          {item.description}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canAfford || !onPurchaseFood}
+                        onClick={() => onPurchaseFood?.(item.id)}
+                        className={`min-h-[44px] shrink-0 cursor-pointer rounded px-3 py-2 text-xs font-semibold ${motionClass} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] ${
+                          canAfford && onPurchaseFood
+                            ? "bg-[#d4923a] text-[#141614] hover:bg-[#e5a650] active:bg-[#c2822e]"
+                            : "cursor-not-allowed border border-[#f3efe6]/20 bg-[#232723] text-[#c8c2b6]"
+                        }`}
+                      >
+                        {!onPurchaseFood
+                          ? "Unavailable"
+                          : canAfford
+                            ? `Buy (${item.priceCredits} CR)`
+                            : `Need ${deficit} CR`}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
       )}
@@ -520,7 +923,11 @@ export function GameHud({
           aria-modal="true"
           aria-label="Sector H-12 Interactive Campus Map"
           onKeyDown={(e) => {
-            if (e.key === "Escape") onToggleMap();
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              onToggleMap();
+            }
           }}
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#0d0f0d]/80 p-4"
         >
@@ -528,7 +935,7 @@ export function GameHud({
             <div className="flex w-full flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-[#f3efe6]">Sector H-12 Campus Map</h2>
-                <p className="text-xs text-[#c8c2b6]">
+                <p className="text-xs text-[#d4cec2]">
                   Click any campus landmark or the South Ring Arena to fast-travel there. Map geometry © OpenStreetMap contributors.
                 </p>
               </div>
@@ -542,14 +949,14 @@ export function GameHud({
                       ARENA_FAST_TRAVEL_LABEL
                     )
                   }
-                  className="cursor-pointer rounded border border-[#d4923a]/65 bg-[#292115] px-2.5 py-1.5 text-xs font-medium text-[#f2be6b] transition hover:border-[#f2be6b] hover:bg-[#352a19] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+                  className={`min-h-[38px] cursor-pointer rounded border border-[#d4923a]/65 bg-[#292115] px-2.5 py-1.5 text-xs font-medium text-[#f2be6b] ${motionClass} hover:border-[#f2be6b] hover:bg-[#352a19] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]`}
                 >
                   South Ring Arena
                 </button>
                 <button
                   type="button"
                   onClick={onToggleMap}
-                  className="cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium text-[#f3efe6] transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+                  className={`min-h-[38px] cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium text-[#f3efe6] ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]`}
                 >
                   Close (M)
                 </button>
@@ -573,7 +980,7 @@ export function GameHud({
         </div>
       )}
 
-      {/* Bottom Row: Vitals & Minimap + Contextual Prompts / Toasts + Speedometer & Action Bar */}
+      {/* Bottom Row: Vitals & Minimap + Subtitles / Prompts / Toasts + Speedometer & Action Bar */}
       <div className="flex items-end justify-between gap-3">
         <div className="pointer-events-auto flex flex-col gap-2">
           {/* Compact Health & Stamina Bars anchored directly above the minimap */}
@@ -583,13 +990,17 @@ export function GameHud({
           >
             <div className="space-y-1">
               <div className="flex items-center justify-between font-mono text-[10px]">
-                <span className="tracking-wide text-[#c8c2b6]">HP</span>
+                <span className="tracking-wide text-[#d4cec2]">HP</span>
                 <span
                   className={`font-semibold ${
                     resolvedVitals.knockedOut || isLowHealth ? "text-[#f29a86]" : "text-[#f3efe6]"
                   }`}
                 >
-                  {resolvedVitals.knockedOut ? "KO" : Math.round(resolvedVitals.health)}
+                  {resolvedVitals.knockedOut
+                    ? "KO"
+                    : isLowHealth
+                      ? `[LOW] ${Math.round(resolvedVitals.health)}`
+                      : Math.round(resolvedVitals.health)}
                 </span>
               </div>
               <div
@@ -601,7 +1012,7 @@ export function GameHud({
                 className="h-1.5 w-full overflow-hidden rounded-xs bg-[#262b26]"
               >
                 <div
-                  className={`h-full transition-[width,background-color] duration-150 ${
+                  className={`h-full ${barWidthMotion} ${
                     isLowHealth ? "bg-[#df7857]" : "bg-[#6da364]"
                   }`}
                   style={{ width: `${healthPct}%` }}
@@ -611,13 +1022,13 @@ export function GameHud({
 
             <div className="mt-1.5 space-y-1">
               <div className="flex items-center justify-between font-mono text-[10px]">
-                <span className="tracking-wide text-[#c8c2b6]">STA</span>
+                <span className="tracking-wide text-[#d4cec2]">STA</span>
                 {resolvedVitals.exhausted ? (
                   <span className="text-[9px] font-semibold uppercase tracking-wide text-[#f2be6b]">
                     EXHAUSTED
                   </span>
                 ) : (
-                  <span className="font-semibold text-[#d4cec2]">
+                  <span className="font-semibold text-[#e4ddd0]">
                     {Math.round(resolvedVitals.stamina)}
                   </span>
                 )}
@@ -631,7 +1042,7 @@ export function GameHud({
                 className="h-1.5 w-full overflow-hidden rounded-xs bg-[#262b26]"
               >
                 <div
-                  className={`h-full transition-[width,opacity] duration-150 ${
+                  className={`h-full ${staminaMotion} ${
                     resolvedVitals.exhausted ? "bg-[#d4923a]/45" : "bg-[#d4923a]"
                   }`}
                   style={{ width: `${staminaPct}%` }}
@@ -665,18 +1076,53 @@ export function GameHud({
         </div>
 
         <div className="flex flex-1 flex-col items-center gap-2">
-          {interactionPrompt && !activeDialogue && (
-            <div className="rounded border border-[#d4923a]/60 bg-[#181612]/90 px-4 py-2 text-xs font-medium text-[#f3efe6]">
+          {subtitlesEnabled && subtitleBanner && !activeDialogue && (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-label="Live dialogue subtitles"
+              className={`max-w-xl rounded border px-4 py-2.5 text-center ${
+                effectiveHighContrast
+                  ? "border-[#f2be6b] bg-[#080a08]/98"
+                  : "border-[#f3efe6]/30 bg-[#0d100d]/94"
+              }`}
+            >
+              <p
+                className="leading-snug text-[#f3efe6]"
+                style={{ fontSize: scaledPx(13, uiScale) }}
+              >
+                <span className="font-semibold text-[#f2be6b]">{subtitleBanner.speaker}: </span>
+                <span>{subtitleBanner.text}</span>
+              </p>
+              {subtitleBanner.urduDraft && (
+                <p
+                  className="mt-1 text-[#d4cec2]"
+                  style={{ fontSize: scaledPx(12, uiScale) }}
+                >
+                  {subtitleBanner.urduDraft}
+                </p>
+              )}
+            </div>
+          )}
+
+          {interactionPrompt && !activeDialogue && !activeFoodMenu && (
+            <div
+              className="rounded border border-[#d4923a]/65 bg-[#181612]/94 px-4 py-2 font-medium text-[#f3efe6]"
+              style={{ fontSize: scaledPx(12, uiScale) }}
+            >
               {interactionPrompt}
             </div>
           )}
+
           {visibleNotifications.slice(0, 2).map((n) => {
             const titleColor =
               n.tone === "success"
-                ? "text-[#9cd094]"
+                ? "text-[#a6d99e]"
                 : n.tone === "warning"
                   ? "text-[#f29a86]"
-                  : "text-[#e5a650]";
+                  : "text-[#f2be6b]";
+            const tonePrefix =
+              n.tone === "success" ? "[OK]" : n.tone === "warning" ? "[WARN]" : "[INFO]";
             return (
               <div
                 key={n.id}
@@ -684,8 +1130,9 @@ export function GameHud({
                 aria-live="polite"
                 className={`max-w-md rounded border px-3.5 py-2 text-xs ${panelBg}`}
               >
+                <span className={`font-mono font-semibold ${titleColor}`}>{tonePrefix} </span>
                 <span className={`font-semibold ${titleColor}`}>{n.title}: </span>
-                <span className="text-[#e4ddd0]">{n.body}</span>
+                <span className="text-[#ece7dc]">{n.body}</span>
               </div>
             );
           })}
@@ -695,37 +1142,37 @@ export function GameHud({
           <div className={`rounded border px-3.5 py-2 text-right ${panelBg}`}>
             <div className="flex items-baseline justify-end gap-1.5">
               <span className="font-mono text-2xl font-semibold text-[#f3efe6]">{speedKmh}</span>
-              <span className="font-mono text-xs text-[#b5afa2]">KM/H</span>
+              <span className="font-mono text-xs text-[#c8c2b6]">KM/H</span>
             </div>
-            <p className="text-xs text-[#c8c2b6]">{occupancyLabel}</p>
+            <p className="text-xs text-[#d4cec2]">{occupancyLabel}</p>
           </div>
 
           <div className="flex flex-wrap justify-end gap-1.5">
             <button
               type="button"
               onClick={onToggleMap}
-              className={`cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
+              className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
             >
               Map [M]
             </button>
             <button
               type="button"
               onClick={onTogglePhotoMode}
-              className={`cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
+              className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
             >
               Photo [P]
             </button>
             <button
               type="button"
               onClick={onToggleTelemetry}
-              className={`cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
+              className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
             >
               Stats [F3]
             </button>
             <button
               type="button"
               onClick={onOpenPause}
-              className="cursor-pointer rounded bg-[#d4923a] px-3 py-1.5 text-xs font-semibold text-[#141614] transition hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
+              className={`min-h-[36px] cursor-pointer rounded bg-[#d4923a] px-3 py-1.5 text-xs font-semibold text-[#141614] ${motionClass} hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
             >
               Menu [Esc]
             </button>

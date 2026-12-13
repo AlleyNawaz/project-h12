@@ -116,6 +116,20 @@ export class PlayerVitals {
   }
 
   /**
+   * Restores stamina (for example from campus cafeteria snacks/chai), clamping to maxStamina
+   * and clearing exhaustion once above recovery threshold.
+   */
+  public restoreStamina(amount: number): number {
+    if (!Number.isFinite(amount) || amount <= 0) return 0;
+    const prev = this.stamina;
+    this.stamina = Math.min(this.maxStamina, this.stamina + amount);
+    if (this.exhausted && this.stamina >= 25) {
+      this.exhausted = false;
+    }
+    return this.stamina - prev;
+  }
+
+  /**
    * Advances stamina drain/regeneration and peaceful campus health recovery.
    */
   public step(

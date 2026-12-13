@@ -7,6 +7,10 @@ export * from "./save/SaveSystem";
 export * from "./vitals/PlayerVitals";
 export * from "./notifications/NotificationQueue";
 export * from "./arena/ActionArenaState";
+export * from "./campus/CampusScheduleSystem";
+export * from "./campus/FoodStallEconomy";
+export * from "./campus/DistrictPolicy";
+export * from "./traffic";
 export {
   DEFAULT_ACTOR_ID,
   DEFAULT_MAX_ENTRY_RANGE_M,

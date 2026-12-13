@@ -44,8 +44,8 @@ describe("@h12/content world and catalogs", () => {
 
   it("validates vehicle, mission, and NPC definitions", () => {
     expect(VEHICLE_SPECS.length).toBe(4);
-    expect(MISSION_CATALOG.length).toBe(5);
-    expect(STORY_NPCS.length).toBe(5);
+    expect(MISSION_CATALOG.length).toBe(6);
+    expect(STORY_NPCS.length).toBe(8);
   });
 });
 
@@ -134,23 +134,27 @@ describe("@h12/gameplay core simulation", () => {
       }
     });
 
-    expect(missions.getStatus("m01_orientation")).toBe("available");
-    expect(missions.getStatus("m02_circuit_blueprint")).toBe("locked");
-    expect(missions.startMission("m01_orientation")).toBe(true);
+    expect(missions.getStatus("m01_first_ride")).toBe("available");
+    expect(missions.getStatus("m05_south_ring_invitation")).toBe("locked");
+    expect(missions.startMission("m01_first_ride")).toBe(true);
 
-    // Objective 1: talk to Tariq
-    expect(missions.notifyNpcInteraction("npc_tariq")).toBe(true);
-    // Objective 2: reach Civic Hall Plaza
-    missions.tick(0.016, [222, 0, 252], null);
-    // Objective 3: board sedan
-    missions.tick(0.016, [216, 0, 304], "h12-sedan");
-    // Objective 4: reach Concordia Commons East
-    missions.tick(0.016, [-12, 0, -162], "h12-sedan");
+    // Objective 1: speak with Bilal
+    expect(missions.notifyNpcInteraction("npc_bilal")).toBe(true);
+    // Objective 2: mount commuter or touring motorcycle
+    missions.tick(0.016, [225, 0, 303], "h12-commuter-bike");
+    // Objective 3: accelerate & brake in practice stop area
+    missions.tick(0.016, [222, 0, 254], "h12-commuter-bike");
+    // Objective 4: sweep practice turn gate
+    missions.tick(0.016, [204, 0, 276], "h12-commuter-bike", {
+      prevPlayerPos: [204, 0, 268],
+    });
+    // Objective 5: return and dismount beside Bilal
+    missions.tick(0.016, [223.5, 0, 298.5], null);
 
-    expect(missions.getStatus("m01_orientation")).toBe("completed");
-    expect(missions.getStatus("m02_circuit_blueprint")).toBe("available");
-    expect(progression.getCredits()).toBe(120 + 250);
-    expect(progression.getUnlockedOutfits()).toContain("outfit_windbreaker");
+    expect(missions.getStatus("m01_first_ride")).toBe("completed");
+    expect(missions.getStatus("m05_south_ring_invitation")).toBe("available");
+    expect(progression.getCredits()).toBe(120 + 180);
+    expect(missions.hasWorldFlag("bilal_practiced_rider")).toBe(true);
     expect(events).toContain("mission_completed");
   });
 

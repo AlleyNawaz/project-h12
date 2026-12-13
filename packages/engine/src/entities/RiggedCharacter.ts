@@ -26,7 +26,18 @@ export type CharacterActionState =
   | "dodge"
   | "down"
   | "ride_motorcycle"
-  | "seated_driver";
+  | "seated_driver"
+  | "sit_bench"
+  | "phone_glance"
+  | "converse"
+  | "carry_sketchbook";
+
+export type CharacterAccessoryKind =
+  | "helmet"
+  | "backpack"
+  | "sketchbook"
+  | "dupatta"
+  | "waistcoat";
 
 export const CHARACTER_MODEL_URLS = {
   man_casual: "/assets/models/characters/man_casual.glb",
@@ -119,8 +130,18 @@ interface BoneBinding {
   restLocalQuat: THREE.Quaternion;
   restWorldQuat: THREE.Quaternion;
   restWorldQuatInv: THREE.Quaternion;
+  restWorldScale: THREE.Vector3;
   currentDeltaChar: THREE.Quaternion;
   targetDeltaChar: THREE.Quaternion;
+}
+
+interface MountedAccessorySlot {
+  readonly kind: CharacterAccessoryKind;
+  readonly hostBone: THREE.Bone;
+  readonly root: THREE.Group;
+  readonly meshes: THREE.Mesh[];
+  readonly geometries: THREE.BufferGeometry[];
+  readonly materials: THREE.Material[];
 }
 
 const sharedLoader = new GLTFLoader();
@@ -529,6 +550,10 @@ export class RiggedCharacter {
 
   private readonly restQuaternions = new Map<string, THREE.Quaternion>();
   private readonly bindings = new Map<RigBoneKey, BoneBinding>();
+  private desiredAccessories: CharacterAccessoryKind[] = [];
+  private accessoryAccentHex = "#d99b43";
+  private readonly mountedAccessories = new Map<CharacterAccessoryKind, MountedAccessorySlot>();
+  private mountedAccessoriesDirty = false;
 
   // Arm rest-drop rotations computed dynamically from measured UpperArm -> LowerArm bone direction
   private readonly armDropCharL = new THREE.Quaternion();
@@ -624,13 +649,57 @@ export class RiggedCharacter {
   }
 
   /**
-   * In first-person view, hides ONLY head/hair/face/hat/eyebrow/eye meshes and collapses
+   * In first-person view, hides ONLY head/hair/face/hat/eyebrow/eye/helmet meshes and collapses
    * the `head` bone to `0.001` so torso/arms/hands/legs/shadows remain cleanly visible (`RI-10`).
    * Always restores full head scale (`1, 1, 1`) and mesh visibility when `hidden === false`.
    */
   public setFirstPersonHeadHidden(hidden: boolean): void {
     this.firstPersonHeadHidden = hidden;
     this.applyFirstPersonHeadVisibility();
+  }
+
+  /**
+   * Mounts calibrated bone-socketed 3D wardrobe and commuter accessories onto real skeleton bones
+   * (`Head`, `Chest`/`Torso`, `HandL`/`LowerArmL`). Disposes replaced geometries and materials cleanly.
+   */
+  public setAccessories(active: ReadonlyArray<CharacterAccessoryKind>, accentHex?: string): void {
+    if (this.disposed) return;
+
+    const deduped: CharacterAccessoryKind[] = [];
+    for (const kind of active) {
+      if (!deduped.includes(kind)) {
+        deduped.push(kind);
+      }
+    }
+
+    const nextAccent =
+      accentHex !== undefined && accentHex.trim().length > 0
+        ? accentHex.trim()
+        : this.accessoryAccentHex;
+
+    const sameList =
+      deduped.length === this.desiredAccessories.length &&
+      deduped.every((k, i) => k === this.desiredAccessories[i]);
+    const sameAccent = nextAccent.toLowerCase() === this.accessoryAccentHex.toLowerCase();
+
+    if (sameList && sameAccent && !this.mountedAccessoriesDirty) {
+      return;
+    }
+
+    this.desiredAccessories = deduped;
+    this.accessoryAccentHex = nextAccent;
+
+    if (this.modelWrapper) {
+      this.rebuildAccessories();
+      this.applyFirstPersonHeadVisibility();
+    } else {
+      this.mountedAccessoriesDirty = true;
+    }
+  }
+
+  public getActiveAccessories(): CharacterAccessoryKind[] {
+    if (this.disposed) return [];
+    return [...this.desiredAccessories];
   }
 
   /**
@@ -676,7 +745,13 @@ export class RiggedCharacter {
     this.stateTime += clampedDt;
 
     // Stride frequency matched directly to ground speed (freq = speedMs * 2.15)
-    if (safeSpeed > 0.12 && grounded && resolvedState !== "down" && !isMountedState(resolvedState)) {
+    if (
+      safeSpeed > 0.12 &&
+      grounded &&
+      resolvedState !== "down" &&
+      resolvedState !== "sit_bench" &&
+      !isMountedState(resolvedState)
+    ) {
       const freq = safeSpeed * 2.15;
       this.gaitPhase = (this.gaitPhase + clampedDt * freq) % (Math.PI * 2);
     }
@@ -870,6 +945,8 @@ export class RiggedCharacter {
     this.loadGeneration += 1;
     this.loadingInFlight = false;
     this.lastMountedTargets = null;
+    this.desiredAccessories = [];
+    this.mountedAccessoriesDirty = false;
     this.resolveReadyWaiters(false);
     this.clearMountedModel();
   }
@@ -905,6 +982,14 @@ export class RiggedCharacter {
     if (!this.modelWrapper) return;
     for (const mesh of this.allMeshes) {
       mesh.visible = this.headMeshSet.has(mesh) ? !this.firstPersonHeadHidden : true;
+    }
+
+    const helmetSlot = this.mountedAccessories.get("helmet");
+    if (helmetSlot) {
+      helmetSlot.root.visible = !this.firstPersonHeadHidden;
+      for (const mesh of helmetSlot.meshes) {
+        mesh.visible = !this.firstPersonHeadHidden;
+      }
     }
 
     const headBinding = this.bindings.get("head");
@@ -956,7 +1041,21 @@ export class RiggedCharacter {
       });
   }
 
+  private clearAccessories(): void {
+    for (const slot of this.mountedAccessories.values()) {
+      slot.hostBone.remove(slot.root);
+      for (const geo of slot.geometries) {
+        geo.dispose();
+      }
+      for (const mat of slot.materials) {
+        mat.dispose();
+      }
+    }
+    this.mountedAccessories.clear();
+  }
+
   private clearMountedModel(): void {
+    this.clearAccessories();
     if (this.modelWrapper) {
       this.root.remove(this.modelWrapper);
       this.modelWrapper = null;
@@ -1078,6 +1177,8 @@ export class RiggedCharacter {
       const restWorldQuat = new THREE.Quaternion();
       bone.getWorldQuaternion(restWorldQuat);
       const restWorldQuatInv = restWorldQuat.clone().invert();
+      const restWorldScale = new THREE.Vector3(1, 1, 1);
+      bone.getWorldScale(restWorldScale);
 
       this.restQuaternions.set(key, restLocalQuat.clone());
       this.bindings.set(key, {
@@ -1086,6 +1187,7 @@ export class RiggedCharacter {
         restLocalQuat,
         restWorldQuat,
         restWorldQuatInv,
+        restWorldScale,
         currentDeltaChar: new THREE.Quaternion(),
         targetDeltaChar: new THREE.Quaternion(),
       });
@@ -1168,6 +1270,9 @@ export class RiggedCharacter {
 
     this.root.add(wrapper);
 
+    // Mount active bone-socketed wardrobe & commuter accessories before initial pose snap
+    this.rebuildAccessories();
+
     // Immediately snap to the active pose (mounted IK or relaxed on-foot) so zero T-pose frame ever renders
     if (this.lastMountedTargets !== null && isMountedState(this.activeState)) {
       this.applyMountedPoseWithIK(this.lastMountedTargets);
@@ -1175,6 +1280,340 @@ export class RiggedCharacter {
       this.evaluateTargetPose(this.activeState, this.smoothedSpeedMs, this.activeState === "crouch");
       this.applyBlendedPose(1.0);
       this.applyFirstPersonHeadVisibility();
+    }
+  }
+
+  private resolveAccessoryHostBinding(kind: CharacterAccessoryKind): BoneBinding | null {
+    switch (kind) {
+      case "helmet":
+        return this.bindings.get("head") ?? this.bindings.get("neck") ?? null;
+      case "backpack":
+      case "waistcoat":
+      case "dupatta":
+        return (
+          this.bindings.get("chest") ??
+          this.bindings.get("torso") ??
+          this.bindings.get("abdomen") ??
+          null
+        );
+      case "sketchbook":
+        return this.bindings.get("handL") ?? this.bindings.get("lowerArmL") ?? null;
+    }
+  }
+
+  private parseSafeAccentColor(hex: string): THREE.Color {
+    try {
+      return new THREE.Color(hex);
+    } catch {
+      return new THREE.Color("#d99b43");
+    }
+  }
+
+  private rebuildAccessories(): void {
+    this.clearAccessories();
+    this.mountedAccessoriesDirty = false;
+    if (!this.modelWrapper || this.desiredAccessories.length === 0) return;
+
+    const accentColor = this.parseSafeAccentColor(this.accessoryAccentHex);
+    const heightRatio = this.targetHeightM / 1.78;
+
+    for (const kind of this.desiredAccessories) {
+      const binding = this.resolveAccessoryHostBinding(kind);
+      if (!binding) continue;
+
+      const socket = new THREE.Group();
+      socket.name = `AccessorySocket_${kind}`;
+      socket.quaternion.copy(binding.restWorldQuatInv);
+
+      const sx =
+        Math.abs(binding.restWorldScale.x) > 1e-4 ? heightRatio / binding.restWorldScale.x : 1;
+      const sy =
+        Math.abs(binding.restWorldScale.y) > 1e-4 ? heightRatio / binding.restWorldScale.y : 1;
+      const sz =
+        Math.abs(binding.restWorldScale.z) > 1e-4 ? heightRatio / binding.restWorldScale.z : 1;
+      socket.scale.set(sx, sy, sz);
+
+      const meshes: THREE.Mesh[] = [];
+      const geometries: THREE.BufferGeometry[] = [];
+      const materials: THREE.Material[] = [];
+
+      const addPart = (
+        partName: string,
+        geometry: THREE.BufferGeometry,
+        material: THREE.Material,
+        position: [number, number, number],
+        rotation?: [number, number, number],
+        scale?: [number, number, number]
+      ): THREE.Mesh => {
+        geometries.push(geometry);
+        if (!materials.includes(material)) {
+          materials.push(material);
+        }
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = `Accessory_${kind}_${partName}`;
+        mesh.position.set(position[0], position[1], position[2]);
+        if (rotation) {
+          mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
+        }
+        if (scale) {
+          mesh.scale.set(scale[0], scale[1], scale[2]);
+        }
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        socket.add(mesh);
+        meshes.push(mesh);
+        return mesh;
+      };
+
+      switch (kind) {
+        case "helmet": {
+          const shellMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_HelmetShell",
+            color: new THREE.Color("#282d33"),
+            roughness: 0.42,
+            metalness: 0.08,
+            envMapIntensity: 0.85,
+          });
+          const trimMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_HelmetTrim",
+            color: new THREE.Color("#1d2024"),
+            roughness: 0.82,
+            metalness: 0.0,
+            envMapIntensity: 0.7,
+          });
+          const stripeMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_HelmetAccent",
+            color: accentColor.clone().multiplyScalar(0.85),
+            roughness: 0.46,
+            metalness: 0.06,
+            envMapIntensity: 0.8,
+          });
+          const visorMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_HelmetVisor",
+            color: new THREE.Color("#14191f"),
+            roughness: 0.16,
+            metalness: 0.12,
+            transparent: true,
+            opacity: 0.86,
+            side: THREE.DoubleSide,
+            envMapIntensity: 1.0,
+          });
+
+          addPart(
+            "shell_dome",
+            new THREE.SphereGeometry(0.134, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
+            shellMat,
+            [0, 0.132, -0.005],
+            undefined,
+            [0.98, 1.03, 1.12]
+          );
+          addPart(
+            "cheek_wrap",
+            new THREE.CylinderGeometry(0.128, 0.122, 0.068, 20, 1, true, Math.PI * 0.28, Math.PI * 1.44),
+            trimMat,
+            [0, 0.086, -0.01],
+            undefined,
+            [1.0, 1.0, 1.08]
+          );
+          addPart(
+            "brow_peak",
+            new THREE.BoxGeometry(0.145, 0.016, 0.044),
+            trimMat,
+            [0, 0.15, 0.12],
+            [0.14, 0, 0]
+          );
+          addPart(
+            "visor",
+            new THREE.CylinderGeometry(0.136, 0.136, 0.066, 16, 1, true, -Math.PI * 0.34, Math.PI * 0.68),
+            visorMat,
+            [0, 0.106, 0.014]
+          );
+          addPart(
+            "crown_stripe",
+            new THREE.BoxGeometry(0.022, 0.012, 0.215),
+            stripeMat,
+            [0, 0.258, -0.01]
+          );
+          break;
+        }
+        case "backpack": {
+          const canvasMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_BackpackCanvas",
+            color: new THREE.Color("#3b4147"),
+            roughness: 0.86,
+            metalness: 0.0,
+            envMapIntensity: 0.72,
+          });
+          const flapMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_BackpackFlap",
+            color: new THREE.Color("#2e3338").lerp(accentColor, 0.22),
+            roughness: 0.84,
+            metalness: 0.0,
+            envMapIntensity: 0.72,
+          });
+          const strapMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_BackpackStrap",
+            color: new THREE.Color("#25282c"),
+            roughness: 0.84,
+            metalness: 0.0,
+            envMapIntensity: 0.7,
+          });
+
+          addPart("body", new THREE.BoxGeometry(0.245, 0.32, 0.12), canvasMat, [0, -0.075, -0.152]);
+          addPart(
+            "top_flap",
+            new THREE.BoxGeometry(0.24, 0.056, 0.128),
+            flapMat,
+            [0, 0.095, -0.148],
+            [0.14, 0, 0]
+          );
+          addPart("pocket", new THREE.BoxGeometry(0.185, 0.135, 0.036), flapMat, [0, -0.14, -0.222]);
+          addPart("strap_top_l", new THREE.BoxGeometry(0.036, 0.018, 0.205), strapMat, [0.1, 0.104, -0.008]);
+          addPart("strap_top_r", new THREE.BoxGeometry(0.036, 0.018, 0.205), strapMat, [-0.1, 0.104, -0.008]);
+          addPart("strap_front_l", new THREE.BoxGeometry(0.034, 0.23, 0.016), strapMat, [0.1, -0.012, 0.09]);
+          addPart("strap_front_r", new THREE.BoxGeometry(0.034, 0.23, 0.016), strapMat, [-0.1, -0.012, 0.09]);
+          break;
+        }
+        case "waistcoat": {
+          const woolMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_WaistcoatWool",
+            color: new THREE.Color("#33373d"),
+            roughness: 0.85,
+            metalness: 0.0,
+            envMapIntensity: 0.72,
+          });
+          const backWoolMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_WaistcoatBack",
+            color: new THREE.Color("#2c3035"),
+            roughness: 0.86,
+            metalness: 0.0,
+            envMapIntensity: 0.72,
+          });
+          const trimMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_WaistcoatPlacket",
+            color: accentColor.clone().multiplyScalar(0.75),
+            roughness: 0.8,
+            metalness: 0.0,
+            envMapIntensity: 0.72,
+          });
+
+          addPart("front_l", new THREE.BoxGeometry(0.114, 0.35, 0.022), woolMat, [0.066, -0.095, 0.106]);
+          addPart("front_r", new THREE.BoxGeometry(0.114, 0.35, 0.022), woolMat, [-0.066, -0.095, 0.106]);
+          addPart("back_panel", new THREE.BoxGeometry(0.24, 0.35, 0.022), backWoolMat, [0, -0.095, -0.096]);
+          addPart("side_l", new THREE.BoxGeometry(0.02, 0.25, 0.19), backWoolMat, [0.124, -0.145, 0.005]);
+          addPart("side_r", new THREE.BoxGeometry(0.02, 0.25, 0.19), backWoolMat, [-0.124, -0.145, 0.005]);
+          addPart(
+            "collar",
+            new THREE.CylinderGeometry(0.086, 0.093, 0.042, 16, 1, true, Math.PI * 0.22, Math.PI * 1.56),
+            woolMat,
+            [0, 0.102, 0.002]
+          );
+          addPart("placket_trim", new THREE.BoxGeometry(0.016, 0.23, 0.008), trimMat, [0, -0.122, 0.12]);
+          break;
+        }
+        case "dupatta": {
+          const lawnMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_DupattaCloth",
+            color: accentColor.clone().lerp(new THREE.Color("#e4dccb"), 0.28),
+            roughness: 0.88,
+            metalness: 0.0,
+            side: THREE.DoubleSide,
+            envMapIntensity: 0.72,
+          });
+          const borderMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_DupattaBorder",
+            color: accentColor.clone().multiplyScalar(0.68),
+            roughness: 0.84,
+            metalness: 0.0,
+            side: THREE.DoubleSide,
+            envMapIntensity: 0.72,
+          });
+
+          addPart(
+            "shoulder_l",
+            new THREE.BoxGeometry(0.08, 0.022, 0.205),
+            lawnMat,
+            [0.112, 0.106, -0.004],
+            [0.06, 0, -0.15]
+          );
+          addPart(
+            "shoulder_r",
+            new THREE.BoxGeometry(0.08, 0.022, 0.205),
+            lawnMat,
+            [-0.112, 0.106, -0.004],
+            [0.06, 0, 0.15]
+          );
+          addPart(
+            "chest_drape",
+            new THREE.TorusGeometry(0.11, 0.02, 8, 18, Math.PI),
+            lawnMat,
+            [0, 0.056, 0.104],
+            [0.36, 0, Math.PI]
+          );
+          addPart(
+            "pallu_back_l",
+            new THREE.BoxGeometry(0.088, 0.42, 0.014),
+            lawnMat,
+            [0.106, -0.11, -0.102],
+            [0.08, 0, -0.04]
+          );
+          addPart(
+            "front_drop_r",
+            new THREE.BoxGeometry(0.08, 0.34, 0.014),
+            lawnMat,
+            [-0.1, -0.08, 0.106],
+            [-0.06, 0.06, 0.04]
+          );
+          addPart(
+            "pallu_border",
+            new THREE.BoxGeometry(0.09, 0.032, 0.018),
+            borderMat,
+            [0.106, -0.305, -0.118],
+            [0.08, 0, -0.04]
+          );
+          break;
+        }
+        case "sketchbook": {
+          const coverMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_SketchbookCover",
+            color: new THREE.Color("#2e3136"),
+            roughness: 0.86,
+            metalness: 0.0,
+            envMapIntensity: 0.72,
+          });
+          const paperMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_SketchbookPaper",
+            color: new THREE.Color("#e6dfd1"),
+            roughness: 0.9,
+            metalness: 0.0,
+            envMapIntensity: 0.7,
+          });
+          const bandMat = new THREE.MeshStandardMaterial({
+            name: "AccessoryMat_SketchbookBand",
+            color: accentColor.clone().multiplyScalar(0.85),
+            roughness: 0.82,
+            metalness: 0.0,
+            envMapIntensity: 0.72,
+          });
+
+          addPart("cover_top", new THREE.BoxGeometry(0.255, 0.005, 0.195), coverMat, [-0.04, -0.025, 0.018]);
+          addPart("cover_bottom", new THREE.BoxGeometry(0.255, 0.005, 0.195), coverMat, [-0.04, -0.045, 0.018]);
+          addPart("paper_block", new THREE.BoxGeometry(0.246, 0.016, 0.188), paperMat, [-0.04, -0.035, 0.018]);
+          addPart("cloth_spine", new THREE.BoxGeometry(0.258, 0.026, 0.016), coverMat, [-0.04, -0.035, -0.078]);
+          addPart("elastic_band", new THREE.BoxGeometry(0.018, 0.028, 0.2), bandMat, [0.045, -0.035, 0.018]);
+          break;
+        }
+      }
+
+      binding.bone.add(socket);
+      this.mountedAccessories.set(kind, {
+        kind,
+        hostBone: binding.bone,
+        root: socket,
+        meshes,
+        geometries,
+        materials,
+      });
     }
   }
 
@@ -1388,6 +1827,18 @@ export class RiggedCharacter {
         break;
       case "seated_driver":
         this.composeSeatedBasePose("seated_driver", 0.08, 0, 0);
+        break;
+      case "sit_bench":
+        this.composeSitBenchPose();
+        break;
+      case "phone_glance":
+        this.composePhoneGlancePose(speedMs);
+        break;
+      case "converse":
+        this.composeConversePose();
+        break;
+      case "carry_sketchbook":
+        this.composeCarrySketchbookPose(speedMs);
         break;
     }
 
@@ -1998,6 +2449,109 @@ export class RiggedCharacter {
     this.setArmPose("R", 0.48, 0.15, 0.38);
     this.setElbowFlex("L", 0.52);
     this.setElbowFlex("R", 0.68);
+  }
+
+  private composeSitBenchPose(): void {
+    const t = this.idleTime;
+    const breath = Math.sin(t * 1.7);
+    const sway = Math.sin(t * 0.55);
+    const glanceY = Math.sin(t * 0.45) * 0.2;
+
+    // Lower pelvis to natural courtyard bench height (~0.48 m) with grounded feet
+    const benchDropY = -(this.restHipsHeightM - 0.48);
+    this.hipsTargetOffsetM.set(sway * 0.014, benchDropY + breath * 0.004, -0.05);
+    this.setEulerDelta("hips", -0.04, sway * 0.03, sway * 0.015);
+    this.setEulerDelta("abdomen", 0.05 + breath * 0.01, -sway * 0.02, -sway * 0.01);
+    this.setEulerDelta("torso", 0.06 + breath * 0.014, 0, 0);
+    this.setEulerDelta("chest", 0.03 + breath * 0.018, 0, 0);
+    this.setEulerDelta("neck", -0.04, glanceY * 0.45, 0);
+    this.setEulerDelta("head", -0.04 + Math.sin(t * 0.8) * 0.025, glanceY * 0.55, Math.sin(t * 0.35) * 0.03);
+
+    // Bent seated knees (~85 deg thigh forward, ~85 deg shin back -> feet flat on pavement)
+    this.setEulerDelta("upperLegL", -1.46, 0.09, 0.06);
+    this.setEulerDelta("upperLegR", -1.46, -0.09, -0.06);
+    this.setKneeFlex("L", 1.48);
+    this.setKneeFlex("R", 1.48);
+    this.setEulerDelta("footL", 0.02, 0.04, 0);
+    this.setEulerDelta("footR", 0.02, -0.04, 0);
+
+    // Relaxed forearms resting naturally above lap/thighs
+    this.setArmPose("L", -0.46 + breath * 0.015, 0.14, 0.08);
+    this.setArmPose("R", -0.44 - breath * 0.015, -0.14, 0.08);
+    this.setElbowFlex("L", 0.92 + breath * 0.02);
+    this.setElbowFlex("R", 0.88 - breath * 0.02);
+  }
+
+  private composePhoneGlancePose(speedMs: number): void {
+    const t = this.idleTime;
+    if (speedMs > 0.22) {
+      this.composeLocomotionPose(Math.min(speedMs, 3.2));
+    } else {
+      this.composeIdlePose();
+    }
+
+    // Gentle downward gaze toward phone held in right hand
+    this.setEulerDelta("neck", 0.2 + Math.sin(t * 1.1) * 0.02, -0.08, -0.03);
+    this.setEulerDelta(
+      "head",
+      0.3 + Math.sin(t * 0.9) * 0.03,
+      -0.14 + Math.sin(t * 0.6) * 0.04,
+      -0.05
+    );
+
+    // Right forearm raised casually toward chest/eye sightline
+    this.setEulerDelta("shoulderR", 0, 0.05, 0.03);
+    this.setArmPose("R", -0.64 + Math.sin(t * 1.3) * 0.02, -0.22, 0.1);
+    this.setElbowFlex("R", 1.72 + Math.sin(t * 1.6) * 0.03);
+    this.setEulerDelta("handR", -0.18, 0.14, 0.08);
+  }
+
+  private composeConversePose(): void {
+    const t = this.idleTime;
+    const weight = Math.sin(t * 0.65);
+    const gestureR = Math.max(0, Math.sin(t * 2.1));
+    const gestureL = Math.max(0, Math.sin(t * 1.45 + 0.9));
+    const nod = Math.sin(t * 2.4) * 0.05;
+
+    this.hipsTargetOffsetM.set(weight * 0.02, Math.sin(t * 1.8) * 0.005, 0);
+    this.setEulerDelta("hips", 0.01, 0.12 + weight * 0.04, weight * 0.02);
+    this.setEulerDelta("abdomen", 0.02, -0.04 + weight * 0.02, -weight * 0.015);
+    this.setEulerDelta("torso", 0.025, -0.05 + gestureR * 0.03, 0);
+    this.setEulerDelta("chest", 0.02, -0.03 + gestureR * 0.025, 0);
+    this.setEulerDelta("neck", nod * 0.4, 0.04 + Math.sin(t * 0.7) * 0.06, 0);
+    this.setEulerDelta(
+      "head",
+      nod * 0.7 - 0.02,
+      0.06 + Math.sin(t * 0.7) * 0.08,
+      Math.sin(t * 0.55) * 0.04
+    );
+
+    // Relaxed standing conversational stance
+    this.setEulerDelta("upperLegL", -0.04, 0.06, 0.03);
+    this.setEulerDelta("upperLegR", 0.05, -0.08, -0.03);
+    this.setKneeFlex("L", 0.07);
+    this.setKneeFlex("R", 0.05);
+
+    // Expressive alternating conversational hand gestures at chest/waist level
+    this.setArmPose("L", -0.34 - gestureL * 0.22, 0.14, 0.14 + gestureL * 0.06);
+    this.setElbowFlex("L", 0.95 + gestureL * 0.32);
+    this.setArmPose("R", -0.42 - gestureR * 0.26, -0.16, 0.16 + gestureR * 0.07);
+    this.setElbowFlex("R", 1.12 + gestureR * 0.34);
+  }
+
+  private composeCarrySketchbookPose(speedMs: number): void {
+    const t = this.idleTime;
+    if (speedMs > 0.22) {
+      this.composeLocomotionPose(Math.min(speedMs, 3.8));
+    } else {
+      this.composeIdlePose();
+    }
+
+    // Left forearm tucked snugly cradling architecture sketchbook folio at hip/rib height
+    this.setEulerDelta("shoulderL", 0, -0.04, -0.04);
+    this.setArmPose("L", -0.24 + Math.sin(t * 1.5) * 0.015, 0.14, 0.08);
+    this.setElbowFlex("L", 1.38 + Math.sin(t * 1.5) * 0.02);
+    this.setEulerDelta("handL", 0.08, -0.12, -0.06);
   }
 
   private applyBlendedPose(alpha: number): void {

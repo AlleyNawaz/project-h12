@@ -3,9 +3,11 @@ import {
   getH12World,
   GRAPHICS_PRESETS,
   sampleTerrainHeight,
+  STORY_NPCS,
   VEHICLE_FIXTURE_SPECS,
   type AccessibilitySettings,
   type AudioSettings,
+  type DialogueNode,
   type GraphicsPresetId,
   type GraphicsSettings,
   type H12WorldData,
@@ -23,6 +25,8 @@ import {
   EcsWorld,
   EnvironmentSimulation,
   FixedStepClock,
+  FOOD_MENU_ITEMS,
+  FOOD_STALLS,
   getZoneKind,
   isInActionArena,
   loadFromSlot,
@@ -33,15 +37,19 @@ import {
   parseAndVerifySave,
   PlayerProgression,
   PlayerVitals,
+  purchaseMenuItem,
+  resolveDistrictAt,
   SAVE_SCHEMA_VERSION,
   saveToSlot,
   type ArenaSnapshot,
   type AtmosphereState,
   type EconomyStateSnapshot,
+  type FoodStallId,
   type MissionStatus,
   type NotificationCategory,
   type OccupancySnapshot,
   type PlayerVitalsSnapshot,
+  type RelationshipTier,
   type SavePayload,
   type TimedNotification,
   type WeatherPreset,
@@ -73,9 +81,42 @@ import { PerformanceMonitor, type PerformanceSnapshot } from "./perf/Performance
 
 export type EngineLifecycleState = "uninitialized" | "ready" | "running" | "paused" | "disposed";
 
+export interface ActiveDialogueChoiceView {
+  id: string;
+  label: string;
+  relationshipHint?: string;
+}
+
 export interface ActiveDialogueState {
   npc: StoryNpc;
   lineIndex: number;
+  totalSteps?: number;
+  nodeId?: string;
+  nodeText?: string | null;
+  choices?: readonly ActiveDialogueChoiceView[];
+  urduDraft?: string | null;
+  languageReviewStatus?: string | null;
+  replyText?: string | null;
+}
+
+export interface ActiveFoodMenuView {
+  stallId: FoodStallId;
+  vendorName: string;
+  items: Array<{
+    id: string;
+    name: string;
+    priceCredits: number;
+    staminaRestore: number;
+    description: string;
+  }>;
+}
+
+export interface CastRelationshipView {
+  id: string;
+  name: string;
+  role: string;
+  tier: RelationshipTier;
+  score: number;
 }
 
 export type HudNotification = TimedNotification;
@@ -109,6 +150,10 @@ export interface EngineDebugInspector {
   getVehicleIds: () => string[];
   getVehiclePosition: (vehicleId: string) => [number, number, number] | null;
   getVehicleYaw: (vehicleId: string) => number | null;
+  getCampusScheduleSummary: () => ReturnType<NpcAndTrafficSystem["getCampusScheduleSummary"]>;
+  getTrafficDiagnostics: () => ReturnType<NpcAndTrafficSystem["getTrafficDiagnostics"]>;
+  getAudioDiagnostics: () => ReturnType<SpatialAudioEngine["getDiagnostics"]>;
+  getWorldFlags: () => string[];
   setCameraOrbit?: (yaw: number, pitch: number) => void;
   cycleCamera?: () => CameraMode;
   teleportPlayerForQa?: (x: number, z: number, yaw?: number) => void;
@@ -139,8 +184,12 @@ export interface EngineHudSnapshot {
   occupancy: OccupancySnapshot;
   diagnostics: EngineDiagnosticsSummary;
   zoneKind: ZoneKind;
+  districtName: string;
   arena: ArenaSnapshot;
   activeDialogue: ActiveDialogueState | null;
+  activeFoodMenu: ActiveFoodMenuView | null;
+  canSkipPresentation: boolean;
+  castRelationships: CastRelationshipView[];
   notifications: TimedNotification[];
   vehiclesMinimap: Array<{ id: string; name: string; x: number; z: number }>;
   trafficMinimap: Array<[number, number]>;
@@ -188,11 +237,14 @@ export class H12Engine {
   private audio!: SpatialAudioEngine;
 
   private activeDialogue: ActiveDialogueState | null = null;
+  private activeFoodMenu: ActiveFoodMenuView | null = null;
   private photoMode = false;
   private mapOpen = false;
   private telemetryOpen = false;
   private activeTiles = 0;
   private dodgeInvulnSec = 0;
+  private prevFocusPos: [number, number, number] | null = null;
+  private lastThrottleLoad = 0;
   private unsubscribeMissions: (() => void) | null = null;
   private unsubscribeArena: (() => void) | null = null;
   private unsubscribeOccupancy: (() => void) | null = null;
@@ -314,7 +366,7 @@ export class H12Engine {
     this.ecs.setComponent(this.playerEntityId, "tag", { kind: "player", label: "Student Explorer" });
 
     this.wireEvents();
-    this.missions.startMission("m01_orientation");
+    this.missions.startMission("m01_first_ride");
     this.pushNotification(
       "system",
       "Welcome to PROJECT H-12",
@@ -357,6 +409,11 @@ export class H12Engine {
         const v = this.physics.getVehicleState(vehicleId);
         return v ? [v.position.x, v.position.y, v.position.z] : null;
       },
+      getCampusScheduleSummary: () =>
+        this.npcTraffic.getCampusScheduleSummary(this.physics.getPlayerPosition()),
+      getTrafficDiagnostics: () => this.npcTraffic.getTrafficDiagnostics(),
+      getAudioDiagnostics: () => this.audio.getDiagnostics(),
+      getWorldFlags: () => this.missions.getWorldFlags(),
       getVehicleYaw: (vehicleId: string) => {
         const v = this.physics.getVehicleState(vehicleId);
         if (!v) return null;
@@ -402,6 +459,7 @@ export class H12Engine {
 
   private wireEvents(): void {
     this.unsubscribeMissions = this.missions.subscribe((ev) => {
+      this.world?.setWorldConsequenceFlags(new Set(this.missions.getWorldFlags()));
       if (ev.type === "mission_completed") {
         if (ev.rewardCredits) this.progression.awardCredits(ev.rewardCredits);
         if (ev.rewardUnlockId) this.progression.unlockOutfit(ev.rewardUnlockId);
@@ -429,7 +487,13 @@ export class H12Engine {
     });
 
     this.unsubscribeArena = this.arenaManager.subscribe((ev) => {
-      if (ev.type === "wave_cleared" || ev.type === "pursuit_completed") {
+      if (ev.type === "wave_cleared") {
+        this.missions.notifyArenaEvent("sparring_wave_cleared");
+        this.missions.notifyArenaEvent("sparring_completed");
+        this.audio.playCue("mission_complete");
+        this.pushNotification("combat", "South Ring Arena", ev.message, "success", 4.5);
+      } else if (ev.type === "pursuit_completed") {
+        this.missions.notifyArenaEvent("pursuit_completed");
         this.audio.playCue("mission_complete");
         this.pushNotification("combat", "South Ring Arena", ev.message, "success", 4.5);
       } else if (ev.type === "entered_arena") {
@@ -559,6 +623,11 @@ export class H12Engine {
       this.recoverPlayer();
     });
     this.input.onAction("pause", () => {
+      if (this.activeFoodMenu) {
+        this.activeFoodMenu = null;
+        this.emitHudSnapshot();
+        return;
+      }
       if (this.activeDialogue) {
         this.activeDialogue = null;
         this.emitHudSnapshot();
@@ -595,6 +664,7 @@ export class H12Engine {
     if (this.state !== "ready" && this.state !== "paused") return;
     this.state = "running";
     this.clock.setPaused(false);
+    this.audio?.setPaused(false);
     this.lastFrameTs = performance.now();
     this.loop(this.lastFrameTs);
     this.emitHudSnapshot();
@@ -604,6 +674,7 @@ export class H12Engine {
     if (this.state !== "running") return;
     this.state = "paused";
     this.clock.setPaused(true);
+    this.audio?.setPaused(true);
     this.input.exitPointerLock();
     this.input.clearKeys();
     if (this.rafId !== null) {
@@ -625,7 +696,7 @@ export class H12Engine {
 
   public requestPointerLock(): void {
     this.audio.unlock();
-    if (this.state === "running" && !this.mapOpen && !this.activeDialogue) {
+    if (this.state === "running" && !this.mapOpen && !this.activeDialogue && !this.activeFoodMenu) {
       this.input.requestPointerLock();
     }
   }
@@ -654,12 +725,13 @@ export class H12Engine {
     }
 
     const inputState = this.input.sampleAndConsumeLook();
-    if (!this.mapOpen && !this.activeDialogue) {
+    if (!this.mapOpen && !this.activeDialogue && !this.activeFoodMenu) {
       this.cameraCtrl.applyLookDelta(inputState.lookDeltaX, inputState.lookDeltaY);
     }
 
     const physStart = performance.now();
-    const simPausedByModal = this.photoMode || this.activeDialogue !== null || this.mapOpen;
+    const simPausedByModal =
+      this.photoMode || this.activeDialogue !== null || this.activeFoodMenu !== null || this.mapOpen;
 
     if (!simPausedByModal) {
       this.clock.advance(rawDt, (dt) => {
@@ -673,6 +745,7 @@ export class H12Engine {
           Math.abs(inputState.moveForward) > 0.05 || Math.abs(inputState.moveRight) > 0.05;
 
         if (drivenVehicleId) {
+          this.lastThrottleLoad = Math.max(0, Math.min(1, Math.abs(inputState.moveForward)));
           this.physics.stepVehicles(
             dt,
             drivenVehicleId,
@@ -684,6 +757,7 @@ export class H12Engine {
           this.lastPlayerSpeedMs = 0;
           this.lastCrouching = false;
         } else if (occ.phase === "OnFoot") {
+          this.lastThrottleLoad = 0;
           this.physics.stepVehicles(dt, null, 0, 0, false);
           const out = this.physics.stepPlayerOnFoot(
             dt,
@@ -863,18 +937,28 @@ export class H12Engine {
       activeObj ? activeObj.targetPosition : null
     );
 
-    // Update rigged pedestrians & active sculpted road traffic
-    this.npcTraffic.update(dt, focusPos, atm.daylightFactor);
+    // Update rigged pedestrians (scheduled adult students) & active sculpted road traffic
+    this.npcTraffic.update(dt, focusPos, atm.daylightFactor, {
+      timeOfDayHours: atm.timeOfDayHours,
+      rainIntensity: atm.rainIntensity,
+    });
 
     // Update isolated South Ring Fictional Action Arena visuals & rivals
     this.arenaVisuals.update(dt, this.arenaManager.getSnapshot(), focusPos, atm.streetLightsOn);
 
     // Advance mission objectives & landmark discovery (pauses consistently with modal policy ST-09)
     const posTuple: [number, number, number] = [focusPos.x, focusPos.y, focusPos.z];
-    if (!this.photoMode && !this.mapOpen && !this.activeDialogue) {
-      this.missions.tick(dt, posTuple, activeVehicleId);
+    const modalPaused = this.photoMode || this.mapOpen || Boolean(this.activeDialogue) || Boolean(this.activeFoodMenu);
+    if (!modalPaused) {
+      this.missions.tick(dt, posTuple, activeVehicleId, {
+        prevPlayerPos: this.prevFocusPos ?? posTuple,
+        activeVehicleClass: activeVeh?.spec.vehicleClass ?? null,
+        paused: false,
+        inActionArena: isInActionArena(focusPos.x, focusPos.z),
+      });
       this.checkLandmarks(focusPos);
     }
+    this.prevFocusPos = posTuple;
 
     // Compute exact seated rider eye position in world space for first-person view over handlebars/windshield
     let firstPersonEyePos: THREE.Vector3 | undefined;
@@ -900,7 +984,17 @@ export class H12Engine {
       firstPersonEyePos
     );
 
-    // Update spatial audio layers
+    // Update spatial audio layers with vehicle class, throttle load, surface, crowd & district context
+    const audioDistrict = resolveDistrictAt(focusPos.x, focusPos.z);
+    const audioSurface: "asphalt" | "pavers" | "grass" | "gravel" =
+      audioDistrict.id === "south_ring_quarry"
+        ? "gravel"
+        : focusPos.x >= 196 && focusPos.x <= 238 && focusPos.z >= 292 && focusPos.z <= 332
+          ? "pavers"
+          : Boolean(activeVehicleId)
+            ? "asphalt"
+            : "grass";
+    const streetSummary = this.npcTraffic.getActiveSummary(focusPos, 45);
     this.audio.update(
       dt,
       playerSpeedMs,
@@ -909,7 +1003,17 @@ export class H12Engine {
       vehSpeedMs,
       isElectric,
       atm.rainIntensity,
-      atm.daylightFactor
+      atm.daylightFactor,
+      {
+        vehicleClass:
+          activeVeh?.spec.vehicleClass === "scooter"
+            ? "motorcycle"
+            : activeVeh?.spec.vehicleClass,
+        throttleLoad: this.lastThrottleLoad,
+        surface: audioSurface,
+        nearbyCrowdCount: streetSummary.nearbyPedestrians,
+        districtId: audioDistrict.id,
+      }
     );
   }
 
@@ -977,9 +1081,82 @@ export class H12Engine {
     return null;
   }
 
+  private selectInitialDialogueNode(npc: StoryNpc): { node: DialogueNode | undefined; index: number } {
+    const nodes = npc.dialogueNodes;
+    if (!nodes || nodes.length === 0) return { node: undefined, index: 0 };
+
+    const activeObj = this.missions.getActiveObjective();
+    if (
+      activeObj &&
+      (!activeObj.targetNpcId || activeObj.targetNpcId === npc.id) &&
+      (activeObj.type === "choice_branch" || activeObj.type === "arena_event")
+    ) {
+      const choiceOpts = activeObj.choiceOptions ?? [];
+      const matchIdx = nodes.findIndex((n) =>
+        Boolean(
+          n.choices?.some(
+            (c) =>
+              (activeObj.type === "arena_event" && c.missionAction === "decline_sparring") ||
+              choiceOpts.includes(c.id) ||
+              (c.worldFlag !== undefined && choiceOpts.includes(c.worldFlag)) ||
+              (c.missionAction !== undefined && choiceOpts.includes(c.missionAction))
+          )
+        )
+      );
+      if (matchIdx >= 0) {
+        return { node: nodes[matchIdx], index: matchIdx };
+      }
+    }
+    return { node: nodes[0], index: 0 };
+  }
+
+  private buildDialogueStateForNode(
+    npc: StoryNpc,
+    node: DialogueNode | undefined,
+    lineIndex: number,
+    replyText: string | null = null
+  ): ActiveDialogueState {
+    const baseChoices: ActiveDialogueChoiceView[] =
+      node?.choices?.map((c) => ({
+        id: c.id,
+        label: c.label,
+        relationshipHint:
+          c.relationshipDelta > 0
+            ? "+Trust"
+            : c.relationshipDelta < 0
+              ? "Cautious"
+              : undefined,
+      })) ?? [];
+    if (npc.id === "npc_naveed") {
+      baseChoices.push({
+        id: "__open_canteen_menu",
+        label: "Open Chai & Courtyard Canteen Menu",
+      });
+    }
+    const totalSteps =
+      npc.dialogueNodes && npc.dialogueNodes.length > 0
+        ? npc.dialogueNodes.length
+        : npc.dialogueLines.length;
+    return {
+      npc,
+      lineIndex,
+      totalSteps,
+      nodeId: node?.id,
+      nodeText: node?.text ?? null,
+      choices: baseChoices.length > 0 ? baseChoices : undefined,
+      urduDraft: node?.urduDraftText ?? null,
+      languageReviewStatus: npc.languageReviewStatus ?? null,
+      replyText,
+    };
+  }
+
   public handleInteract(): void {
     if (this.state !== "running") return;
     this.audio.unlock();
+    if (this.activeFoodMenu) {
+      this.closeFoodMenu();
+      return;
+    }
     if (this.activeDialogue) {
       this.advanceDialogue();
       return;
@@ -994,18 +1171,113 @@ export class H12Engine {
     this.input.exitPointerLock();
     this.missions.notifyNpcInteraction(npc.id);
     if (npc.missionId && !this.missions.getActiveMission()) {
-      this.missions.startMission(npc.missionId);
+      const st = this.missions.getStatus(npc.missionId);
+      if (st === "available") {
+        this.missions.offerMission(npc.missionId);
+        if (!npc.dialogueNodes?.some((n) => n.choices && n.choices.length > 0)) {
+          this.missions.startMission(npc.missionId);
+        }
+      }
     }
-    this.activeDialogue = { npc, lineIndex: 0 };
+    const { node: initialNode, index: initialIdx } = this.selectInitialDialogueNode(npc);
+    this.activeDialogue = this.buildDialogueStateForNode(npc, initialNode, initialIdx, null);
+    this.emitHudSnapshot();
+  }
+
+  public selectDialogueChoice(choiceId: string): void {
+    if (!this.activeDialogue) return;
+    const { npc, nodeId } = this.activeDialogue;
+
+    if (choiceId === "__open_canteen_menu") {
+      this.activeDialogue = null;
+      this.openFoodMenu("stall_naveed_canteen");
+      return;
+    }
+
+    const nodes = npc.dialogueNodes ?? [];
+    const currentNode = nodes.find((n) => n.id === nodeId) ?? nodes[0];
+    const choice = currentNode?.choices?.find((c) => c.id === choiceId);
+    if (!choice) {
+      this.advanceDialogue();
+      return;
+    }
+
+    this.audio.playCue("choice");
+    this.missions.recordDialogueChoice(
+      npc.id,
+      choice.id,
+      choice.relationshipDelta,
+      choice.worldFlag,
+      choice.missionAction
+    );
+
+    if (choice.missionAction === "accept" && npc.missionId && !this.missions.getActiveMission()) {
+      this.missions.startMission(npc.missionId);
+    } else if (
+      choice.missionAction === "accept_timed" &&
+      npc.missionId &&
+      !this.missions.getActiveMission()
+    ) {
+      this.missions.startMission(npc.missionId, { startTimedOption: true });
+    } else if (
+      choice.missionAction === "accept_untimed" &&
+      npc.missionId &&
+      !this.missions.getActiveMission()
+    ) {
+      this.missions.startMission(npc.missionId, { startTimedOption: false });
+    } else if (choice.missionAction === "decline" && npc.missionId) {
+      this.missions.declineMission(npc.missionId);
+    } else if (choice.missionAction === "decline_sparring") {
+      this.missions.declineOptionalArenaEvent(choice.worldFlag);
+    }
+
+    this.world?.setWorldConsequenceFlags(new Set(this.missions.getWorldFlags()));
+
+    const nextNode = choice.nextNodeId ? nodes.find((n) => n.id === choice.nextNodeId) : undefined;
+    if (nextNode) {
+      const nextIdx = Math.max(0, nodes.indexOf(nextNode));
+      this.activeDialogue = this.buildDialogueStateForNode(npc, nextNode, nextIdx, choice.replyText);
+    } else if (choice.replyText) {
+      this.activeDialogue = {
+        npc,
+        lineIndex: Math.max(0, npc.dialogueLines.length - 1),
+        nodeId: undefined,
+        choices: undefined,
+        urduDraft: null,
+        languageReviewStatus: npc.languageReviewStatus ?? null,
+        replyText: choice.replyText,
+      };
+    } else {
+      this.activeDialogue = null;
+    }
     this.emitHudSnapshot();
   }
 
   public advanceDialogue(): void {
     if (!this.activeDialogue) return;
-    if (this.activeDialogue.lineIndex + 1 < this.activeDialogue.npc.dialogueLines.length) {
+    const { npc, lineIndex, nodeId, replyText } = this.activeDialogue;
+    if (replyText && !nodeId) {
+      this.activeDialogue = null;
+      this.emitHudSnapshot();
+      return;
+    }
+    const nodes = npc.dialogueNodes;
+    if (nodes && nodes.length > 0 && nodeId) {
+      const idx = nodes.findIndex((n) => n.id === nodeId);
+      if (idx >= 0 && idx + 1 < nodes.length) {
+        const nextNode = nodes[idx + 1]!;
+        this.activeDialogue = this.buildDialogueStateForNode(npc, nextNode, idx + 1, null);
+        this.emitHudSnapshot();
+        return;
+      }
+      this.activeDialogue = null;
+      this.emitHudSnapshot();
+      return;
+    }
+    if (lineIndex + 1 < npc.dialogueLines.length) {
       this.activeDialogue = {
         ...this.activeDialogue,
-        lineIndex: this.activeDialogue.lineIndex + 1,
+        lineIndex: lineIndex + 1,
       };
     } else {
       this.activeDialogue = null;
@@ -1016,6 +1288,77 @@ export class H12Engine {
   public closeDialogue(): void {
     this.activeDialogue = null;
     this.emitHudSnapshot();
+  }
+
+  public openFoodMenu(stallId: FoodStallId = "stall_naveed_canteen"): void {
+    const stall = FOOD_STALLS.find((s) => s.id === stallId) ?? FOOD_STALLS[0];
+    if (!stall) return;
+    this.input.exitPointerLock();
+    const items = FOOD_MENU_ITEMS.filter((item) => item.availableAtStalls.includes(stall.id)).map(
+      (item) => ({
+        id: item.id,
+        name: item.name,
+        priceCredits: item.priceCredits,
+        staminaRestore: item.staminaRecovery,
+        description: `${item.description} (${item.buffLabel})`,
+      })
+    );
+    this.activeFoodMenu = {
+      stallId: stall.id,
+      vendorName: `${stall.name} (${stall.proprietorName})`,
+      items,
+    };
+    this.emitHudSnapshot();
+  }
+
+  public purchaseFoodItem(itemId: string): boolean {
+    const vitSnap = this.vitals.getSnapshot();
+    const res = purchaseMenuItem(
+      itemId,
+      this.progression.getCredits(),
+      vitSnap.stamina,
+      vitSnap.maxStamina
+    );
+    if (!res.ok) {
+      this.audio.playCue("warning");
+      this.pushNotification(
+        "system",
+        "Cannot Complete Order",
+        res.reason === "insufficient_credits"
+          ? `Requires ${res.priceCredits} Campus Credits.`
+          : "Selected menu item is unavailable.",
+        "warning",
+        3.2
+      );
+      this.emitHudSnapshot();
+      return false;
+    }
+    this.progression.spendCredits(res.priceCredits);
+    this.vitals.restoreStamina(res.staminaDelta);
+    this.audio.playCue("purchase");
+    this.pushNotification(
+      "system",
+      "Chai & Courtyard Canteen",
+      `Enjoyed ${itemId.replace(/_/g, " ")} (+${Math.round(res.staminaDelta)} STA, -${res.priceCredits} CR).`,
+      "success",
+      3.5
+    );
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public closeFoodMenu(): void {
+    this.activeFoodMenu = null;
+    this.emitHudSnapshot();
+  }
+
+  public skipActivePresentation(): void {
+    if (this.missions.skipActivePresentation()) {
+      this.input.clearKeys();
+      this.audio.playCue("interact");
+      this.world?.setWorldConsequenceFlags(new Set(this.missions.getWorldFlags()));
+      this.emitHudSnapshot();
+    }
   }
 
   private forceRecoverToOnFoot(
@@ -1059,7 +1402,7 @@ export class H12Engine {
   public handleVehicleToggle(): void {
     if (this.state !== "running") return;
     this.audio.unlock();
-    if (this.photoMode || this.mapOpen || this.activeDialogue) return;
+    if (this.photoMode || this.mapOpen || this.activeDialogue || this.activeFoodMenu) return;
 
     const simSec = this.clock.getSimulationTime();
     const occ = this.occupancy.getSnapshot();
@@ -1196,7 +1539,15 @@ export class H12Engine {
   }
 
   public triggerArenaStrike(): void {
-    if (this.state !== "running" || this.getActiveVehicleId() || this.photoMode || this.mapOpen || this.activeDialogue) return;
+    if (
+      this.state !== "running" ||
+      this.getActiveVehicleId() ||
+      this.photoMode ||
+      this.mapOpen ||
+      this.activeDialogue ||
+      this.activeFoodMenu
+    )
+      return;
     const pos = this.physics.getPlayerPosition();
     if (!isInActionArena(pos.x, pos.z)) {
       return;
@@ -1216,7 +1567,15 @@ export class H12Engine {
   }
 
   public triggerArenaDodge(): void {
-    if (this.state !== "running" || this.getActiveVehicleId() || this.photoMode || this.mapOpen || this.activeDialogue) return;
+    if (
+      this.state !== "running" ||
+      this.getActiveVehicleId() ||
+      this.photoMode ||
+      this.mapOpen ||
+      this.activeDialogue ||
+      this.activeFoodMenu
+    )
+      return;
     const pos = this.physics.getPlayerPosition();
     if (!isInActionArena(pos.x, pos.z)) return;
     if (!this.vitals.consumeStamina(16)) return;
@@ -1319,14 +1678,24 @@ export class H12Engine {
     this.progression.recordPhoto();
 
     const pos = this.physics.getPlayerPosition();
-    const matchedMission = this.missions.notifyPhotoCaptured([pos.x, pos.y, pos.z]);
+    const camForward = new THREE.Vector3();
+    this.cameraCtrl.camera.getWorldDirection(camForward);
+    const photoResult = this.missions.validateAndNotifyPhotoCaptured(
+      [pos.x, pos.y, pos.z],
+      [camForward.x, camForward.y, camForward.z]
+    );
+    const photoBody = photoResult.accepted
+      ? "Objective viewpoint recorded!"
+      : photoResult.reason === "not_facing_subject"
+        ? "Frame the landmark subject in view and snap again."
+        : photoResult.reason === "occluded"
+          ? "Viewpoint is blocked. Step clear and frame again."
+          : `Saved Sector H-12 frame #${this.progression.exportSnapshot().photosTaken}.`;
     this.pushNotification(
       "system",
       "Photo Captured",
-      matchedMission
-        ? "Objective viewpoint recorded!"
-        : `Saved Sector H-12 frame #${this.progression.exportSnapshot().photosTaken}.`,
-      "success",
+      photoBody,
+      photoResult.accepted ? "success" : "info",
       3.8
     );
     this.emitHudSnapshot();
@@ -1583,6 +1952,7 @@ export class H12Engine {
     this.progression.restoreSnapshot(payload.progression);
     this.avatar.applyOutfit(this.progression.getActiveOutfitId());
     this.missions.restoreSnapshot(payload.missions);
+    this.world?.setWorldConsequenceFlags(new Set(this.missions.getWorldFlags()));
     this.env.setWeather(payload.environment.weather);
     this.env.setTimeOfDay(payload.environment.timeOfDayHours);
     this.updateGraphicsSettings(payload.settings.graphics);
@@ -1673,8 +2043,18 @@ export class H12Engine {
       occupancy: occ,
       diagnostics,
       zoneKind: getZoneKind(pos.x, pos.z),
+      districtName: resolveDistrictAt(pos.x, pos.z).name,
       arena: this.arenaManager.getSnapshot(),
       activeDialogue: this.activeDialogue,
+      activeFoodMenu: this.activeFoodMenu,
+      canSkipPresentation: Boolean(this.missions.getActiveMission()?.allowsSkipPresentation),
+      castRelationships: STORY_NPCS.map((npc) => ({
+        id: npc.id,
+        name: npc.name,
+        role: npc.role,
+        tier: this.missions.getRelationshipTier(npc.id),
+        score: this.missions.getRelationship(npc.id),
+      })),
       notifications: this.notifications.list(),
       vehiclesMinimap,
       trafficMinimap: this.npcTraffic.getTrafficPositions(),

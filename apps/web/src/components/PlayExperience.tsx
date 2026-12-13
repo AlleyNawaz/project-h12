@@ -348,6 +348,16 @@ export function PlayExperience() {
             zoneKind={hud.zoneKind}
             arena={hud.arena}
             activeDialogue={hud.activeDialogue}
+            activeDialogueChoices={hud.activeDialogue?.choices}
+            onSelectDialogueChoice={(choiceId) => engine.selectDialogueChoice(choiceId)}
+            activeDialogueUrduDraft={hud.activeDialogue?.urduDraft}
+            activeDialogueLanguageTag={hud.activeDialogue?.languageReviewStatus}
+            canSkipPresentation={hud.canSkipPresentation}
+            onSkipPresentation={() => engine.skipActivePresentation()}
+            activeFoodMenu={hud.activeFoodMenu}
+            onPurchaseFood={(itemId) => engine.purchaseFoodItem(itemId)}
+            onCloseFoodMenu={() => engine.closeFoodMenu()}
+            accessibility={hud.settings.accessibility}
             notifications={hud.notifications}
             vehiclesMinimap={hud.vehiclesMinimap}
             trafficMinimap={hud.trafficMinimap}
@@ -397,6 +407,7 @@ export function PlayExperience() {
             }}
             onToggleFullscreen={toggleFullscreen}
             missions={hud.missions}
+            castRelationships={hud.castRelationships}
             activeMissionId={hud.activeMission?.id ?? null}
             onStartMission={(id) => engine.startMission(id)}
             onAbandonMission={() => engine.abandonMission()}

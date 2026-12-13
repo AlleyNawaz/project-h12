@@ -1,13 +1,16 @@
 import * as THREE from "three";
+import { OUTFIT_PRESETS } from "@h12/content";
 import {
   CHARACTER_MODEL_URLS,
   RiggedCharacter,
+  type CharacterAccessoryKind,
   type CharacterActionState,
   type CharacterModelKey,
 } from "./RiggedCharacter";
 import type { MountedSeatTargets, RiderDiagnosticSnapshot } from "./rider/RiderSeatContract";
 
 export type PlayerTriggeredAction = "punch" | "dodge" | "wave";
+export type PlayerCarryProp = "none" | "sketchbook" | "backpack";
 
 const DEFAULT_ACTION_DURATIONS: Record<PlayerTriggeredAction, number> = {
   punch: 0.45,
@@ -16,21 +19,55 @@ const DEFAULT_ACTION_DURATIONS: Record<PlayerTriggeredAction, number> = {
 };
 
 const OUTFIT_MODEL_MAP: Record<string, CharacterModelKey> = {
-  // Primary campus wardrobe presets from @h12/content OUTFIT_PRESETS
+  // Contemporary Pakistani campus wardrobe presets from @h12/content OUTFIT_PRESETS
   outfit_campus_default: "man_casual",
+  outfit_shalwar_waistcoat: "man_casual2",
+  outfit_kurta_dupatta: "woman_casual",
   outfit_windbreaker: "man_adventurer",
+  outfit_sports_jacket: "woman_adventurer",
+  outfit_workshop_gear: "woman_suit",
   outfit_engineer_jacket: "man_worker",
   outfit_studio_coat: "man_suit",
-  // Optional woman wardrobe presets
+  outfit_campus_woman_casual: "woman_casual",
+  outfit_campus_woman_formal: "woman_formal",
+  // Legacy & direct woman rig aliases preserved for backwards compatibility
   outfit_woman_casual: "woman_casual",
   outfit_woman_formal: "woman_formal",
   outfit_woman_suit: "woman_suit",
   outfit_woman_adventurer: "woman_adventurer",
   outfit_campus_woman: "woman_casual",
   outfit_formal_woman: "woman_formal",
-  outfit_campus_woman_casual: "woman_casual",
-  outfit_campus_woman_formal: "woman_formal",
 };
+
+const SOCKETABLE_OUTFIT_ACCESSORIES = new Set<CharacterAccessoryKind>([
+  "backpack",
+  "sketchbook",
+  "waistcoat",
+  "dupatta",
+]);
+
+function resolveOutfitWardrobeConfig(outfitId: string): {
+  accessories: CharacterAccessoryKind[];
+  accentHex: string;
+} {
+  const preset = OUTFIT_PRESETS.find((o) => o.id === outfitId);
+  if (!preset) {
+    return { accessories: [], accentHex: "#d99b43" };
+  }
+  const accessories: CharacterAccessoryKind[] = [];
+  for (const tag of preset.accessories ?? []) {
+    if (SOCKETABLE_OUTFIT_ACCESSORIES.has(tag as CharacterAccessoryKind)) {
+      const kind = tag as CharacterAccessoryKind;
+      if (!accessories.includes(kind)) {
+        accessories.push(kind);
+      }
+    }
+  }
+  return {
+    accessories,
+    accentHex: preset.accentColor,
+  };
+}
 
 // Pre-allocated scratch objects for zero-allocation mounted seatWorld decomposition
 const scratchSeatPos = new THREE.Vector3();
@@ -56,6 +93,10 @@ export class PlayerAvatar {
   private actionRemainingSec = 0;
   private mounted = false;
   private lastMountedTargets: MountedSeatTargets | null = null;
+  private outfitAccessories: CharacterAccessoryKind[] = [];
+  private outfitAccentHex = "#d99b43";
+  private carryProp: PlayerCarryProp = "none";
+  private autoHelmetActive = false;
 
   public constructor(scene: THREE.Scene, initialModelUrl: string = CHARACTER_MODEL_URLS.man_casual, targetHeightM = 1.78) {
     this.group.name = "H12_PlayerAvatar";
@@ -66,7 +107,25 @@ export class PlayerAvatar {
 
   public applyOutfit(outfitId: string): void {
     const targetUrl = resolveOutfitModelUrl(outfitId);
+    const wardrobe = resolveOutfitWardrobeConfig(outfitId);
+    this.outfitAccessories = wardrobe.accessories;
+    this.outfitAccentHex = wardrobe.accentHex;
     this.character.swapModel(targetUrl);
+    this.syncCharacterAccessories();
+  }
+
+  public setCarryProp(prop: PlayerCarryProp): void {
+    if (this.carryProp === prop) return;
+    this.carryProp = prop;
+    this.syncCharacterAccessories();
+  }
+
+  public getCarryProp(): PlayerCarryProp {
+    return this.carryProp;
+  }
+
+  public getActiveAccessories(): CharacterAccessoryKind[] {
+    return this.character.getActiveAccessories();
   }
 
   public swapModel(modelUrl: string): void {
@@ -110,12 +169,14 @@ export class PlayerAvatar {
   ): void {
     const safeDt = Math.max(0, dt);
 
-    if (this.mounted) {
-      // Clean dismount reset: strip all vehicle lean/pitch/roll & restore full head visibility (RI-08, RI-10)
+    if (this.mounted || this.autoHelmetActive) {
+      // Clean dismount reset: strip all vehicle lean/pitch/roll, remove commuter helmet & restore head visibility (RI-08, RI-10, NP-02)
       this.mounted = false;
       this.lastMountedTargets = null;
+      this.autoHelmetActive = false;
       this.group.quaternion.identity();
       this.character.setFirstPersonHeadHidden(false);
+      this.syncCharacterAccessories();
     }
 
     if (this.activeAction !== null) {
@@ -162,6 +223,12 @@ export class PlayerAvatar {
     this.mounted = true;
     this.lastMountedTargets = targets;
 
+    const shouldWearHelmet = targets.openCabin === true;
+    if (shouldWearHelmet !== this.autoHelmetActive) {
+      this.autoHelmetActive = shouldWearHelmet;
+      this.syncCharacterAccessories();
+    }
+
     if (targets.cameraView === "first_person") {
       this.group.visible = targets.openCabin;
       this.character.setFirstPersonHeadHidden(true);
@@ -183,7 +250,21 @@ export class PlayerAvatar {
   public dispose(scene: THREE.Scene): void {
     this.mounted = false;
     this.lastMountedTargets = null;
+    this.autoHelmetActive = false;
+    this.outfitAccessories = [];
+    this.carryProp = "none";
     this.character.dispose();
     scene.remove(this.group);
+  }
+
+  private syncCharacterAccessories(): void {
+    const active: CharacterAccessoryKind[] = [...this.outfitAccessories];
+    if (this.carryProp !== "none" && !active.includes(this.carryProp)) {
+      active.push(this.carryProp);
+    }
+    if (this.autoHelmetActive && !active.includes("helmet")) {
+      active.push("helmet");
+    }
+    this.character.setAccessories(active, this.outfitAccentHex);
   }
 }
