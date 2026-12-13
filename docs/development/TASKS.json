@@ -1,0 +1,958 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "PROJECT H-12 — Campus Realism & Stability Rebuild",
+  "updatedAt": "2026-12-13T23:30:00+05:00",
+  "repository": "https://github.com/AlleyNawaz/project-h12.git",
+  "mainBaselineSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+  "wave1IntegratedBranch": "feat/h12-campus-realism-rebuild",
+  "wave1IntegratedSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+  "wave1IntegratedShortSha": "9d9d8784",
+  "statusTaxonomy": [
+    "PUSH_VERIFIED",
+    "IN_PROGRESS",
+    "OPEN",
+    "NOT_RUN"
+  ],
+  "waves": [
+    {
+      "wave": 1,
+      "id": "R1-Verified-Landmarks",
+      "owner": "R1-Verified-Landmarks",
+      "modules": ["M11", "M12", "M14"],
+      "branch": "feat/h12-r1-verified-landmarks",
+      "remoteSha": "8a398fbb52d80f61d59d0c17b45d8d0fe6dab851",
+      "shortSha": "8a398fbb",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "packages/content/src/world/landmarks.ts",
+        "packages/content/src/world/ChunkStreamer.ts",
+        "packages/content/src/world/h12-world.json",
+        "packages/content/src/world/schema.ts",
+        "tools/gis/build_world.py",
+        "tools/gis/test_gis.py",
+        "tests/landmarks-map.test.ts"
+      ],
+      "acceptanceCriteria": [
+        "20 verified public NUST H-12 landmarks with official *.nust.edu.pk URLs and verified_public_reference confidence",
+        "Explicit NS ambiguity refusal (SNS, NSHS, NBS) and UNVERIFIED_LOCATION_LABEL fallback",
+        "Finite 12-vertex chamfered campus perimeter polygon [-520..520] with 36 m soft warning band",
+        "Deterministic ChunkStreamer near-field residency, stale cancel on jump, and mission entity pinning"
+      ]
+    },
+    {
+      "wave": 1,
+      "id": "R1-Shuttle-Sim",
+      "owner": "R1-Shuttle-Sim",
+      "modules": ["M05", "M27", "M28"],
+      "branch": "feat/h12-r1-shuttle-sim",
+      "remoteSha": "8950ff03681119080d9b6dac786ba934527259bd",
+      "shortSha": "8950ff03",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "packages/gameplay/src/shuttle/CampusShuttleSystem.ts",
+        "packages/gameplay/src/shuttle/types.ts",
+        "packages/gameplay/src/occupancy/OccupancyStateMachine.ts",
+        "tests/shuttle-sim.test.ts"
+      ],
+      "acceptanceCriteria": [
+        "Pure TypeScript closed-loop left-hand electric campus shuttle simulation across 6 verified stops",
+        "Deterministic FIFO passenger queues, atomic capacity clamping, player boarding/stop-request/alighting",
+        "OccupancyController extended with shuttle_passenger mode and safe exit",
+        "Real-motion live ETA telemetry and bounded obstacle yield/deadlock recovery"
+      ]
+    },
+    {
+      "wave": 1,
+      "id": "R1-Activities-Isolation",
+      "owner": "R1-Activities-Isolation",
+      "modules": ["M31", "M34", "M36"],
+      "branch": "feat/h12-r1-activities-isolation",
+      "remoteSha": "f9cd39528dedf6a9050711a37c9ee3cce9ae605b",
+      "shortSha": "f9cd3952",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "packages/gameplay/src/activities/CampusActivitiesSystem.ts",
+        "packages/gameplay/src/arena/ActionArenaState.ts",
+        "tests/campus-activities.test.ts",
+        "tests/vitals-arena.test.ts"
+      ],
+      "acceptanceCriteria": [
+        "4 peaceful campus activities (SEECS Lecture, Central Library Study, Sports Complex Sprint, Club Noticeboard) with idempotent reward ledger and safe cancel/replay",
+        "Disconnected fictional arcade district Margalla Proving Grounds relocated to X:[4860..5040], Z:[4860..5040] (>4,400 m off-campus)",
+        "Immediate combat clear upon leaving arcade bounds and guaranteed peaceful campus core [-520..520]"
+      ]
+    },
+    {
+      "wave": 1,
+      "id": "R1-Input-Save-Remap",
+      "owner": "R1-Input-Save-Remap",
+      "modules": ["M04", "M38", "M40"],
+      "branch": "feat/h12-r1-input-save-remap",
+      "remoteSha": "f9f96bed74b8b34c3369e4ef81f52e74bd2fa7fc",
+      "shortSha": "f9f96bed",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "packages/content/src/settings/presets.ts",
+        "packages/engine/src/input/InputManager.ts",
+        "packages/gameplay/src/save/SaveSystem.ts",
+        "tests/input-focus.test.ts",
+        "tests/save-migration.test.ts"
+      ],
+      "acceptanceCriteria": [
+        "Persistent remappable keyBindings immediately redirect actions while ignoring old unbound keys and preserving safe Arrow fallbacks",
+        "applyAnalogDeadzone zeroes drift within [-0.16, 0.16] and handles NaN/Infinity safely",
+        "SaveSystem round-trips custom keyBindings, reducedMotion, subtitleScale, speechVolume, campus activities, and shuttle state with v1/v2 migration"
+      ]
+    },
+    {
+      "wave": 1,
+      "id": "R1-Vehicles-Shuttle-Bike",
+      "owner": "R1-Vehicles-Shuttle-Bike",
+      "modules": ["M26", "M30"],
+      "branch": "feat/h12-r1-vehicles-shuttle-bike",
+      "remoteSha": "59f386cf1d0fd2b36f3eb4196d60f96c39d1f0aa",
+      "shortSha": "59f386cf",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "packages/content/src/vehicles/specs.ts",
+        "packages/engine/src/entities/VehicleFactory.ts",
+        "tests/vehicle-specs.test.ts"
+      ],
+      "acceptanceCriteria": [
+        "Open-sided NUST Electric Campus Shuttle rig (4.9 m) with solar canopy, LED signboard, RHD driver bench, and 6 calibrated passenger seat sockets",
+        "Margalla Campus Bicycle spec and visual rig (1.76 m) with basket, bell, rack, and saddle/grip/pedal sockets",
+        "Upgraded automotive PBR clearcoat/ORM materials and strict Zod validation across all vehicle specs"
+      ]
+    },
+    {
+      "wave": 1,
+      "id": "R1-Faculty-Staff-Missions",
+      "owner": "R1-Faculty-Staff-Missions",
+      "modules": ["M22", "M23", "M25", "M32"],
+      "branch": "feat/h12-r1-faculty-staff-missions",
+      "remoteSha": "8b38cba151064dd11f092515a97f8ed5e97c7162",
+      "shortSha": "8b38cba1",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "packages/content/src/missions/catalog.ts",
+        "packages/content/src/npcs/roster.ts",
+        "packages/gameplay/src/campus/CampusScheduleSystem.ts",
+        "tests/cast-interactions.test.ts",
+        "tests/missions-cast.test.ts",
+        "tests/npc-schedules.test.ts"
+      ],
+      "acceptanceCriteria": [
+        "6 original fictional faculty and campus staff NPCs (Dr. Kamran Siddiqui, Prof. Mehreen Fatima, Nurse Ayesha Rehman, Coach Salman Mir, Ustad Rashid Mahmood, Rashida Bibi) expanding roster to 14 named adults",
+        "All missions, schedules, and cast references use verified public NUST H-12 names with draft_pending_reviewer tags on Roman Urdu lines",
+        "Diverse Pakistani and international exchange students with zero near-spawn clone collisions"
+      ]
+    },
+    {
+      "wave": 1,
+      "id": "R1-World-Art-Foliage",
+      "owner": "R1-World-Art-Foliage",
+      "modules": ["M11", "M15", "M16", "M17", "M18", "M19"],
+      "branch": "feat/h12-r1-world-art-foliage",
+      "remoteSha": "b7399fb10d842b5a84c59710657300c7b5ade038",
+      "shortSha": "b7399fb1",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "apps/web/public/assets/models/polyhaven/**",
+        "apps/web/public/assets/textures/polyhaven/**",
+        "assets-manifests/assets-cc0.json",
+        "packages/engine/src/materials/ProceduralPBR.ts",
+        "packages/engine/src/sky/AtmosphereSystem.ts",
+        "packages/engine/src/world/WorldBuilder.ts"
+      ],
+      "acceptanceCriteria": [
+        "6 Poly Haven CC0 1K glTF photogrammetry street props + 4 additional 1K PBR architectural material sets verified in assets-cc0.json (107 files total, 0 SHA mismatches)",
+        "14 architectural hero landmark facades with crisp 3D fascia signage and verified NUST wayfinding totems",
+        "6 glass-and-steel electric shuttle stop shelters, arched 3x2 alpha-tested botanical leaf-spray trees across 5 Islamabad species, and 360-degree Margalla Hills skyline"
+      ]
+    },
+    {
+      "wave": 1,
+      "id": "R1-Char-Camera-Audio",
+      "owner": "R1-Char-Camera-Audio",
+      "modules": ["M09", "M10", "M21", "M39"],
+      "branch": "feat/h12-r1-char-camera-audio",
+      "remoteSha": "e96d49989010cde19105489261aaf145203dedf6",
+      "shortSha": "e96d4998",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "packages/engine/src/audio/SpatialAudioEngine.ts",
+        "packages/engine/src/camera/CameraController.ts",
+        "packages/engine/src/entities/PlayerAvatar.ts",
+        "packages/engine/src/entities/RiggedCharacter.ts",
+        "tests/camera-audio.test.ts",
+        "tests/character-animation.test.ts"
+      ],
+      "acceptanceCriteria": [
+        "Smooth PBR cloth shading, bicycle pedaling and electric shuttle passenger poses on rigged humanoids",
+        "Anti-clip camera obstacle raycast with asymmetric spring-damped recovery and shuttle passenger view",
+        "Electric shuttle motor whir, two-tone stop arrival chime, bicycle whir/bell, and speechVolume mixer channel"
+      ]
+    },
+    {
+      "wave": 1,
+      "id": "R1-Integration",
+      "owner": "Lead-Integrator",
+      "modules": ["M32", "M34", "M35", "M43"],
+      "branch": "feat/h12-campus-realism-rebuild",
+      "remoteSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "shortSha": "9d9d8784",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
+      "writablePaths": [
+        "assets-manifests/world-tiles.json",
+        "packages/content/src/index.ts",
+        "packages/content/src/missions/catalog.ts",
+        "packages/content/src/npcs/roster.ts",
+        "packages/engine/src/arena/ActionArenaSystem.ts",
+        "packages/engine/src/index.ts",
+        "packages/gameplay/src/campus/DistrictPolicy.ts",
+        "packages/gameplay/src/index.ts",
+        "tests/cast-interactions.test.ts",
+        "tests/missions-cast.test.ts",
+        "tests/npc-schedules.test.ts"
+      ],
+      "acceptanceCriteria": [
+        "All 8 Wave 1 specialist branches cleanly merged into feat/h12-campus-realism-rebuild",
+        "Barrel exports, world-tiles manifest, and disconnected arcade coordinates synchronized across gameplay/content/engine",
+        "25/25 Vitest files (265/265 tests) PASS on 9d9d8784"
+      ]
+    },
+    {
+      "wave": 2,
+      "id": "R2-Development-Docs-Ledger",
+      "owner": "R2-Development-Docs-Ledger",
+      "modules": ["M41", "M50"],
+      "branch": "feat/h12-r2-dev-docs-ledger",
+      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteSha": null,
+      "shortSha": null,
+      "remoteVerified": false,
+      "status": "IN_PROGRESS",
+      "writablePaths": [
+        "docs/development/SOURCES.md",
+        "docs/development/ASSETS.json",
+        "docs/development/BUGS.md",
+        "docs/development/TASKS.json",
+        "docs/development/STATUS.md"
+      ],
+      "acceptanceCriteria": [
+        "Create persistent SOURCES.md, ASSETS.json, BUGS.md, TASKS.json, and STATUS.md with zero fabricated hashes or SHAs",
+        "Validate ASSETS.json and TASKS.json with python3 -m json.tool",
+        "Commit ONLY owned files and push to origin/feat/h12-r2-dev-docs-ledger"
+      ]
+    },
+    {
+      "wave": 2,
+      "id": "R2-Physics-Shuttle-NPC-Systems",
+      "owner": "R2-Physics-Shuttle-NPC-Systems",
+      "modules": ["M05", "M08", "M24", "M27", "M29", "M30"],
+      "branch": "feat/h12-r2-physics-npc-systems",
+      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteSha": null,
+      "shortSha": null,
+      "remoteVerified": false,
+      "status": "IN_PROGRESS",
+      "writablePaths": [
+        "packages/engine/src/physics/PhysicsWorld.ts",
+        "packages/engine/src/entities/NpcAndTrafficSystem.ts"
+      ],
+      "acceptanceCriteria": [
+        "Wire live electric campus shuttle fleet, boarding/alighting NPCs, and bicycle physics in PhysicsWorld and NpcAndTrafficSystem",
+        "Preserve 60 Hz deterministic physics, zero arrival-bay driveway intrusion, and 12-stage NPC renderability invariants"
+      ]
+    },
+    {
+      "wave": 2,
+      "id": "R2-Map-HUD-Accessibility-UI",
+      "owner": "R2-Map-HUD-Accessibility-UI",
+      "modules": ["M13", "M28", "M31", "M37", "M38"],
+      "branch": "t3/map-hud-accessibility-ui",
+      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteSha": null,
+      "shortSha": null,
+      "remoteVerified": false,
+      "status": "IN_PROGRESS",
+      "writablePaths": [
+        "packages/ui/src/Minimap.tsx",
+        "packages/ui/src/GameHud.tsx",
+        "packages/ui/src/PauseDrawer.tsx"
+      ],
+      "acceptanceCriteria": [
+        "Expose verified 20-landmark search with NS ambiguity handling and OSM attribution in Minimap",
+        "Surface live electric shuttle ETA/stop-request HUD, campus activity prompts, remappable keybindings, and accessibility sliders in GameHud and PauseDrawer"
+      ]
+    },
+    {
+      "wave": 2,
+      "id": "R2-Engine-Integration-QA-Review",
+      "owner": "Lead-Integrator",
+      "modules": ["M44", "M45", "M46"],
+      "branch": "feat/h12-campus-realism-rebuild",
+      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteSha": null,
+      "shortSha": null,
+      "remoteVerified": false,
+      "status": "OPEN",
+      "writablePaths": [
+        "packages/engine/src/H12Engine.ts",
+        "apps/web/**",
+        "tests/e2e/**"
+      ],
+      "acceptanceCriteria": [
+        "Integrate all Wave 2 branches into feat/h12-campus-realism-rebuild and wire H12Engine runtime orchestration",
+        "Pass pnpm typecheck, pnpm lint, pnpm test, pnpm test:gis, pnpm build, and real-browser Brave WebGPU Playwright QA with 0 console/HTTP/page errors",
+        "Pass independent cross-model code review and GitHub Actions CI before merging into main"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "M01",
+      "title": "Runtime Boot, Build Identity, Single-Flight Launch & GPU Context Recovery",
+      "wave": 0,
+      "owner": "baseline-recovery",
+      "branch": "main",
+      "remoteSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "writablePaths": ["apps/web/src/components/PlayExperience.tsx", "packages/engine/src/H12Engine.ts", "packages/engine/src/renderer/RendererFactory.ts"],
+      "acceptanceCriteria": ["Single-flight launch lock with 25 s watchdog, categorized error/retry UI, buildSha identity, and WebGL/WebGPU context-loss recovery"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M02",
+      "title": "Fixed-Step 60 Hz Simulation Clock, ECS World & Post-Step Snapshots",
+      "wave": 0,
+      "owner": "baseline-core",
+      "branch": "main",
+      "remoteSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "writablePaths": ["packages/gameplay/src/core/FixedStepClock.ts", "packages/gameplay/src/core/EcsWorld.ts", "tests/gameplay.test.ts"],
+      "acceptanceCriteria": ["Pure TypeScript 60 Hz FixedStepClock with clamped catch-up and deterministic ECS ordering"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M03",
+      "title": "Asset Loader, Binary GLB/HTML-Fallback Validation & Focal Readiness Barrier",
+      "wave": 0,
+      "owner": "baseline-recovery",
+      "branch": "main",
+      "remoteSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "writablePaths": ["packages/engine/src/assets/AssetLoader.ts", "packages/engine/src/entities/RiggedCharacter.ts", "tests/asset-readiness.test.ts"],
+      "acceptanceCriteria": ["Binary glTF header validation, HTML-as-GLB rejection, locked-stream-safe timeout cancel + retry, blocking empty-world entry"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M04",
+      "title": "Input Focus Recovery, Persistent Keybinding Remapping & Gamepad Deadzone",
+      "wave": 1,
+      "owner": "R1-Input-Save-Remap",
+      "branch": "feat/h12-r1-input-save-remap",
+      "remoteSha": "f9f96bed74b8b34c3369e4ef81f52e74bd2fa7fc",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/engine/src/input/InputManager.ts", "packages/content/src/settings/presets.ts", "tests/input-focus.test.ts"],
+      "acceptanceCriteria": ["Remappable keyBindings immediately redirect actions, applyAnalogDeadzone zeroes [-0.16, 0.16], and blur/focus clears stuck keys"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M05",
+      "title": "Authoritative Occupancy State Machine (On-Foot, Driver, Motorcycle, Bicycle, Shuttle Passenger)",
+      "wave": 1,
+      "owner": "R1-Shuttle-Sim",
+      "branch": "feat/h12-r1-shuttle-sim",
+      "remoteSha": "8950ff03681119080d9b6dac786ba934527259bd",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/occupancy/OccupancyStateMachine.ts", "tests/occupancy.test.ts", "tests/shuttle-sim.test.ts"],
+      "acceptanceCriteria": ["Atomic transitions with seat reservations, shuttle_passenger mode, safe capsule exit, and unified forceRecoverToOnFoot"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M06",
+      "title": "Rapier3D 128x128 Heightfield, Building Colliders & Kinematic Pedestrian Locomotion",
+      "wave": 0,
+      "owner": "baseline-physics",
+      "branch": "main",
+      "remoteSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "writablePaths": ["packages/engine/src/physics/PhysicsWorld.ts", "tests/physics-regression.test.ts"],
+      "acceptanceCriteria": ["Zero X/Z heightfield transpose, grounded capsule walk/sprint/jump/crouch, and convex building collision"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M07",
+      "title": "Motorcycle Two-Wheel Raycast Contact, Curbs, Ramps, CCD & 20 s Freeze Telemetry",
+      "wave": 0,
+      "owner": "baseline-corrective",
+      "branch": "main",
+      "remoteSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "writablePaths": ["packages/engine/src/physics/PhysicsWorld.ts", "packages/engine/src/physics/VehicleTelemetry.ts", "tests/motorcycle.test.ts"],
+      "acceptanceCriteria": ["15/15 motorcycle physics tests PASS, brake-to-reverse gate, wall-escape steering, and freeze detector verified"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M08",
+      "title": "Four-Wheel, Shuttle & Bicycle Vehicle Physics Integration + Weather Grip Modifiers",
+      "wave": 2,
+      "owner": "R2-Physics-Shuttle-NPC-Systems",
+      "branch": "feat/h12-r2-physics-npc-systems",
+      "remoteSha": null,
+      "writablePaths": ["packages/engine/src/physics/PhysicsWorld.ts", "packages/gameplay/src/campus/DistrictPolicy.ts"],
+      "acceptanceCriteria": ["4-wheel sedan/hatch/SUV physics verified on main; Wave 2 integrates electric shuttle and bicycle handling with bounded weather grip modifiers"],
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "M09",
+      "title": "Seated Rider 3D Sockets & Clamped 2-Bone IK (Car, Motorcycle, Bicycle, Shuttle Passenger)",
+      "wave": 1,
+      "owner": "R1-Char-Camera-Audio",
+      "branch": "feat/h12-r1-char-camera-audio",
+      "remoteSha": "e96d49989010cde19105489261aaf145203dedf6",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/engine/src/entities/RiggedCharacter.ts", "packages/engine/src/entities/PlayerAvatar.ts", "tests/rider-contract.test.ts", "tests/character-animation.test.ts"],
+      "acceptanceCriteria": ["Saddle/grip/footpeg IK error <= 0.05 m across motorcycles, cars, bicycle, and shuttle seats; pose tagged provisional_procedural_ik"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M10",
+      "title": "Anti-Clip Spring Camera Recovery, 1st/3rd Person, Vehicle Chase & Shuttle Passenger View",
+      "wave": 1,
+      "owner": "R1-Char-Camera-Audio",
+      "branch": "feat/h12-r1-char-camera-audio",
+      "remoteSha": "e96d49989010cde19105489261aaf145203dedf6",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/engine/src/camera/CameraController.ts", "tests/camera-audio.test.ts"],
+      "acceptanceCriteria": ["Obstacle raycast anti-clip with asymmetric spring recovery, collar-free 1st-person eye view, and shuttle passenger camera mode"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M11",
+      "title": "Finite Sector H-12 Campus Perimeter Polygon [-520..520], Soft Warning Band, Horizon & Minimap Transform",
+      "wave": 1,
+      "owner": "R1-Verified-Landmarks",
+      "branch": "feat/h12-r1-verified-landmarks",
+      "remoteSha": "8a398fbb52d80f61d59d0c17b45d8d0fe6dab851",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/content/src/world/landmarks.ts", "packages/engine/src/world/WorldBuilder.ts", "tests/landmarks-map.test.ts"],
+      "acceptanceCriteria": ["12-vertex convex campus polygon, 36 m warning band + safe interior returnPoint, [0..1] minimap projection round-trip, and 360-degree Margalla skyline"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M12",
+      "title": "Verified 20-Landmark Public NUST H-12 Catalog, OSM Privacy Filter & NS Ambiguity Guard",
+      "wave": 1,
+      "owner": "R1-Verified-Landmarks",
+      "branch": "feat/h12-r1-verified-landmarks",
+      "remoteSha": "8a398fbb52d80f61d59d0c17b45d8d0fe6dab851",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/content/src/world/landmarks.ts", "packages/content/src/world/h12-world.json", "tools/gis/build_world.py", "tests/landmarks-map.test.ts"],
+      "acceptanceCriteria": ["20 verified public NUST H-12 landmarks with official nust.edu.pk URLs, explicit NS ambiguity refusal, and 35 private OSM ways stripped"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M13",
+      "title": "Interactive Minimap & Campus Map Verified Landmark Search, Ambiguity Prompt & Waypoints",
+      "wave": 2,
+      "owner": "R2-Map-HUD-Accessibility-UI",
+      "branch": "t3/map-hud-accessibility-ui",
+      "remoteSha": null,
+      "writablePaths": ["packages/ui/src/Minimap.tsx"],
+      "acceptanceCriteria": ["UI landmark search backed by resolveLandmarkQuery showing disambiguation candidates for NS/Concordia and mandatory OSM attribution"],
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "M14",
+      "title": "Deterministic Spatial Chunk Streamer (128 m Tiles, Near-Field Residency, Stale Cancel & Mission Pinning)",
+      "wave": 1,
+      "owner": "R1-Verified-Landmarks",
+      "branch": "feat/h12-r1-verified-landmarks",
+      "remoteSha": "8a398fbb52d80f61d59d0c17b45d8d0fe6dab851",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/content/src/world/ChunkStreamer.ts", "tests/landmarks-map.test.ts"],
+      "acceptanceCriteria": ["Radius <= 1 chunks stay resident, rapid player jumps cancel stale queued/loading tiles, and pinnedEntityIds survive chunk unload"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M15",
+      "title": "Architectural Hero Facades (14 Verified NUST Landmarks), 3D Fascia Signage & Wayfinding Totems",
+      "wave": 1,
+      "owner": "R1-World-Art-Foliage",
+      "branch": "feat/h12-r1-world-art-foliage",
+      "remoteSha": "b7399fb10d842b5a84c59710657300c7b5ade038",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/engine/src/world/WorldBuilder.ts", "packages/engine/src/materials/ProceduralPBR.ts"],
+      "acceptanceCriteria": ["14 verified NUST hero landmark facades with brise-soleil louvers, recessed glazing, crisp readable 3D fascia signage, and unclipped wayfinding totems"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M16",
+      "title": "Poly Haven CC0 1K Photogrammetry Street Props & 6 Glass-and-Steel Electric Shuttle Shelters",
+      "wave": 1,
+      "owner": "R1-World-Art-Foliage",
+      "branch": "feat/h12-r1-world-art-foliage",
+      "remoteSha": "b7399fb10d842b5a84c59710657300c7b5ade038",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["apps/web/public/assets/models/polyhaven/**", "assets-manifests/assets-cc0.json", "packages/engine/src/world/WorldBuilder.ts"],
+      "acceptanceCriteria": ["6 Poly Haven 1K glTF props (CoffeeCart_01, outdoor_table_chair_set_01, painted_wooden_bench, planter_box_01, standing_chalkboard_01, street_lamp_01) and 6 shuttle stop shelters instanced with verified SHA-256 checksums"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M17",
+      "title": "Poly Haven 1K PBR Material Sets (10 Sets), 1K HDRI PMREM IBL Skies & Monsoon/Time-of-Day Atmosphere",
+      "wave": 1,
+      "owner": "R1-World-Art-Foliage",
+      "branch": "feat/h12-r1-world-art-foliage",
+      "remoteSha": "b7399fb10d842b5a84c59710657300c7b5ade038",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["apps/web/public/assets/textures/**", "apps/web/public/assets/hdri/**", "packages/engine/src/materials/ProceduralPBR.ts", "packages/engine/src/sky/AtmosphereSystem.ts"],
+      "acceptanceCriteria": ["10 Poly Haven 1K PBR sets (30 textures) + 4 HDRI skies verified on disk, dynamic Noon/Golden/Winter Haze/Monsoon Rain/Night atmosphere"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M18",
+      "title": "Realistic Botanical Alpha-Leaf Foliage (5 Native Islamabad Species) & Perimeter Tree-Line Turnaround",
+      "wave": 1,
+      "owner": "R1-World-Art-Foliage",
+      "branch": "feat/h12-r1-world-art-foliage",
+      "remoteSha": "b7399fb10d842b5a84c59710657300c7b5ade038",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/engine/src/world/WorldBuilder.ts", "packages/engine/src/materials/ProceduralPBR.ts"],
+      "acceptanceCriteria": ["Arched 3x2 alpha-tested botanical leaf-spray frond cards with bent canopy vertex normals across Chir Pine, Eucalyptus, Amaltas, Kachnar, and Olive plus alpha-tested shrubs"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M19",
+      "title": "Arrival Plaza Travertine Apron, Road Ribbons, Curbs, Crosswalks & Clear Sightline Corridor",
+      "wave": 1,
+      "owner": "R1-World-Art-Foliage",
+      "branch": "feat/h12-r1-world-art-foliage",
+      "remoteSha": "b7399fb10d842b5a84c59710657300c7b5ade038",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/engine/src/world/WorldBuilder.ts"],
+      "acceptanceCriteria": ["Terrain-conforming Arrival Plaza paver deck + stone apron curbs, cleared Bilal Qureshi walkway corridor, grounded low-opacity mission beacon"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M20",
+      "title": "WebGPU / WebGL2 Dual-Backend Renderer Factory, Per-Frame Draw-Call Counter & Shadow Tuning",
+      "wave": 0,
+      "owner": "baseline-rendering",
+      "branch": "main",
+      "remoteSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "writablePaths": ["packages/engine/src/renderer/RendererFactory.ts"],
+      "acceptanceCriteria": ["WebGPURenderer active on Apple M1 Metal with WebGL2 fallback and accurate per-frame wgpu.info.render.drawCalls telemetry"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M21",
+      "title": "Smooth PBR Cloth Shading, Contemporary Pakistani Wardrobe Presets & Bone-Socket Accessories",
+      "wave": 1,
+      "owner": "R1-Char-Camera-Audio",
+      "branch": "feat/h12-r1-char-camera-audio",
+      "remoteSha": "e96d49989010cde19105489261aaf145203dedf6",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/engine/src/entities/RiggedCharacter.ts", "packages/content/src/settings/presets.ts", "tests/character-wardrobe.test.ts", "tests/character-animation.test.ts"],
+      "acceptanceCriteria": ["Smooth matte PBR fabric shading, 10 Pakistani adult outfits, helmet/backpack/waistcoat/dupatta/sketchbook sockets; commercial photorealism gate remains OPEN"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M22",
+      "title": "Diverse Campus Student Population (Pakistani & International Exchange Students, Anti-Clone Diversity)",
+      "wave": 1,
+      "owner": "R1-Faculty-Staff-Missions",
+      "branch": "feat/h12-r1-faculty-staff-missions",
+      "remoteSha": "8b38cba151064dd11f092515a97f8ed5e97c7162",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/campus/CampusScheduleSystem.ts", "tests/npc-schedules.test.ts"],
+      "acceptanceCriteria": ["Focal 8 opening-plaza students have distinct modelKeys, outfits, and non-identical heights; diverse Pakistani and international exchange students"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M23",
+      "title": "14 Named Campus Adults (8 Story Cast + 6 Faculty, Nurse, Coach, Shuttle Operator & Dining Staff)",
+      "wave": 1,
+      "owner": "R1-Faculty-Staff-Missions",
+      "branch": "feat/h12-r1-faculty-staff-missions",
+      "remoteSha": "8b38cba151064dd11f092515a97f8ed5e97c7162",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/content/src/npcs/roster.ts", "tests/cast-interactions.test.ts", "tests/missions-cast.test.ts"],
+      "acceptanceCriteria": ["All 14 original fictional adults have clear non-overlapping exterior spawns, branching dialogue, verified NUST directions, and draft_pending_reviewer Urdu tags"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M24",
+      "title": "12-Stage NPC Renderability Pipeline, Population Director & Wave 2 Shuttle/NPC Live Spawning",
+      "wave": 2,
+      "owner": "R2-Physics-Shuttle-NPC-Systems",
+      "branch": "feat/h12-r2-physics-npc-systems",
+      "remoteSha": null,
+      "writablePaths": ["packages/engine/src/entities/NpcAndTrafficSystem.ts", "packages/engine/src/entities/PopulationDirector.ts"],
+      "acceptanceCriteria": ["Preserve 12-stage PopulationPipelineReport & conversation protection from main while wiring live faculty/staff and shuttle boarding NPCs"],
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "M25",
+      "title": "6-Window Simulation-Time Daily Student Schedules, Rain Shelter Routines & Verified NUST Venues",
+      "wave": 1,
+      "owner": "R1-Faculty-Staff-Missions",
+      "branch": "feat/h12-r1-faculty-staff-missions",
+      "remoteSha": "8b38cba151064dd11f092515a97f8ed5e97c7162",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/campus/CampusScheduleSystem.ts", "tests/npc-schedules.test.ts"],
+      "acceptanceCriteria": ["24-student daily schedule synchronized to engine clock (17.1 Golden Hour), zero frame-1 exodus, rain shelter routines, verified NUST venue labels"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M26",
+      "title": "Campus Vehicle Fleet Rigs (Electric Shuttle, Bicycle, Touring/125cc Motorcycles, Upgraded PBR Cars)",
+      "wave": 1,
+      "owner": "R1-Vehicles-Shuttle-Bike",
+      "branch": "feat/h12-r1-vehicles-shuttle-bike",
+      "remoteSha": "59f386cf1d0fd2b36f3eb4196d60f96c39d1f0aa",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/content/src/vehicles/specs.ts", "packages/engine/src/entities/VehicleFactory.ts", "tests/vehicle-specs.test.ts", "tests/vehicle-sockets.test.ts"],
+      "acceptanceCriteria": ["Strict Zod specs and live 3D visual rigs for all playable & ambient vehicles including ELECTRIC_SHUTTLE_SPEC and CAMPUS_BICYCLE_SPEC"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M27",
+      "title": "Electric Campus Shuttle Loop Geometry, 6 Stops, FIFO Queues, Boarding & Passenger Occupancy",
+      "wave": 1,
+      "owner": "R1-Shuttle-Sim",
+      "branch": "feat/h12-r1-shuttle-sim",
+      "remoteSha": "8950ff03681119080d9b6dac786ba934527259bd",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/shuttle/CampusShuttleSystem.ts", "packages/gameplay/src/shuttle/types.ts", "tests/shuttle-sim.test.ts"],
+      "acceptanceCriteria": ["Closed left-hand loop connecting 6 verified stops, atomic 6-seat capacity clamping, FIFO boarding/alighting; live 3D shuttle spawning wired in Wave 2"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M28",
+      "title": "Electric Shuttle Live Service HUD Snapshot, Real-Motion ETA & Obstacle Deadlock Recovery",
+      "wave": 1,
+      "owner": "R1-Shuttle-Sim",
+      "branch": "feat/h12-r1-shuttle-sim",
+      "remoteSha": "8950ff03681119080d9b6dac786ba934527259bd",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/shuttle/CampusShuttleSystem.ts", "tests/shuttle-sim.test.ts"],
+      "acceptanceCriteria": ["Deterministic live real-motion ETA and bounded obstacle blocking recovery verified in Vitest; HUD presentation wired in Wave 2"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M29",
+      "title": "Left-Hand Road-Graph Traffic Simulation, Pedestrian Crossing Yield, Queues & Shuttle Coordination",
+      "wave": 2,
+      "owner": "R2-Physics-Shuttle-NPC-Systems",
+      "branch": "feat/h12-r2-physics-npc-systems",
+      "remoteSha": null,
+      "writablePaths": ["packages/gameplay/src/traffic/**", "packages/engine/src/entities/NpcAndTrafficSystem.ts", "tests/traffic-sim.test.ts"],
+      "acceptanceCriteria": ["16/16 traffic simulation tests PASS on main; Wave 2 coordinates autonomous traffic with live electric shuttles while keeping arrival bay clear"],
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "M30",
+      "title": "Campus Bicycle Physics, Pedaling Locomotion Pose & Central Library Rack Spawning",
+      "wave": 2,
+      "owner": "R2-Physics-Shuttle-NPC-Systems",
+      "branch": "feat/h12-r2-physics-npc-systems",
+      "remoteSha": null,
+      "writablePaths": ["packages/engine/src/physics/PhysicsWorld.ts", "packages/engine/src/entities/VehicleFactory.ts"],
+      "acceptanceCriteria": ["CAMPUS_BICYCLE_SPEC rig (59f386cf) and pedaling pose (e96d4998) verified in Wave 1; Wave 2 wires live bicycle physics and mounting in PhysicsWorld/H12Engine"],
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "M31",
+      "title": "Playable Peaceful Campus Activities (SEECS Lecture, Library Study, Sports Sprint, Club Noticeboard)",
+      "wave": 1,
+      "owner": "R1-Activities-Isolation",
+      "branch": "feat/h12-r1-activities-isolation",
+      "remoteSha": "f9cd39528dedf6a9050711a37c9ee3cce9ae605b",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/activities/CampusActivitiesSystem.ts", "tests/campus-activities.test.ts"],
+      "acceptanceCriteria": ["4 landmark-anchored peaceful campus activities with choice prompts, timed checkpoints, and badges verified in Vitest; Wave 2 HUD/engine wiring in progress"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M32",
+      "title": "Six Original Campus Story Missions (M01..M06) with Verified NUST Landmarks & World Consequences",
+      "wave": 1,
+      "owner": "R1-Faculty-Staff-Missions",
+      "branch": "feat/h12-r1-faculty-staff-missions",
+      "remoteSha": "8b38cba151064dd11f092515a97f8ed5e97c7162",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/content/src/missions/catalog.ts", "packages/gameplay/src/missions/MissionManager.ts", "tests/missions-cast.test.ts"],
+      "acceptanceCriteria": ["All 6 missions pass offer/decline, swept checkpoints, camera photo validation, fail/retry, M06 prerequisite gating, and verified NUST landmark naming"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M33",
+      "title": "Naveed's Chai & Courtyard Canteen Economy, Campus Credits, Wardrobe Unlocks & Photo Mode",
+      "wave": 0,
+      "owner": "baseline-gameplay",
+      "branch": "main",
+      "remoteSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "writablePaths": ["packages/gameplay/src/campus/FoodStallEconomy.ts", "packages/gameplay/src/economy/PlayerProgression.ts", "tests/npc-schedules.test.ts"],
+      "acceptanceCriteria": ["Deterministic food stall purchase/buff loop, credit ledger, wardrobe unlock state, and PNG photo capture verified"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M34",
+      "title": "Disconnected Fictional Arcade District Isolation (Margalla Proving Grounds at [4860..5040])",
+      "wave": 1,
+      "owner": "R1-Activities-Isolation",
+      "branch": "feat/h12-r1-activities-isolation",
+      "remoteSha": "f9cd39528dedf6a9050711a37c9ee3cce9ae605b",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/arena/ActionArenaState.ts", "packages/engine/src/arena/ActionArenaSystem.ts", "tests/vitals-arena.test.ts"],
+      "acceptanceCriteria": ["Complete coordinate disjointness (>4,400 m) from [-520..520] campus bounds, strict peaceful campus core, instant combat clear on exit"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M35",
+      "title": "District Streaming Readiness Guard & Peaceful-Core Zone Policy",
+      "wave": 1,
+      "owner": "Lead-Integrator",
+      "branch": "feat/h12-campus-realism-rebuild",
+      "remoteSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/campus/DistrictPolicy.ts", "tests/npc-schedules.test.ts"],
+      "acceptanceCriteria": ["DistrictStreamingGuard holds vehicles before unloaded boundaries and syncs action_arena policy strictly to ACTION_ARENA_BOUNDS [4860..5040]"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M36",
+      "title": "Idempotent Activity & Mission Reward Ledger Reconciliation, Safe Cancel & Replay Protection",
+      "wave": 1,
+      "owner": "R1-Activities-Isolation",
+      "branch": "feat/h12-r1-activities-isolation",
+      "remoteSha": "f9cd39528dedf6a9050711a37c9ee3cce9ae605b",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/activities/CampusActivitiesSystem.ts", "tests/campus-activities.test.ts"],
+      "acceptanceCriteria": ["Replaying completed activities grants 0 duplicate credits across reload; cancelActiveActivity preserves prior rewards"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M37",
+      "title": "Keyboard-First Game HUD, Dialogue Overlays, Shuttle ETA Panel, Activity Prompts & PauseDrawer",
+      "wave": 2,
+      "owner": "R2-Map-HUD-Accessibility-UI",
+      "branch": "t3/map-hud-accessibility-ui",
+      "remoteSha": null,
+      "writablePaths": ["packages/ui/src/GameHud.tsx", "packages/ui/src/PauseDrawer.tsx", "tests/audio-hud-ux.test.ts"],
+      "acceptanceCriteria": ["Capture-phase modal Escape isolation preserved while adding live shuttle service ETA/stop-request HUD and campus activity interaction UI"],
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "M38",
+      "title": "Accessibility Controls (reducedMotion, highContrastHud, subtitleScale, invertY & Keybinding Editor UI)",
+      "wave": 2,
+      "owner": "R2-Map-HUD-Accessibility-UI",
+      "branch": "t3/map-hud-accessibility-ui",
+      "remoteSha": null,
+      "writablePaths": ["packages/ui/src/PauseDrawer.tsx", "packages/content/src/settings/presets.ts"],
+      "acceptanceCriteria": ["Data/save fields verified in Wave 1 (f9f96bed); Wave 2 exposes full interactive keybinding remapping and accessibility sliders in PauseDrawer"],
+      "status": "IN_PROGRESS"
+    },
+    {
+      "id": "M39",
+      "title": "Layered Spatial Web Audio (Electric Shuttle Whir/Chime, Bicycle, Motorcycles, Footsteps & speechVolume)",
+      "wave": 1,
+      "owner": "R1-Char-Camera-Audio",
+      "branch": "feat/h12-r1-char-camera-audio",
+      "remoteSha": "e96d49989010cde19105489261aaf145203dedf6",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/engine/src/audio/SpatialAudioEngine.ts", "tests/camera-audio.test.ts", "tests/audio-hud-ux.test.ts"],
+      "acceptanceCriteria": ["Electric shuttle motor pitch & two-tone arrival chime, bicycle whir/bell, speechVolume channel, and autoplay/pause lifecycle verified"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M40",
+      "title": "IndexedDB Save/Load Persistence, Schema v1->v2 Migration, Checksum Guard & Full Wave 1 State Round-Trip",
+      "wave": 1,
+      "owner": "R1-Input-Save-Remap",
+      "branch": "feat/h12-r1-input-save-remap",
+      "remoteSha": "f9f96bed74b8b34c3369e4ef81f52e74bd2fa7fc",
+      "integratedInSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["packages/gameplay/src/save/SaveSystem.ts", "tests/save-migration.test.ts"],
+      "acceptanceCriteria": ["FNV-1a checksum & 512 KiB guard, __pre_migration_backup preservation, round-trip persistence for keyBindings, accessibility, speechVolume, activities, and shuttle"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M41",
+      "title": "Authoritative Sources Catalog, SHA-Verified Asset Provenance Register & Honest Art Gate Disclosure",
+      "wave": 2,
+      "owner": "R2-Development-Docs-Ledger",
+      "branch": "feat/h12-r2-dev-docs-ledger",
+      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteSha": null,
+      "writablePaths": ["docs/development/SOURCES.md", "docs/development/ASSETS.json"],
+      "acceptanceCriteria": ["All official NUST URLs, OSM contract, 20-landmark table, 107 SHA-verified CC0 assets, authored procedural entries, and final_photorealistic_human_art_gate: OPEN recorded accurately"],
+      "status": "IN_PROGRESS",
+      "notes": "Authored on feat/h12-r2-dev-docs-ledger; transitions to PUSH_VERIFIED upon remote push verification and lead integration."
+    },
+    {
+      "id": "M42",
+      "title": "Privacy/Safety Boundary Enforcement & Native Urdu Linguistic Review Gate",
+      "wave": 2,
+      "owner": "R2-Development-Docs-Ledger",
+      "branch": "feat/h12-r2-dev-docs-ledger",
+      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteSha": null,
+      "writablePaths": ["docs/development/SOURCES.md", "docs/development/BUGS.md"],
+      "acceptanceCriteria": ["OSM privacy blocklist verified (35 ways stripped, 0 hostels/residences/security gates/real people); native Urdu reviewer signoff on draft_pending_reviewer lines remains OPEN"],
+      "status": "OPEN"
+    },
+    {
+      "id": "M43",
+      "title": "Deterministic Pure-TypeScript Gameplay, Content & GIS Unit/Integration Test Suite",
+      "wave": 1,
+      "owner": "Lead-Integrator",
+      "branch": "feat/h12-campus-realism-rebuild",
+      "remoteSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "writablePaths": ["tests/*.test.ts", "tools/gis/test_gis.py"],
+      "acceptanceCriteria": ["25/25 Vitest test files (265/265 tests) PASS with zero Three.js/DOM imports in packages/gameplay; 3/3 non-raw GIS tests PASS (5/5 with local raw OSM XML)"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "M44",
+      "title": "Real-Browser WebGPU Playwright End-to-End QA & Visual Regression Suite (Post-Wave-2)",
+      "wave": 2,
+      "owner": "Lead-Integrator",
+      "branch": "feat/h12-campus-realism-rebuild",
+      "remoteSha": null,
+      "writablePaths": ["tests/e2e/verify-normal-startup.mjs", "tests/e2e/verify-motorcycle-p0.mjs", "tests/e2e/verify-p1-p2-overhaul.mjs", "tests/e2e/verify-rebuild.mjs"],
+      "acceptanceCriteria": ["All real-browser Brave WebGPU Playwright suites pass on integrated Wave 2 production build with 0 console, HTTP, and page errors"],
+      "status": "OPEN",
+      "notes": "Baseline suites passed on origin/main (cc5c3ae, CI 49131460887); post-Wave-2 integrated Playwright QA remains OPEN until Wave 2 merges."
+    },
+    {
+      "id": "M45",
+      "title": "Bounded Performance Telemetry, Frame Percentiles (p50/p95/p99) & Draw-Call/Memory Hygiene",
+      "wave": 2,
+      "owner": "Lead-Integrator",
+      "branch": "feat/h12-campus-realism-rebuild",
+      "remoteSha": null,
+      "writablePaths": ["packages/engine/src/perf/PerformanceMonitor.ts", "tests/perf-budget.test.ts"],
+      "acceptanceCriteria": ["7/7 perf-budget unit tests PASS; post-Wave-2 integrated Low 720p (>=30 FPS) and High 1080p (~60 FPS) WebGPU profiling pass"],
+      "status": "OPEN"
+    },
+    {
+      "id": "M46",
+      "title": "Wave 2 Integration, Cross-Model Independent Code Review & GitHub Actions CI Validation",
+      "wave": 2,
+      "owner": "Lead-Integrator",
+      "branch": "feat/h12-campus-realism-rebuild",
+      "remoteSha": null,
+      "writablePaths": ["packages/engine/src/H12Engine.ts", "apps/web/**", ".github/workflows/ci.yml"],
+      "acceptanceCriteria": ["Merge all Wave 2 branches, pass typecheck/lint/test/build, earn independent cross-model APPROVE, and achieve green CI on origin/main"],
+      "status": "OPEN"
+    },
+    {
+      "id": "M47",
+      "title": "4,000-Row Generated Parameterized Scenario Matrix Execution",
+      "wave": 3,
+      "owner": "QA-Automation",
+      "branch": null,
+      "remoteSha": null,
+      "writablePaths": [],
+      "acceptanceCriteria": ["Execute all 4,000 parameterized rows via live test adapter with recorded per-row assertions (never claimed from unit subsets)"],
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "M48",
+      "title": "Real-Time 30-Minute Wall-Clock Memory & Frame Stability Soak Test (T051 / A24)",
+      "wave": 3,
+      "owner": "QA-Performance",
+      "branch": null,
+      "remoteSha": null,
+      "writablePaths": [],
+      "acceptanceCriteria": ["Uninterrupted 30-minute real-time browser run confirming bounded JS heap growth, stable p95 frame time, and zero physics/audio/GPU leaks"],
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "M49",
+      "title": "Multi-Browser & Device Compatibility Matrix (Safari WebKit, Firefox Gecko, Mobile WebGL2 — T052)",
+      "wave": 3,
+      "owner": "QA-Compatibility",
+      "branch": null,
+      "remoteSha": null,
+      "writablePaths": [],
+      "acceptanceCriteria": ["Verified launch, controls, audio, save/load, and WebGPU/WebGL2 fallback parity across Safari, Firefox, and low-spec/mobile devices"],
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "M50",
+      "title": "Persistent Engineering Development Docs & Context-Reset Resume Ledger",
+      "wave": 2,
+      "owner": "R2-Development-Docs-Ledger",
+      "branch": "feat/h12-r2-dev-docs-ledger",
+      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
+      "remoteSha": null,
+      "writablePaths": [
+        "docs/development/SOURCES.md",
+        "docs/development/ASSETS.json",
+        "docs/development/BUGS.md",
+        "docs/development/TASKS.json",
+        "docs/development/STATUS.md"
+      ],
+      "acceptanceCriteria": [
+        "All 5 persistent docs/development/* files reflect verified ground-truth git SHAs, SHA-256 checksums, defects, release gates P0..P4, and resume steps",
+        "Valid JSON verified via python3 -m json.tool and branch pushed to origin"
+      ],
+      "status": "IN_PROGRESS",
+      "notes": "Authored on feat/h12-r2-dev-docs-ledger; transitions to PUSH_VERIFIED upon remote push verification and lead integration."
+    }
+  ],
+  "unrunVerificationGates": [
+    {
+      "id": "GATE-MATRIX-4000",
+      "moduleId": "M47",
+      "title": "4,000-row generated parameterized scenario matrix",
+      "status": "NOT_RUN",
+      "policy": "Never claimed verified without live adapter execution and recorded per-row assertions."
+    },
+    {
+      "id": "GATE-SOAK-30MIN",
+      "moduleId": "M48",
+      "title": "Real-time 30-minute wall-clock soak test (T051 / A24)",
+      "status": "NOT_RUN",
+      "policy": "Never extrapolated from shorter Playwright runs or unit tests."
+    },
+    {
+      "id": "GATE-BROWSER-MATRIX",
+      "moduleId": "M49",
+      "title": "Safari WebKit + Firefox Gecko + mobile compatibility matrix (T052)",
+      "status": "NOT_RUN",
+      "policy": "Only macOS Apple M1 Brave 159 Metal WebGPU has been browser-verified to date."
+    }
+  ],
+  "summary": {
+    "totalModules": 50,
+    "statusCounts": {
+      "PUSH_VERIFIED": 34,
+      "IN_PROGRESS": 9,
+      "OPEN": 4,
+      "NOT_RUN": 3
+    },
+    "wave1BranchesPushVerified": 9,
+    "wave2BranchesActive": 3,
+    "vitestPassingOnBaseSha": "265/265 (25 test files)"
+  }
+}
