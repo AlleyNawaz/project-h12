@@ -11,6 +11,7 @@ import {
   PLAYER_GAZE_RANGE_M,
   PLAYER_PERSONAL_SPACING_M,
   RAIN_SHELTER_THRESHOLD,
+  STUDENT_HEIGHT_SCALE_RANGE,
   STUCK_RECOVERY_THRESHOLD_SEC,
   classifyStudentLodTier,
   resolveScheduleWindow,
@@ -100,6 +101,75 @@ describe("CampusScheduleSystem", () => {
     );
     expect(CAFETERIA_SEAT_SPOTS).toHaveLength(6);
     expect(CAMPUS_SPINE_BOUNDS).toEqual({ minX: 160, maxX: 270, minZ: -170, maxZ: 340 });
+  });
+
+  it("uses verified public NUST venue labels and includes diverse Pakistani & international exchange students without nearby clones (M22, M25)", () => {
+    const anchorLabels = CAMPUS_ACTIVITY_ANCHORS.map((a) => a.label);
+    const joinedLabels = anchorLabels.join("\n");
+
+    for (const legacy of [
+      "Knowledge Commons",
+      "Civic Hall",
+      "Concordia Commons",
+      "Concordia Pavilion",
+      "Concordia West",
+      "Athletics Sports Lawn",
+    ]) {
+      expect(joinedLabels).not.toContain(legacy);
+    }
+    for (const label of anchorLabels) {
+      expect(label).not.toContain("\u2014");
+    }
+
+    for (const verifiedLandmark of [
+      "NUST Central Library",
+      "NUST Main Office",
+      "Jinnah Auditorium",
+      "Concordia 1",
+      "Concordia 2",
+      "SEECS",
+      "SADA",
+      "Sports Complex",
+      "NUST Medical Centre",
+    ]) {
+      expect(joinedLabels).toContain(verifiedLandmark);
+    }
+
+    const system = new CampusScheduleSystem({ initialTimeOfDayHours: 17.1 });
+    const agents = system.getAgents();
+
+    const names = new Set(agents.map((a) => a.name));
+    const hometowns = new Set(agents.map((a) => a.hometown));
+    const outfits = new Set(agents.map((a) => a.outfitStyle));
+    const heightScales = new Set(agents.map((a) => a.heightScale));
+    const exchangeStudents = agents.filter((a) => a.isExchangeStudent);
+    const pakistaniStudents = agents.filter((a) => !a.isExchangeStudent);
+
+    expect(names.size).toBe(24);
+    expect(outfits.size).toBe(24);
+    expect(heightScales.size).toBeGreaterThanOrEqual(10);
+    expect(exchangeStudents.length).toBeGreaterThanOrEqual(4);
+    expect(pakistaniStudents.length).toBeGreaterThanOrEqual(16);
+
+    for (const city of ["Lahore", "Karachi", "Quetta", "Gilgit", "Peshawar", "Multan", "Islamabad"]) {
+      expect(hometowns.has(city)).toBe(true);
+    }
+    for (const intlCity of ["Kuala Lumpur", "Nairobi", "Ankara"]) {
+      expect(hometowns.has(intlCity)).toBe(true);
+    }
+
+    for (const agent of agents) {
+      expect(agent.heightScale).toBeGreaterThanOrEqual(STUDENT_HEIGHT_SCALE_RANGE.min);
+      expect(agent.heightScale).toBeLessThanOrEqual(STUDENT_HEIGHT_SCALE_RANGE.max);
+      expect(agent.academicSchool.length).toBeGreaterThanOrEqual(3);
+    }
+
+    // Focal 8 opening-plaza students have completely distinct modelKeys, outfits, and non-identical heights (M22-T04)
+    const focalEight = agents.slice(0, 8);
+    expect(new Set(focalEight.map((a) => a.modelKey)).size).toBe(8);
+    expect(new Set(focalEight.map((a) => a.outfitStyle)).size).toBe(8);
+    expect(new Set(focalEight.map((a) => a.heightScale)).size).toBe(8);
+    expect(focalEight.some((a) => a.isExchangeStudent)).toBe(true);
   });
 
   it("populates the 08:00-09:00 class-change window with >= 12 visible students across >= 4 distinct activities on the focal spine (NP-13)", () => {
