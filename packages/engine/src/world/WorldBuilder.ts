@@ -712,7 +712,7 @@ function buildCurvedFoliageFrond(
   crownCenter: THREE.Vector3,
   crownRadius: number
 ): THREE.BufferGeometry {
-  const segX = 2;
+  const segX = 1;
   const segY = 2;
   const pos: number[] = [];
   const norm: number[] = [];
@@ -2444,7 +2444,18 @@ export function buildH12World(
     }
     let bucket = perTile.get(bucketKey);
     if (!bucket) {
-      bucket = { material, castShadow, receiveShadow, geos: [] };
+      const skipDetailShadow =
+        bucketKey.includes("glass") ||
+        bucketKey.includes("brise_soleil") ||
+        bucketKey.includes("trim") ||
+        bucketKey.includes("parapet") ||
+        bucketKey.includes("step");
+      bucket = {
+        material,
+        castShadow: castShadow && !skipDetailShadow,
+        receiveShadow,
+        geos: [],
+      };
       perTile.set(bucketKey, bucket);
     }
     bucket.geos.push(geo);
@@ -2479,7 +2490,7 @@ export function buildH12World(
       trackGeo(new THREE.BoxGeometry(widthM + 0.22, heightM + 0.2, 0.18)),
       signBackerFrameMat
     );
-    cabinet.castShadow = true;
+    cabinet.castShadow = false;
     cabinet.receiveShadow = true;
     signGroup.add(cabinet);
 
@@ -4537,6 +4548,14 @@ export function buildH12World(
         lastTreeLodFocusZ = focusPos.z;
         lastTreeLodDist = drawDistanceM;
         updateTreeDistanceLod(focusPos.x, focusPos.z, drawDistanceM);
+      }
+
+      // Cull entire campus world root when inside the disconnected Fictional Arcade District (4.4+ km away)
+      const inDisconnectedArcade = Math.hypot(focusPos.x, focusPos.z) > 1600;
+      root.visible = !inDisconnectedArcade;
+      if (inDisconnectedArcade) {
+        for (const light of pooledLampLights) light.visible = false;
+        return 0;
       }
 
       // Tile-level distance streaming & culling

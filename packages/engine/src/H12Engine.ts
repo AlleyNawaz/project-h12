@@ -1369,7 +1369,8 @@ export class H12Engine {
     this.shuttleVisuals.sync(
       viewerInArena ? [] : this.shuttleSim.getShuttles(),
       dt,
-      atm.daylightFactor
+      atm.daylightFactor,
+      focusNowForCull
     );
 
     let focusPos: THREE.Vector3;

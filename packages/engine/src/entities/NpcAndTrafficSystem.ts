@@ -1524,7 +1524,7 @@ export class NpcAndTrafficSystem {
     cloneNormalizedGlb(agent.archetype.url, {
       targetLengthM: agent.archetype.targetLengthM,
       anchorBottom: true,
-      castShadow: true,
+      castShadow: false,
       receiveShadow: true,
     })
       .then((modelWrapper) => {
@@ -2023,9 +2023,9 @@ export class NpcAndTrafficSystem {
       const dz = playerPos.z - story.group.position.z;
       const dist = Math.hypot(dx, dz);
       const storyInArena = isInActionArena(story.group.position.x, story.group.position.z);
-      story.group.visible = storyInArena === playerInArena;
+      story.group.visible = storyInArena === playerInArena && dist < 110;
       story.lodTier = classifyPopulationLodTier(dist, story.lodTier);
-      story.character.setCastShadow(story.group.visible && dist < 28);
+      story.character.setCastShadow(story.group.visible && dist < 24);
 
       const isRenderable = this.isActorVisuallyRenderable(story.character);
       story.ring.visible = isRenderable && dist < STORY_NPC_RING_RANGE_M;
@@ -2364,10 +2364,12 @@ export class NpcAndTrafficSystem {
     const simVehicles = this.trafficSim.getVehicles();
     const simDrivenCount = Math.min(simVehicles.length, visibleCount);
 
+    const playerInArenaTraffic = isInActionArena(playerPos.x, playerPos.z);
     for (let i = 0; i < simDrivenCount; i++) {
       const car = this.traffic[i]!;
       const sv = simVehicles[i]!;
-      car.group.visible = true;
+      const distToCar = Math.hypot(sv.position[0] - playerPos.x, sv.position[1] - playerPos.z);
+      car.group.visible = !playerInArenaTraffic && distToCar < 185;
       car.speed = sv.speedMs;
       car.braking = sv.braking || sv.stopReason !== "none";
       car.yaw = sv.yawRad;
@@ -2426,7 +2428,7 @@ export class NpcAndTrafficSystem {
 
     for (let i = simDrivenCount; i < this.traffic.length; i++) {
       const car = this.traffic[i]!;
-      const visible = i < visibleCount;
+      const visible = !playerInArenaTraffic && i < visibleCount;
       car.group.visible = visible;
       if (!visible) continue;
 

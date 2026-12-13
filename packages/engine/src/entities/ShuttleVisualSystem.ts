@@ -266,7 +266,12 @@ export class ShuttleVisualSystem {
     return entry;
   }
 
-  public sync(shuttles: readonly ShuttleState[], dt: number, daylightFactor = 0.85): void {
+  public sync(
+    shuttles: readonly ShuttleState[],
+    dt: number,
+    daylightFactor = 0.85,
+    viewerPos?: THREE.Vector3
+  ): void {
     if (this.disposed) return;
 
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 1 / 60;
@@ -282,11 +287,17 @@ export class ShuttleVisualSystem {
         entry = this.createShuttleEntry(shuttle);
       }
 
-      entry.visible = true;
-      entry.visual.group.visible = true;
-
       const x = shuttle.position[0];
       const z = shuttle.position[1];
+      const viewerDist = viewerPos ? Math.hypot(x - viewerPos.x, z - viewerPos.z) : 0;
+      const showShuttle = shuttle.playerBoarded || !viewerPos || viewerDist < 240;
+      entry.visible = showShuttle;
+      entry.visual.group.visible = showShuttle;
+      if (!showShuttle) {
+        entry.position.set(x, sampleTerrainHeight(x, z) + SHUTTLE_ROAD_SURFACE_OFFSET_M, z);
+        continue;
+      }
+
       const targetYaw = normalizeAngleRad(shuttle.yawRad);
 
       if (!entry.initialized) {
@@ -372,24 +383,28 @@ export class ShuttleVisualSystem {
       // Refresh shuttle matrices prior to driver IK & seat anchor world queries
       entry.visual.group.updateMatrixWorld(true);
 
-      // Drive seated Shuttle Driver with hands on steering wheel & feet on floor pedals
-      entry.driver.updateMounted(safeDt, {
-        seatId: "driver",
-        pose: "seated_driver",
-        seatAnchor: entry.visual.driverSeatAnchor,
-        leftGripTarget: entry.visual.leftGripTarget,
-        rightGripTarget: entry.visual.rightGripTarget,
-        leftFootpegTarget: entry.visual.leftFootpegTarget,
-        rightFootpegTarget: entry.visual.rightFootpegTarget,
-        steerAngleRad: entry.steerAngleRad,
-        speedMs: shuttle.speedMs,
-        braking: isBraking,
-        throttle: isBraking ? 0 : clamp(shuttle.speedMs / 12, 0, 1),
-        leanRad: 0,
-        torsoForwardLeanRad: ELECTRIC_SHUTTLE_SPEC.seatSocket.torsoForwardLeanRad,
-        openCabin: true,
-        cameraView: "vehicle_chase",
-      });
+      const showOccupants = shuttle.playerBoarded || !viewerPos || viewerDist < 90;
+      entry.driver.root.visible = showOccupants;
+      if (showOccupants) {
+        // Drive seated Shuttle Driver with hands on steering wheel & feet on floor pedals
+        entry.driver.updateMounted(safeDt, {
+          seatId: "driver",
+          pose: "seated_driver",
+          seatAnchor: entry.visual.driverSeatAnchor,
+          leftGripTarget: entry.visual.leftGripTarget,
+          rightGripTarget: entry.visual.rightGripTarget,
+          leftFootpegTarget: entry.visual.leftFootpegTarget,
+          rightFootpegTarget: entry.visual.rightFootpegTarget,
+          steerAngleRad: entry.steerAngleRad,
+          speedMs: shuttle.speedMs,
+          braking: isBraking,
+          throttle: isBraking ? 0 : clamp(shuttle.speedMs / 12, 0, 1),
+          leanRad: 0,
+          torsoForwardLeanRad: ELECTRIC_SHUTTLE_SPEC.seatSocket.torsoForwardLeanRad,
+          openCabin: true,
+          cameraView: "vehicle_chase",
+        });
+      }
 
       // Toggle & animate pooled rigged NPC passengers (leaving player's occupied seat clear)
       for (let seatIndex = 0; seatIndex < entry.passengerPool.length; seatIndex++) {
@@ -398,7 +413,7 @@ export class ShuttleVisualSystem {
         const isPlayerSeat =
           (shuttle.playerBoarded && shuttle.playerSeatIndex === seatIndex) ||
           occupantId === SHUTTLE_PLAYER_ACTOR_ID;
-        const shouldShowNpc = occupantId !== null && !isPlayerSeat;
+        const shouldShowNpc = showOccupants && occupantId !== null && !isPlayerSeat;
 
         slot.character.root.visible = shouldShowNpc;
         if (shouldShowNpc) {
