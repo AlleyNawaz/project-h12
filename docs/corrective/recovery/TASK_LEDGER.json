@@ -153,12 +153,13 @@
       "id": "N14+N16",
       "ownerRole": "lead",
       "branch": "fix/h12-recovery-integration",
-      "pushedSha": null,
+      "pushedSha": "81d7f41526329a047499cf89c0d31b6c2e732960",
       "writablePaths": [
         "packages/engine/src/H12Engine.ts",
         "packages/engine/src/entities/PlayerAvatar.ts",
         "packages/engine/src/index.ts",
         "apps/web/src/components/PlayExperience.tsx",
+        "apps/web/next.config.ts",
         "tests/e2e/verify-normal-startup.mjs",
         "docs/corrective/recovery/**"
       ],
@@ -169,10 +170,10 @@
       "id": "N15",
       "ownerRole": "independent-reviewer",
       "branch": "fix/h12-recovery-integration",
-      "pushedSha": null,
+      "pushedSha": "81d7f41526329a047499cf89c0d31b6c2e732960",
       "writablePaths": [],
       "requirementIds": ["QA-01", "QA-02", "QA-04", "QA-06", "QA-08"],
-      "status": "SPECIFIED"
+      "status": "IN_PROGRESS"
     }
   ]
 }

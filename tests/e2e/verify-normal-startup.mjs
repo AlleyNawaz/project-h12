@@ -136,10 +136,22 @@ async function main() {
 
     assert(t0.hasDiagnostics, "Read-only diagnostics must be available on localhost");
     assert(!t0.hasQaMutators, "Production ordinary /play must NOT expose QA mutators");
-    assert(t0.player?.rigReady && t0.player.meshCount > 0 && t0.player.hasFiniteWorldBounds, `Player rig must be loaded at t=0: ${JSON.stringify(t0.player)}`);
+    assert(
+      Boolean(t0.buildIdentity?.buildSha && t0.buildIdentity.buildSha !== "local-dev"),
+      `Build identity must carry real commit SHA, got ${JSON.stringify(t0.buildIdentity)}`
+    );
+    assert(
+      Boolean(t0.buildIdentity?.assetManifestHash && t0.buildIdentity.assetManifestHash.length >= 8),
+      `Build identity must carry non-empty assetManifestHash, got ${JSON.stringify(t0.buildIdentity)}`
+    );
+    assert(t0.player?.rigReady && t0.player.skinnedMeshCount > 0 && t0.player.hasFiniteWorldBounds, `Player rig must be loaded with SkinnedMesh at t=0: ${JSON.stringify(t0.player)}`);
     assert(t0.pipeline.failedCount === 0, `Zero character GLB failures expected at t=0, got ${t0.pipeline.failedCount}`);
     assert(t0.pipeline.loadedNearby60m >= 10, `High t=0 must have >= 10 loaded nearby adults, got ${t0.pipeline.loadedNearby60m}`);
     assert(t0.pipeline.inCameraFrustum >= 4, `High t=0 must have >= 4 loaded adults in initial camera frustum, got ${t0.pipeline.inCameraFrustum}`);
+    assert(
+      t0.pipeline.inCameraFrustum === t0.pipeline.reasonBreakdown.visible_in_frustum,
+      `Frustum metric must match visible_in_frustum breakdown (${t0.pipeline.inCameraFrustum} vs ${t0.pipeline.reasonBreakdown.visible_in_frustum})`
+    );
     assert(t0.pipeline.distinctNearbyActivities >= 3, `Expected >= 3 distinct nearby activities at t=0, got ${t0.pipeline.distinctNearbyActivities}`);
 
     // Wait 5 seconds untouched (default 17.1 Golden Hour, default camera)
@@ -149,6 +161,10 @@ async function main() {
 
     assert(t5.pipeline.loadedNearby60m >= 10, `High t=5s must keep >= 10 loaded nearby adults (no frame-1 exodus!), got ${t5.pipeline.loadedNearby60m}`);
     assert(t5.pipeline.inCameraFrustum >= 4, `High t=5s must keep >= 4 loaded adults visible in opening frustum, got ${t5.pipeline.inCameraFrustum}`);
+    assert(
+      t5.pipeline.inCameraFrustum === t5.pipeline.reasonBreakdown.visible_in_frustum,
+      `High t=5s frustum count must match visible_in_frustum (${t5.pipeline.inCameraFrustum} vs ${t5.pipeline.reasonBreakdown.visible_in_frustum})`
+    );
 
     // First-five-minutes loop (T004): Walk forward toward Bilal Qureshi cleanly (no bush!)
     await page.keyboard.down("KeyW");
@@ -158,47 +174,73 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, "recovery-bilal-approach.png") });
     const nearBilal = await readNormalDiagnostics(page);
 
-    // Talk to Bilal Qureshi if in prompt range
-    let dialogueOpened = false;
-    if ((nearBilal.hud?.interactionPrompt ?? "").includes("Bilal")) {
-      await page.keyboard.press("KeyE");
-      await page.waitForTimeout(450);
-      const dlg = await readNormalDiagnostics(page);
-      dialogueOpened = dlg.hud?.activeDialogueNpc === "npc_bilal";
-      await page.screenshot({ path: path.join(OUT_DIR, "recovery-bilal-dialogue.png") });
-      if (dialogueOpened) {
-        await page.keyboard.press("Escape");
-        await page.waitForTimeout(300);
-      }
-    }
+    // Mandatory T004 Dialogue Check: Bilal Qureshi MUST be reachable and dialogue MUST open cleanly
+    assert(
+      (nearBilal.hud?.interactionPrompt ?? "").includes("Bilal"),
+      `Expected Bilal interaction prompt after walking forward, got "${nearBilal.hud?.interactionPrompt}" at ${JSON.stringify(nearBilal.hud?.playerPosition)}`
+    );
+    await page.keyboard.press("KeyE");
+    await page.waitForTimeout(450);
+    const dlg = await readNormalDiagnostics(page);
+    const dialogueOpened = dlg.hud?.activeDialogueNpc === "npc_bilal";
+    await page.screenshot({ path: path.join(OUT_DIR, "recovery-bilal-dialogue.png") });
+    assert(dialogueOpened, "T004 mandatory check: Bilal Qureshi dialogue MUST open on KeyE");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
 
-    // Strafe right slightly toward parked motorcycles, mount if nearby, and drive
+    // Mandatory T004 Motorcycle Mount, Sustained Drive & Clean Dismount Check
     await page.keyboard.down("KeyD");
     await page.waitForTimeout(1400);
     await page.keyboard.up("KeyD");
     await page.waitForTimeout(300);
     const nearBike = await readNormalDiagnostics(page);
-    let bikeMounted = false;
-    let bikeRiderCheck = null;
-    if ((nearBike.hud?.interactionPrompt ?? "").includes("Press F")) {
-      await page.keyboard.press("KeyF");
-      await page.waitForTimeout(500);
-      await page.keyboard.down("KeyW");
-      await page.waitForTimeout(1800);
-      await page.keyboard.up("KeyW");
-      await page.waitForTimeout(300);
-      await page.screenshot({ path: path.join(OUT_DIR, "recovery-normal-vehicle-ride.png") });
-      const riding = await readNormalDiagnostics(page);
-      bikeMounted = Boolean(riding.hud?.inVehicleId);
-      bikeRiderCheck = riding.rider;
-      assert(
-        !bikeMounted || (riding.rider?.mounted && riding.rider.rigReady && riding.rider.visibleMeshCount > 0),
-        `Mounted vehicle must have visible ready rider: ${JSON.stringify(riding.rider)}`
-      );
-      // Dismount cleanly
-      await page.keyboard.press("KeyF");
-      await page.waitForTimeout(500);
-    }
+    assert(
+      (nearBike.hud?.interactionPrompt ?? "").includes("Press F"),
+      `T004 mandatory check: expected nearby motorcycle mount prompt, got "${nearBike.hud?.interactionPrompt}"`
+    );
+
+    await page.keyboard.press("KeyF");
+    await page.waitForTimeout(550);
+    const mountStart = await readNormalDiagnostics(page);
+    const bikeId = mountStart.hud?.inVehicleId ?? null;
+    assert(
+      bikeId === "h12-scooter" || bikeId === "h12-commuter-bike",
+      `T004 mandatory check: expected mounted motorcycle (h12-scooter or h12-commuter-bike), got "${bikeId}"`
+    );
+    const mountStartPos = mountStart.hud?.playerPosition ?? [0, 0, 0];
+
+    await page.keyboard.down("KeyW");
+    await page.waitForTimeout(1800);
+    await page.keyboard.up("KeyW");
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(OUT_DIR, "recovery-normal-vehicle-ride.png") });
+    const riding = await readNormalDiagnostics(page);
+    const bikeMounted = Boolean(riding.hud?.inVehicleId);
+    const bikeRiderCheck = riding.rider;
+    const rideEndPos = riding.hud?.playerPosition ?? [0, 0, 0];
+    const bikeMoveDistM = Math.hypot(
+      rideEndPos[0] - mountStartPos[0],
+      rideEndPos[2] - mountStartPos[2]
+    );
+    assert(bikeMounted, "T004 mandatory check: player must remain mounted during sustained drive");
+    assert(
+      bikeMoveDistM > 3.0,
+      `T004 mandatory check: motorcycle must drive forward > 3m, moved ${bikeMoveDistM.toFixed(2)}m`
+    );
+    assert(
+      Boolean(riding.rider?.mounted && riding.rider.rigReady && riding.rider.visibleMeshCount > 0),
+      `Mounted motorcycle must have visible ready rider: ${JSON.stringify(riding.rider)}`
+    );
+
+    // Dismount cleanly and verify OnFoot return
+    await page.keyboard.press("KeyF");
+    await page.waitForTimeout(550);
+    const afterDismount = await readNormalDiagnostics(page);
+    assert(
+      afterDismount.hud?.inVehicleId === null,
+      `T004 mandatory check: dismount must return OnFoot, got inVehicleId=${afterDismount.hud?.inVehicleId}`
+    );
+    const savedPosBeforeContinue = afterDismount.hud?.playerPosition ?? [0, 0, 0];
 
     // Save via Pause Drawer
     await page.keyboard.press("Escape");
@@ -219,8 +261,11 @@ async function main() {
       nearBilalPos: nearBilal.hud?.playerPosition,
       nearBilalPrompt: nearBilal.hud?.interactionPrompt,
       dialogueOpened,
+      bikeId,
       bikeMounted,
+      bikeMoveDistM: Number(bikeMoveDistM.toFixed(2)),
       bikeRiderCheck,
+      savedPosBeforeContinue,
       consoleErrors: consoleErrors.length,
       pageErrors: pageErrors.length,
       httpErrors: httpErrors.length,
@@ -237,10 +282,19 @@ async function main() {
     await page.waitForTimeout(3000);
     await page.screenshot({ path: path.join(OUT_DIR, "recovery-normal-continue.png") });
     const cont = await readNormalDiagnostics(page);
-    assert(cont.player?.rigReady && cont.player.meshCount > 0, "Continue player rig must be ready");
+    assert(cont.player?.rigReady && cont.player.skinnedMeshCount > 0, "Continue player rig must be ready with SkinnedMesh");
     assert(cont.pipeline.loadedNearby60m >= 8, `Continue must keep >= 8 loaded nearby adults, got ${cont.pipeline.loadedNearby60m}`);
     assert((cont.input?.activeListenerCount ?? 99) <= 12, `Route reentry must not leak input listeners, got ${cont.input?.activeListenerCount}`);
-    summary.scenarios.normalContinue = cont;
+    const contPos = cont.hud?.playerPosition ?? [0, 0, 0];
+    const restoreDeltaM = Math.hypot(
+      contPos[0] - savedPosBeforeContinue[0],
+      contPos[2] - savedPosBeforeContinue[2]
+    );
+    assert(
+      restoreDeltaM < 5.0,
+      `Continue must restore near saved position (${JSON.stringify(savedPosBeforeContinue)}), got ${JSON.stringify(contPos)} (delta=${restoreDeltaM.toFixed(2)}m)`
+    );
+    summary.scenarios.normalContinue = { ...cont, restoreDeltaM: Number(restoreDeltaM.toFixed(2)) };
     await ctxHigh.close();
 
     // =========================================================================

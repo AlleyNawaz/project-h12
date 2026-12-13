@@ -386,14 +386,19 @@ export class H12Engine {
     const height = Math.max(240, config.canvas.clientHeight || window.innerHeight);
 
     this.scene = new THREE.Scene();
-    this.renderer = await createUnifiedRenderer(
+    const createdRenderer = await createUnifiedRenderer(
       config.canvas,
       this.settings.graphics,
       width,
       height
     );
+    if (this.getLifecycleState() === "disposed") {
+      createdRenderer.dispose();
+      return;
+    }
+    this.renderer = createdRenderer;
     this.unsubscribeDeviceLoss = this.renderer.onContextLost((reason) => {
-      if (this.state === "disposed") return;
+      if (this.getLifecycleState() === "disposed") return;
       this.pause();
       this.input?.clearAllHeldState(true);
       config.onDeviceLoss?.(reason);
@@ -403,7 +408,12 @@ export class H12Engine {
     this.pbr = createProceduralPbrBundle(this.renderer.capabilities.maxAnisotropy);
 
     report("Booting Rapier3D WebAssembly physics world", 0.52);
-    this.physics = await PhysicsWorld.create(this.worldData, VEHICLE_FIXTURE_SPECS);
+    const createdPhysics = await PhysicsWorld.create(this.worldData, VEHICLE_FIXTURE_SPECS);
+    if (this.getLifecycleState() === "disposed") {
+      createdPhysics.dispose();
+      return;
+    }
+    this.physics = createdPhysics;
 
     report("Constructing H-12 campus district, foliage, and South Ring Arena", 0.72);
     this.atmosphere = new AtmosphereSystem(this.scene, this.settings.graphics);
@@ -504,13 +514,26 @@ export class H12Engine {
 
     this.lastFocalReadiness = focalReadiness;
 
-    if (!playerReady) {
+    const playerReport = this.avatar.getRenderabilityReport();
+    const playerRenderablyValid =
+      playerReady &&
+      playerReport.rigReady &&
+      playerReport.skinnedMeshCount > 0 &&
+      playerReport.visibleMeshCount > 0 &&
+      playerReport.hasFiniteWorldBounds &&
+      playerReport.nonZeroScale;
+
+    if (!playerRenderablyValid) {
       const tel = this.avatar.getRigLoadTelemetry();
       const errList = tel.errorMessage ? [tel.errorMessage] : focalReadiness.errors;
-      const kind = classifyStartupFailureKind(errList, tel.state === "loading", tel.errorKind);
+      const inferredKind =
+        playerReport.failureReason && playerReady ? "invalid_rig" : tel.errorKind;
+      const kind = classifyStartupFailureKind(errList, tel.state === "loading", inferredKind);
       const detail =
         tel.errorMessage ??
-        `Required player character rig "${tel.modelUrl}" did not finish loading.`;
+        (playerReport.failureReason
+          ? `Player rig renderability check failed (${playerReport.failureReason})`
+          : `Required player character rig "${tel.modelUrl}" did not finish loading.`);
       this.dispose();
       throw createCategorizedStartupError(
         kind,

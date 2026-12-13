@@ -300,6 +300,7 @@ describe("NPC Visibility & 12-Stage Renderability Pipeline (T005, T006, T008, T0
           }
         }
         expect(report.inCameraFrustum).toBeGreaterThanOrEqual(4);
+        expect(report.inCameraFrustum).toBe(report.reasonBreakdown.visible_in_frustum);
         expect(seenInSweep.size).toBeGreaterThanOrEqual(4);
 
         const activeSummary = system.getActiveSummary(spawnPos);
@@ -308,6 +309,107 @@ describe("NPC Visibility & 12-Stage Renderability Pipeline (T005, T006, T008, T0
       } finally {
         system.dispose(scene);
       }
+    }
+  }, 30_000);
+
+  it("P1-02: clearing mounted character roots drops getActiveSummary and focal readiness to non-ready (no false counts)", async () => {
+    setCharacterTemplateLoader(loadRealGlbFromDisk);
+
+    const worldData = getH12World();
+    const scene = new THREE.Scene();
+    const spawnPos = new THREE.Vector3(
+      worldData.spawnPoint[0],
+      sampleTerrainHeight(worldData.spawnPoint[0], worldData.spawnPoint[2]),
+      worldData.spawnPoint[2]
+    );
+    const system = new NpcAndTrafficSystem(scene, worldData, 16, 0);
+
+    try {
+      const initial = await system.waitForFocalPopulationReady({
+        minStoryNpcs: 4,
+        minPedestrians: 8,
+        timeoutMs: 10000,
+      });
+      expect(initial.ok).toBe(true);
+
+      // Strip all RiggedCharacterRoot children in memory to simulate collapsed/detached character meshes
+      scene.traverse((obj) => {
+        if (obj.name === "RiggedCharacterRoot") {
+          obj.clear();
+        }
+      });
+
+      const summary = system.getActiveSummary(spawnPos);
+      expect(summary.loadedStoryNpcs).toBe(0);
+      expect(summary.loadedPedestrians).toBe(0);
+      expect(summary.visiblePedestrians).toBe(0);
+
+      const postStripReadiness = await system.waitForFocalPopulationReady({
+        minStoryNpcs: 2,
+        minPedestrians: 4,
+        timeoutMs: 1000,
+      });
+      expect(postStripReadiness.ok).toBe(false);
+      expect(postStripReadiness.storyReady).toBe(0);
+      expect(postStripReadiness.pedestriansReady).toBe(0);
+
+      const report = system.getPopulationPipelineReport(undefined, spawnPos);
+      expect(report.loadedNearby60m).toBe(0);
+      expect(report.renderedCandidates).toBe(0);
+    } finally {
+      system.dispose(scene);
+    }
+  }, 30_000);
+
+  it("P1-05 & P2-02: selectively failed Bilal is non-interactive with ring hidden, and retryFailedCharacters deduplicates shared GLB fetches", async () => {
+    let blockBilalModel = true;
+    const fetchCounts = new Map<string, number>();
+
+    setCharacterTemplateLoader(async (url) => {
+      fetchCounts.set(url, (fetchCounts.get(url) ?? 0) + 1);
+      if (blockBilalModel && url === CHARACTER_MODEL_URLS.man_casual2) {
+        throw new Error(`HTTP 404 fetching "${url}"`);
+      }
+      return loadRealGlbFromDisk(url);
+    });
+
+    const worldData = getH12World();
+    const scene = new THREE.Scene();
+    const bilalPos = new THREE.Vector3(221.5, sampleTerrainHeight(221.5, 297.0), 297.0);
+    const system = new NpcAndTrafficSystem(scene, worldData, 16, 0);
+
+    try {
+      const readiness = await system.waitForFocalPopulationReady({
+        minStoryNpcs: 2,
+        minPedestrians: 4,
+        timeoutMs: 10000,
+      });
+      // Critical opening mission NPC Bilal failed -> focal readiness MUST NOT report ok=true
+      expect(readiness.ok).toBe(false);
+      expect(readiness.failedUrls).toContain(CHARACTER_MODEL_URLS.man_casual2);
+
+      // Update right beside Bilal -> foot ring must stay hidden and findNearestStoryNpc must return null
+      system.update(1 / 60, bilalPos, 0.85, { timeOfDayHours: 17.1, rainIntensity: 0 });
+      expect(system.findNearestStoryNpc(bilalPos, 6.0)).toBeNull();
+
+      const bilalGroup = scene.getObjectByName("StoryNpc_npc_bilal");
+      const bilalRing = bilalGroup?.children.find((c) => c instanceof THREE.Mesh);
+      expect(bilalRing?.visible).toBe(false);
+
+      // Now unblock man_casual2.glb and call retryFailedCharacters() -> shared GLB MUST be fetched ONCE (not 5x!)
+      blockBilalModel = false;
+      const beforeRetryFetches = fetchCounts.get(CHARACTER_MODEL_URLS.man_casual2) ?? 0;
+      const recovered = await system.retryFailedCharacters();
+      const afterRetryFetches = fetchCounts.get(CHARACTER_MODEL_URLS.man_casual2) ?? 0;
+
+      expect(recovered.ok).toBe(true);
+      expect(afterRetryFetches - beforeRetryFetches).toBe(1);
+
+      system.update(1 / 60, bilalPos, 0.85, { timeOfDayHours: 17.1, rainIntensity: 0 });
+      expect(system.findNearestStoryNpc(bilalPos, 6.0)?.id).toBe("npc_bilal");
+      expect(bilalRing?.visible).toBe(true);
+    } finally {
+      system.dispose(scene);
     }
   }, 30_000);
 });

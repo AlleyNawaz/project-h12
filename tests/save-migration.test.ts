@@ -12,6 +12,8 @@ import {
   createSaveEnvelope,
   getBackupSlotKey,
   getPreMigrationBackupKey,
+  hasSaveSlot,
+  loadFromSlot,
   MAX_SAVE_BYTES,
   migrateSavePayload,
   OCCUPANCY_RESTORE_POLICY,
@@ -770,5 +772,81 @@ describe("SaveSystem v2 occupancy policy, safety guards, migration, and atomic r
     const cleanLoaded = await storage.loadWithDetails("slot_v2_clean");
     expect(cleanLoaded.warnings).toEqual([]);
     expect(backing.has(getPreMigrationBackupKey("slot_v2_clean"))).toBe(false);
+  });
+
+  it("P2-03: hasSaveSlot surfaces corrupt IndexedDB slots so Continue triggers categorized recovery instead of hiding", async () => {
+    const storeMap = new Map<string, string>();
+    storeMap.set("autosave", "{corrupted-json-not-valid");
+
+    const fakeIndexedDb = {
+      open: () => {
+        const req: {
+          result?: unknown;
+          onsuccess?: (() => void) | null;
+          onerror?: (() => void) | null;
+          onupgradeneeded?: (() => void) | null;
+        } = {};
+        const db = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => undefined,
+          close: () => undefined,
+          transaction: () => {
+            const tx: {
+              oncomplete?: (() => void) | null;
+              onerror?: (() => void) | null;
+              onabort?: (() => void) | null;
+              objectStore: () => {
+                get: (key: string) => {
+                  result?: unknown;
+                  onsuccess?: (() => void) | null;
+                  onerror?: (() => void) | null;
+                };
+              };
+            } = {
+              objectStore: () => ({
+                get: (key: string) => {
+                  const getReq: {
+                    result?: unknown;
+                    onsuccess?: (() => void) | null;
+                    onerror?: (() => void) | null;
+                  } = {};
+                  queueMicrotask(() => {
+                    getReq.result = storeMap.get(key);
+                    getReq.onsuccess?.();
+                  });
+                  return getReq;
+                },
+              }),
+            };
+            queueMicrotask(() => {
+              queueMicrotask(() => {
+                tx.oncomplete?.();
+              });
+            });
+            return tx;
+          },
+        };
+        queueMicrotask(() => {
+          req.result = db;
+          req.onsuccess?.();
+        });
+        return req;
+      },
+    };
+
+    const g = globalThis as unknown as { indexedDB?: unknown };
+    const previousIndexedDb = g.indexedDB;
+    g.indexedDB = fakeIndexedDb;
+    try {
+      expect(await hasSaveSlot("autosave")).toBe(true);
+      await expect(loadFromSlot("autosave")).rejects.toThrow(/valid JSON/i);
+      expect(await hasSaveSlot("nonexistent_slot")).toBe(false);
+    } finally {
+      if (previousIndexedDb === undefined) {
+        delete g.indexedDB;
+      } else {
+        g.indexedDB = previousIndexedDb;
+      }
+    }
   });
 });

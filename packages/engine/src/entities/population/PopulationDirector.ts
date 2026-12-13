@@ -489,7 +489,11 @@ export function inspectObjectRenderability(
     worldBoxHeightM > MIN_HUMANOID_HEIGHT_M &&
     worldBoxHeightM < MAX_HUMANOID_HEIGHT_M;
 
-  const rigValid = effectiveValidScale && meshCount > 0 && hasFiniteBounds;
+  const rigValid =
+    effectiveValidScale &&
+    meshCount > 0 &&
+    skinnedMeshCount > 0 &&
+    hasFiniteBounds;
 
   let inCameraFrustum = false;
   if (cameraOrFrustum && hasFiniteBounds) {

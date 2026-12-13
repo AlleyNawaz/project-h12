@@ -194,6 +194,14 @@ interface LoadedTemplateEntry {
   readonly attempts: number;
 }
 
+interface TemplateCacheSlot {
+  readonly url: string;
+  readonly promise: Promise<LoadedTemplateEntry>;
+  readonly abortController: AbortController;
+  settled: boolean;
+  refCount: number;
+}
+
 class RigLoadError extends Error {
   public readonly kind: RigLoadErrorKind;
   public readonly attempts: number;
@@ -220,14 +228,16 @@ const GLB_MAGIC_3 = 0x46; // 'F'
 const GLB_MIN_BYTE_LENGTH = 20;
 const MAX_TRANSIENT_FETCH_RETRIES = 2;
 const FETCH_RETRY_BASE_DELAY_MS = 25;
+const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 const BOUNDS_REFRESH_INTERVAL_S = 0.5;
 const STATIONARY_SPEED_THRESHOLD_MS = 0.14;
 const GOLDEN_ANGLE_RAD = 2.399963229728653;
 const TAU = Math.PI * 2;
 
 const sharedLoader = new GLTFLoader();
-const templateCache = new Map<string, Promise<LoadedTemplateEntry>>();
+const templateCache = new Map<string, TemplateCacheSlot>();
 let customTemplateLoader: CharacterTemplateLoader | null = null;
+let characterFetchTimeoutMs = DEFAULT_FETCH_TIMEOUT_MS;
 let nextCharacterInstanceSeq = 0;
 
 function delayMs(ms: number): Promise<void> {
@@ -341,10 +351,31 @@ function classifyLoadError(error: unknown): {
  */
 export function setCharacterTemplateLoader(loader: CharacterTemplateLoader | null): void {
   customTemplateLoader = loader;
-  templateCache.clear();
+  clearCharacterTemplateCache();
+}
+
+export function setCharacterFetchTimeoutForTests(timeoutMs: number | null): void {
+  characterFetchTimeoutMs =
+    timeoutMs !== null && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : DEFAULT_FETCH_TIMEOUT_MS;
+}
+
+export function evictCharacterTemplateCache(modelUrl: string): void {
+  const existing = templateCache.get(modelUrl);
+  if (!existing) return;
+  if (!existing.settled) {
+    existing.abortController.abort();
+  }
+  templateCache.delete(modelUrl);
 }
 
 export function clearCharacterTemplateCache(): void {
+  for (const slot of templateCache.values()) {
+    if (!slot.settled) {
+      slot.abortController.abort();
+    }
+  }
   templateCache.clear();
 }
 
@@ -579,15 +610,35 @@ function sanitizeTemplateSkinnedMeshes(template: THREE.Group): void {
  */
 function validateCharacterTemplate(template: THREE.Group, modelUrl: string, attempts: number): void {
   let meshCount = 0;
+  let skinnedMeshCount = 0;
   let invalidSkinWeightCount = 0;
+  let missingSkinAttrCount = 0;
+  let invalidSkeletonCount = 0;
+  const boneSet = new Set<THREE.Bone>();
 
   template.traverse((obj) => {
+    if (obj instanceof THREE.Bone) {
+      boneSet.add(obj);
+    }
     if (obj instanceof THREE.Mesh) {
       meshCount += 1;
     }
     if (obj instanceof THREE.SkinnedMesh) {
+      skinnedMeshCount += 1;
+      const skeletonBones = obj.skeleton?.bones ?? [];
+      if (skeletonBones.length < 4) {
+        invalidSkeletonCount += 1;
+      } else {
+        for (const b of skeletonBones) {
+          boneSet.add(b);
+        }
+      }
+      const posAttr = obj.geometry.getAttribute("position");
       const swAttr = obj.geometry.getAttribute("skinWeight");
-      if (swAttr) {
+      const siAttr = obj.geometry.getAttribute("skinIndex");
+      if (!posAttr || !swAttr || !siAttr || swAttr.count === 0 || siAttr.count === 0) {
+        missingSkinAttrCount += 1;
+      } else {
         for (let i = 0; i < swAttr.count; i++) {
           const x = swAttr.getX(i);
           const y = swAttr.getY(i);
@@ -603,10 +654,40 @@ function validateCharacterTemplate(template: THREE.Group, modelUrl: string, atte
     }
   });
 
-  if (meshCount < 1) {
+  if (meshCount < 1 || skinnedMeshCount < 1) {
     throw new RigLoadError(
       "invalid_rig",
-      `Invalid rig "${modelUrl}": decoded scene contains 0 meshes`,
+      `Invalid rig "${modelUrl}": decoded scene contains ${meshCount} meshes and ${skinnedMeshCount} SkinnedMeshes (requires >= 1 SkinnedMesh)`,
+      attempts
+    );
+  }
+
+  if (invalidSkeletonCount > 0 || missingSkinAttrCount > 0 || boneSet.size < 6) {
+    throw new RigLoadError(
+      "invalid_rig",
+      `Invalid rig "${modelUrl}": missing valid skeleton/skinning attributes (bones=${boneSet.size}, badSkeletons=${invalidSkeletonCount}, missingSkinAttrs=${missingSkinAttrCount})`,
+      attempts
+    );
+  }
+
+  const allBones = [...boneSet];
+  const hasBoneAlias = (key: RigBoneKey): boolean => {
+    const aliases = BONE_ALIASES[key];
+    return allBones.some((b) => {
+      const norm = normalizeBoneName(b.name);
+      return aliases.some((alias) => norm === alias || norm.endsWith(alias));
+    });
+  };
+
+  const hasHips = hasBoneAlias("hips");
+  const hasSpineOrHead =
+    hasBoneAlias("torso") || hasBoneAlias("chest") || hasBoneAlias("abdomen") || hasBoneAlias("head");
+  const hasArm = hasBoneAlias("upperArmL") || hasBoneAlias("upperArmR");
+  const hasLeg = hasBoneAlias("upperLegL") || hasBoneAlias("upperLegR");
+  if (!hasHips || !hasSpineOrHead || !hasArm || !hasLeg) {
+    throw new RigLoadError(
+      "invalid_rig",
+      `Invalid rig "${modelUrl}": missing core humanoid bone bindings (hips=${hasHips}, upperBody=${hasSpineOrHead}, arms=${hasArm}, legs=${hasLeg})`,
       attempts
     );
   }
@@ -640,14 +721,66 @@ function validateCharacterTemplate(template: THREE.Group, modelUrl: string, atte
   }
 }
 
-async function fetchCharacterGlbWithRetry(modelUrl: string): Promise<LoadedTemplateEntry> {
+async function fetchWithBoundedTimeout(
+  modelUrl: string,
+  outerSignal: AbortSignal,
+  timeoutMs: number,
+  attempt: number
+): Promise<Response> {
+  if (outerSignal.aborted) {
+    throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
+  }
+  const attemptController = new AbortController();
+  let timedOut = false;
+  const onOuterAbort = () => attemptController.abort();
+  outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    attemptController.abort();
+  }, timeoutMs);
+
+  try {
+    return await globalThis.fetch(modelUrl, { signal: attemptController.signal });
+  } catch (err) {
+    if (outerSignal.aborted) {
+      throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
+    }
+    if (timedOut) {
+      throw new RigLoadError(
+        "network",
+        `Timed out after ${timeoutMs}ms fetching "${modelUrl}"`,
+        attempt
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outerSignal.removeEventListener("abort", onOuterAbort);
+  }
+}
+
+async function fetchCharacterGlbWithRetry(
+  modelUrl: string,
+  signal: AbortSignal
+): Promise<LoadedTemplateEntry> {
   const maxAttempts = 1 + MAX_TRANSIENT_FETCH_RETRIES;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal.aborted) {
+      throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
+    }
     let response: Response;
     try {
-      response = await globalThis.fetch(modelUrl);
+      response = await fetchWithBoundedTimeout(
+        modelUrl,
+        signal,
+        characterFetchTimeoutMs,
+        attempt
+      );
     } catch (err) {
-      if (attempt < maxAttempts) {
+      if (err instanceof RigLoadError && err.kind === "disposed") {
+        throw err;
+      }
+      if (attempt < maxAttempts && !signal.aborted) {
         await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt);
         continue;
       }
@@ -694,6 +827,9 @@ async function fetchCharacterGlbWithRetry(modelUrl: string): Promise<LoadedTempl
     try {
       arrayBuffer = await response.arrayBuffer();
     } catch (err) {
+      if (signal.aborted) {
+        throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
+      }
       if (attempt < maxAttempts) {
         await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt);
         continue;
@@ -725,15 +861,19 @@ async function fetchCharacterGlbWithRetry(modelUrl: string): Promise<LoadedTempl
   throw new RigLoadError("unknown", `Exhausted retries fetching "${modelUrl}"`, maxAttempts);
 }
 
-function loadCharacterTemplate(modelUrl: string): Promise<LoadedTemplateEntry> {
+function acquireCharacterTemplateSlot(modelUrl: string): TemplateCacheSlot {
   const existing = templateCache.get(modelUrl);
-  if (existing) return existing;
+  if (existing) {
+    existing.refCount += 1;
+    return existing;
+  }
 
+  const abortController = new AbortController();
   let rawPromise: Promise<LoadedTemplateEntry>;
   if (customTemplateLoader) {
     rawPromise = customTemplateLoader(modelUrl).then((scene) => ({ scene, attempts: 1 }));
   } else if (typeof globalThis.fetch === "function") {
-    rawPromise = fetchCharacterGlbWithRetry(modelUrl);
+    rawPromise = fetchCharacterGlbWithRetry(modelUrl, abortController.signal);
   } else {
     rawPromise = sharedLoader.loadAsync(modelUrl).then((gltf) => ({
       scene: gltf.scene,
@@ -741,19 +881,41 @@ function loadCharacterTemplate(modelUrl: string): Promise<LoadedTemplateEntry> {
     }));
   }
 
+  const slot: TemplateCacheSlot = {
+    url: modelUrl,
+    promise: Promise.resolve({ scene: new THREE.Group(), attempts: 0 }),
+    abortController,
+    settled: false,
+    refCount: 1,
+  };
+
   const loadPromise = rawPromise
     .then((entry) => {
       sanitizeTemplateSkinnedMeshes(entry.scene);
       validateCharacterTemplate(entry.scene, modelUrl, entry.attempts);
+      slot.settled = true;
       return entry;
     })
     .catch((error: unknown) => {
-      templateCache.delete(modelUrl);
+      slot.settled = true;
+      if (templateCache.get(modelUrl) === slot) {
+        templateCache.delete(modelUrl);
+      }
       throw error;
     });
 
-  templateCache.set(modelUrl, loadPromise);
-  return loadPromise;
+  (slot as { promise: Promise<LoadedTemplateEntry> }).promise = loadPromise;
+  templateCache.set(modelUrl, slot);
+  return slot;
+}
+
+function releaseCharacterTemplateSlot(slot: TemplateCacheSlot | null): void {
+  if (!slot) return;
+  slot.refCount = Math.max(0, slot.refCount - 1);
+  if (slot.refCount === 0 && !slot.settled && templateCache.get(slot.url) === slot) {
+    slot.abortController.abort();
+    templateCache.delete(slot.url);
+  }
 }
 
 function cloneAndTuneMaterial(source: THREE.Material): THREE.Material {
@@ -960,6 +1122,7 @@ export class RiggedCharacter {
   private loadFinishedAtMs: number | null = null;
   private lastLoadErrorKind: RigLoadErrorKind | null = null;
   private loadingInFlight = false;
+  private activeTemplateSlot: TemplateCacheSlot | null = null;
   private lastSwapError: string | null = null;
   private readyWaiters: Array<(ready: boolean) => void> = [];
   private disposed = false;
@@ -1080,11 +1243,14 @@ export class RiggedCharacter {
   }
 
   /**
-   * Clears any failed template cache entry for `currentModelUrl` and restarts rig loading cleanly.
+   * Clears any failed template cache entry for `currentModelUrl` (unless `skipCacheEvict`
+   * is passed for coordinated batch retries) and restarts rig loading cleanly.
    */
-  public retryLoad(): Promise<boolean> {
+  public retryLoad(options?: { skipCacheEvict?: boolean }): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false);
-    templateCache.delete(this.currentModelUrl);
+    if (!options?.skipCacheEvict) {
+      evictCharacterTemplateCache(this.currentModelUrl);
+    }
     this.beginLoad(this.currentModelUrl, true);
     return this.waitForReady();
   }
@@ -1173,8 +1339,8 @@ export class RiggedCharacter {
       failureReason = "loading";
     } else if (!rigReady) {
       failureReason = "unloaded";
-    } else if (meshCount === 0) {
-      failureReason = "no_meshes";
+    } else if (meshCount === 0 || skinnedMeshCount === 0) {
+      failureReason = meshCount === 0 ? "no_meshes" : "no_skinned_meshes";
     } else if (!visibleAncestry) {
       failureReason = "hidden_ancestor";
     } else if (!nonZeroScale) {
@@ -1553,6 +1719,8 @@ export class RiggedCharacter {
     const wasInFlight = this.loadingInFlight;
     this.loadGeneration += 1;
     this.loadingInFlight = false;
+    releaseCharacterTemplateSlot(this.activeTemplateSlot);
+    this.activeTemplateSlot = null;
     this.loadState = "unloaded";
     this.mountedModelUrl = null;
     if (wasInFlight) {
@@ -1645,6 +1813,9 @@ export class RiggedCharacter {
   private beginLoad(modelUrl: string, accumulateAttempts: boolean): void {
     const generation = ++this.loadGeneration;
     const baseAttempts = accumulateAttempts ? this.loadAttempts : 0;
+    releaseCharacterTemplateSlot(this.activeTemplateSlot);
+    this.activeTemplateSlot = null;
+
     this.loadingInFlight = true;
     this.loadStartedAtMs = Date.now();
     this.loadFinishedAtMs = null;
@@ -1653,8 +1824,15 @@ export class RiggedCharacter {
       this.loadState = "loading";
     }
 
-    loadCharacterTemplate(modelUrl)
+    const slot = acquireCharacterTemplateSlot(modelUrl);
+    this.activeTemplateSlot = slot;
+
+    slot.promise
       .then((entry) => {
+        if (this.activeTemplateSlot === slot) {
+          releaseCharacterTemplateSlot(slot);
+          this.activeTemplateSlot = null;
+        }
         if (this.disposed || generation !== this.loadGeneration) return;
         this.mountTemplate(entry.scene);
         this.mountedModelUrl = modelUrl;
@@ -1668,6 +1846,10 @@ export class RiggedCharacter {
         this.resolveReadyWaiters(true);
       })
       .catch((error: unknown) => {
+        if (this.activeTemplateSlot === slot) {
+          releaseCharacterTemplateSlot(slot);
+          this.activeTemplateSlot = null;
+        }
         if (this.disposed || generation !== this.loadGeneration) return;
         const classified = classifyLoadError(error);
         this.loadAttempts = baseAttempts + classified.attempts;

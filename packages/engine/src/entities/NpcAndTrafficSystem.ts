@@ -19,6 +19,7 @@ import {
 import { cloneNormalizedGlb } from "../assets/AssetLoader";
 import {
   CHARACTER_MODEL_URLS,
+  evictCharacterTemplateCache,
   RiggedCharacter,
   type CharacterAccessoryKind,
   type CharacterActionState,
@@ -1687,6 +1688,24 @@ export class NpcAndTrafficSystem {
     }
   }
 
+  private isActorRenderablyReady(character: RiggedCharacter): boolean {
+    if (!character.isReady()) return false;
+    const inspection = inspectObjectRenderability(character.root, this.scene);
+    return (
+      inspection.rigValid &&
+      inspection.sceneAttached &&
+      inspection.hasFiniteBounds &&
+      inspection.skinnedMeshCount > 0 &&
+      inspection.meshCount > 0
+    );
+  }
+
+  private isActorVisuallyRenderable(character: RiggedCharacter): boolean {
+    if (!character.isReady()) return false;
+    const inspection = inspectObjectRenderability(character.root, this.scene);
+    return inspection.renderedCandidate;
+  }
+
   public async waitForFocalPopulationReady(
     options?: FocalReadinessOptions
   ): Promise<FocalReadinessResult> {
@@ -1789,31 +1808,39 @@ export class NpcAndTrafficSystem {
     let storyFailed = 0;
     let pedestriansReady = 0;
     let pedestriansFailed = 0;
+    let criticalStoryFailed = false;
     const failedUrlSet = new Set<string>();
     const errorSet = new Set<string>();
 
     for (const story of focalStories) {
-      if (story.character.isReady()) {
+      if (this.isActorRenderablyReady(story.character)) {
         storyReady += 1;
       } else {
         storyFailed += 1;
+        if (story.npc.id === "npc_bilal") {
+          criticalStoryFailed = true;
+        }
         failedUrlSet.add(story.character.getModelUrl());
         errorSet.add(
           story.character.getLastSwapError() ??
-            (timedOut ? "Timed out waiting for story NPC model" : "Story NPC model not ready")
+            (timedOut
+              ? "Timed out waiting for story NPC model"
+              : "Story NPC model not renderably ready")
         );
       }
     }
 
     for (const ped of focalPeds) {
-      if (ped.character.isReady()) {
+      if (this.isActorRenderablyReady(ped.character)) {
         pedestriansReady += 1;
       } else {
         pedestriansFailed += 1;
         failedUrlSet.add(ped.character.getModelUrl());
         errorSet.add(
           ped.character.getLastSwapError() ??
-            (timedOut ? "Timed out waiting for pedestrian model" : "Pedestrian model not ready")
+            (timedOut
+              ? "Timed out waiting for pedestrian model"
+              : "Pedestrian model not renderably ready")
         );
       }
     }
@@ -1821,7 +1848,10 @@ export class NpcAndTrafficSystem {
     const requiredStories = Math.min(minStoryNpcs, focalStories.length);
     const requiredPeds = Math.min(minPedestrians, focalPeds.length);
     const ok =
-      !timedOut && storyReady >= requiredStories && pedestriansReady >= requiredPeds;
+      !timedOut &&
+      !criticalStoryFailed &&
+      storyReady >= requiredStories &&
+      pedestriansReady >= requiredPeds;
 
     return {
       ok,
@@ -1849,26 +1879,29 @@ export class NpcAndTrafficSystem {
       };
     }
 
-    const retryPromises: Array<Promise<boolean>> = [];
-    const triggerRetry = (character: RiggedCharacter): void => {
-      if (character.isReady()) return;
-      const retryable = character as RiggedCharacter & {
-        retryLoad?: () => Promise<boolean>;
-      };
-      if (typeof retryable.retryLoad === "function") {
-        retryPromises.push(retryable.retryLoad().catch(() => false));
-      } else {
-        character.swapModel(character.getModelUrl());
-        retryPromises.push(character.waitForReady());
-      }
-    };
-
+    // Deduplicate cache eviction per unique failed URL so characters sharing a GLB coalesce onto 1 download (P2-02)
+    const charactersToRetry: RiggedCharacter[] = [];
+    const uniqueFailedUrls = new Set<string>();
     for (const story of this.storyNpcGroups.values()) {
-      triggerRetry(story.character);
+      if (!this.isActorRenderablyReady(story.character)) {
+        charactersToRetry.push(story.character);
+        uniqueFailedUrls.add(story.character.getModelUrl());
+      }
     }
     for (const ped of this.pedestrians) {
-      triggerRetry(ped.character);
+      if (!this.isActorRenderablyReady(ped.character)) {
+        charactersToRetry.push(ped.character);
+        uniqueFailedUrls.add(ped.character.getModelUrl());
+      }
     }
+
+    for (const url of uniqueFailedUrls) {
+      evictCharacterTemplateCache(url);
+    }
+
+    const retryPromises: Array<Promise<boolean>> = charactersToRetry.map((character) =>
+      character.retryLoad({ skipCacheEvict: true }).catch(() => false)
+    );
 
     if (retryPromises.length > 0) {
       await Promise.all(retryPromises);
@@ -1880,13 +1913,14 @@ export class NpcAndTrafficSystem {
   public findNearestStoryNpc(pos: THREE.Vector3, maxRangeM = 5.5): StoryNpc | null {
     let best: StoryNpc | null = null;
     let bestD2 = maxRangeM * maxRangeM;
-    for (const { npc, group } of this.storyNpcGroups.values()) {
-      const dx = group.position.x - pos.x;
-      const dz = group.position.z - pos.z;
+    for (const story of this.storyNpcGroups.values()) {
+      if (!this.isActorVisuallyRenderable(story.character)) continue;
+      const dx = story.group.position.x - pos.x;
+      const dz = story.group.position.z - pos.z;
       const d2 = dx * dx + dz * dz;
       if (d2 < bestD2) {
         bestD2 = d2;
-        best = npc;
+        best = story.npc;
       }
     }
     return best;
@@ -1920,7 +1954,8 @@ export class NpcAndTrafficSystem {
       const dist = Math.hypot(dx, dz);
       story.lodTier = classifyPopulationLodTier(dist, story.lodTier);
 
-      story.ring.visible = dist < STORY_NPC_RING_RANGE_M;
+      const isRenderable = this.isActorVisuallyRenderable(story.character);
+      story.ring.visible = isRenderable && dist < STORY_NPC_RING_RANGE_M;
       if (story.ring.visible) {
         story.ring.scale.set(pulseScale, 1, pulseScale);
       }
@@ -2563,7 +2598,6 @@ export class NpcAndTrafficSystem {
         inspection.meshCount > 0 &&
         inspection.visibleMeshCount > 0;
 
-      const actorInFrustum = isRenderedCandidate && inspection.inCameraFrustum;
       const reason = classifyActorReason({
         decoded: isDecoded,
         rigValid: actorRigValid,
@@ -2579,6 +2613,7 @@ export class NpcAndTrafficSystem {
         distanceToPlayerM: distM,
         errorMessage,
       });
+      const actorInFrustum = reason === "visible_in_frustum";
 
       const record: ActorPipelineRecord = {
         actorId,
@@ -2719,12 +2754,14 @@ export class NpcAndTrafficSystem {
     let pendingCharacters = 0;
 
     for (const story of this.storyNpcGroups.values()) {
-      if (story.character.isReady() && hasLoadedVisibleMeshHierarchy(story.character.root, this.scene)) {
+      if (this.isActorRenderablyReady(story.character)) {
         loadedStoryNpcs += 1;
-      } else if (!story.character.isReady() && story.character.getLastSwapError() !== null) {
+      } else if (story.character.getLastSwapError() !== null) {
         failedCharacters += 1;
       } else if (!story.character.isReady()) {
         pendingCharacters += 1;
+      } else {
+        failedCharacters += 1;
       }
     }
 
@@ -2732,17 +2769,17 @@ export class NpcAndTrafficSystem {
     let nearbyPedestrians = 0;
     for (let i = 0; i < this.pedestrians.length; i++) {
       const ped = this.pedestrians[i]!;
-      const isReady = ped.character.isReady();
-      if (isReady) {
+      const renderablyReady = this.isActorRenderablyReady(ped.character);
+      if (renderablyReady) {
         loadedPedestrians += 1;
-      } else if (ped.character.getLastSwapError() !== null) {
+      } else if (ped.character.getLastSwapError() !== null || ped.character.isReady()) {
         failedCharacters += 1;
       } else {
         pendingCharacters += 1;
       }
 
       const isActuallyVisible =
-        isReady &&
+        renderablyReady &&
         ped.budgetEnabled &&
         (ped.scheduleVisible || this.isProtectedPedestrian(ped)) &&
         ped.group.visible &&

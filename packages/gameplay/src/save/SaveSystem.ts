@@ -930,9 +930,31 @@ export async function loadFromSlot(slotId: string): Promise<SavePayload | null> 
 }
 
 export async function hasSaveSlot(slotId: string): Promise<boolean> {
+  if (typeof indexedDB === "undefined") return false;
   try {
-    const payload = await loadFromSlot(slotId);
-    return payload !== null;
+    const db = await openSaveDb();
+    try {
+      const hasRaw = await new Promise<boolean>((resolve) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const store = tx.objectStore(STORE_NAME);
+        const primaryReq = store.get(slotId);
+        const backupReq = store.get(getBackupSlotKey(slotId));
+        let primaryPresent = false;
+        let backupPresent = false;
+        primaryReq.onsuccess = () => {
+          primaryPresent = typeof primaryReq.result === "string" && primaryReq.result.length > 0;
+        };
+        backupReq.onsuccess = () => {
+          backupPresent = typeof backupReq.result === "string" && backupReq.result.length > 0;
+        };
+        tx.oncomplete = () => resolve(primaryPresent || backupPresent);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      });
+      return hasRaw;
+    } finally {
+      db.close();
+    }
   } catch {
     return false;
   }

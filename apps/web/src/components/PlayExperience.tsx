@@ -328,6 +328,7 @@ export function PlayExperience() {
   const world = getH12World();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<H12Engine | null>(null);
+  const inFlightEngineRef = useRef<H12Engine | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   // Authoritative single-flight launch coordination refs
@@ -438,6 +439,8 @@ export function PlayExperience() {
       launchGenerationRef.current += 1;
       inFlightLaunchRef.current = false;
       clearLaunchTimeout();
+      disposeEngineSafely(inFlightEngineRef.current);
+      inFlightEngineRef.current = null;
       disposeEngineSafely(engineRef.current);
       engineRef.current = null;
       if (typeof window !== "undefined") {
@@ -487,6 +490,8 @@ export function PlayExperience() {
     setLoadPhase(latestPhaseRef.current);
 
     // Ensure no prior engine instance remains active before constructing a new one
+    disposeEngineSafely(inFlightEngineRef.current);
+    inFlightEngineRef.current = null;
     disposeEngineSafely(engineRef.current);
     engineRef.current = null;
 
@@ -514,6 +519,7 @@ export function PlayExperience() {
 
       const engine = new EngineCtor();
       localEngine = engine;
+      inFlightEngineRef.current = engine;
 
       const defaults = createDefaultSettings();
       defaults.graphics = { ...GRAPHICS_PRESETS[selectedPreset] };
@@ -532,10 +538,20 @@ export function PlayExperience() {
           setHud(snapshot);
         },
         onDeviceLoss: (reason) => {
-          if (unmountedRef.current || engineRef.current !== engine) return;
+          const matchesActiveEngine =
+            engineRef.current === engine ||
+            (localEngine === engine && launchGenerationRef.current === generation);
+          if (unmountedRef.current || !matchesActiveEngine) return;
           launchGenerationRef.current += 1;
+          inFlightLaunchRef.current = false;
+          clearLaunchTimeout();
           disposeEngineSafely(engine);
-          engineRef.current = null;
+          if (inFlightEngineRef.current === engine) {
+            inFlightEngineRef.current = null;
+          }
+          if (engineRef.current === engine) {
+            engineRef.current = null;
+          }
           setHud(null);
           setLaunchError(
             classifyLaunchError(
@@ -606,10 +622,16 @@ export function PlayExperience() {
       clearLaunchTimeout();
 
       if (!readyEngine || isStale() || timedOut) {
+        if (inFlightEngineRef.current === readyEngine) {
+          inFlightEngineRef.current = null;
+        }
         disposeEngineSafely(readyEngine);
         return;
       }
 
+      if (inFlightEngineRef.current === readyEngine) {
+        inFlightEngineRef.current = null;
+      }
       engineRef.current = readyEngine;
       readyEngine.unlockAudio();
       readyEngine.start();
@@ -617,20 +639,30 @@ export function PlayExperience() {
       setLoadPhase("Ready");
       setStage("playing");
     } catch (err) {
-      clearLaunchTimeout();
-      // Invalidate any late-resolving initialization steps from this launch generation
-      launchGenerationRef.current += 1;
-      disposeEngineSafely(localEngine);
-      disposeEngineSafely(engineRef.current);
-      engineRef.current = null;
+      if (inFlightEngineRef.current === localEngine) {
+        inFlightEngineRef.current = null;
+      }
+      if (launchGenerationRef.current === generation) {
+        clearLaunchTimeout();
+        // Invalidate any late-resolving initialization steps from this launch generation
+        launchGenerationRef.current += 1;
+        inFlightLaunchRef.current = false;
+        disposeEngineSafely(localEngine);
+        disposeEngineSafely(engineRef.current);
+        engineRef.current = null;
 
-      if (!unmountedRef.current) {
-        setLaunchError(classifyLaunchError(err, { continueSaved }));
-        setStage("error");
+        if (!unmountedRef.current) {
+          setLaunchError(classifyLaunchError(err, { continueSaved }));
+          setStage("error");
+        }
+      } else {
+        disposeEngineSafely(localEngine);
       }
     } finally {
-      clearLaunchTimeout();
-      inFlightLaunchRef.current = false;
+      if (launchGenerationRef.current === generation) {
+        clearLaunchTimeout();
+        inFlightLaunchRef.current = false;
+      }
     }
   };
 

@@ -7,6 +7,7 @@ import {
   RiggedCharacter,
   clearCharacterTemplateCache,
   parseCharacterGlbBuffer,
+  setCharacterFetchTimeoutForTests,
   setCharacterTemplateLoader,
   type CharacterActionState,
   type CharacterModelKey,
@@ -784,6 +785,81 @@ describe("RiggedCharacter Load State Machine, Renderability & Natural Animation 
         expect(afterReport.failureReason).toBeNull();
       } finally {
         char.dispose();
+      }
+    });
+
+    it("P1-01: rejects unrigged static human-sized Mesh GLB with zero SkinnedMeshes/bones as invalid_rig", async () => {
+      setCharacterTemplateLoader(async () => {
+        const unriggedGroup = new THREE.Group();
+        const staticMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.5, 1.8, 0.35),
+          new THREE.MeshStandardMaterial()
+        );
+        staticMesh.position.y = 0.9;
+        unriggedGroup.add(staticMesh);
+        return unriggedGroup;
+      });
+
+      const scene = new THREE.Scene();
+      const char = new RiggedCharacter("/assets/models/characters/unrigged_box.glb", 1.78);
+      scene.add(char.root);
+
+      try {
+        expect(await char.waitForReady()).toBe(false);
+        expect(char.isReady()).toBe(false);
+        expect(char.getLoadState()).toBe("failed");
+        expect(char.getLoadTelemetry().errorKind).toBe("invalid_rig");
+        const report = char.getRenderabilityReport();
+        expect(report.rigReady).toBe(false);
+        expect(report.skinnedMeshCount).toBe(0);
+        expect(report.failureReason).toBe("load_failed:invalid_rig");
+      } finally {
+        char.dispose();
+      }
+    });
+
+    it("P1-03: aborts and evicts stalled character requests on dispose/timeout so Retry Launch performs a fresh load", async () => {
+      const realGlb = await readRealGlbArrayBuffer(CHARACTER_MODEL_URLS.man_casual);
+      setCharacterTemplateLoader(null);
+      setCharacterFetchTimeoutForTests(80);
+
+      let fetchCalls = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+        fetchCalls += 1;
+        if (fetchCalls === 1) {
+          // Simulate a stalled network request that never resolves unless aborted
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new Error("AbortError: stalled request cancelled"));
+            });
+          });
+        }
+        return Promise.resolve(
+          makeMockResponse({
+            status: 200,
+            contentType: "model/gltf-binary",
+            body: realGlb,
+          })
+        );
+      });
+
+      const char1 = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+      // Dispose mid-flight before the stalled request settles (simulating timeout / Retry Launch teardown)
+      await new Promise((r) => setTimeout(r, 15));
+      char1.dispose();
+      expect(fetchCalls).toBe(1);
+
+      const scene = new THREE.Scene();
+      const char2 = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+      scene.add(char2.root);
+      try {
+        expect(await char2.waitForReady()).toBe(true);
+        expect(fetchCalls).toBe(2);
+        expect(char2.getRenderabilityReport().rigReady).toBe(true);
+        expect(char2.getRenderabilityReport().skinnedMeshCount).toBeGreaterThan(0);
+      } finally {
+        char2.dispose();
+        setCharacterFetchTimeoutForTests(null);
       }
     });
   });
