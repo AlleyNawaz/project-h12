@@ -134,6 +134,24 @@ export const OUTFIT_PRESETS: readonly OutfitPreset[] = [
     costCredits: 450,
     unlockedByDefault: false,
   },
+  {
+    id: "outfit_campus_woman_casual",
+    name: "H-12 Scholar Casual (Alt)",
+    jacketColor: "#506458",
+    pantsColor: "#2b2f36",
+    accentColor: "#d4923a",
+    costCredits: 0,
+    unlockedByDefault: true,
+  },
+  {
+    id: "outfit_campus_woman_formal",
+    name: "Margalla Blazer Ensemble",
+    jacketColor: "#7e463b",
+    pantsColor: "#232529",
+    accentColor: "#e6dbc9",
+    costCredits: 180,
+    unlockedByDefault: false,
+  },
 ];
 
 export interface KeyBindings {

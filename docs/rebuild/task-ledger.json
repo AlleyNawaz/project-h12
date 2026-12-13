@@ -19,7 +19,8 @@
       "title": "Player vitals (health/stamina), notification TTL, occupancy state, and fictional arena rules",
       "owner": "delegate-worktree",
       "branch": "feat/h12-w1a-vitals-arena-state",
-      "status": "planned",
+      "pushedSha": "20fd9349bd2a2418c01854c046e873b334b53309",
+      "status": "verified",
       "dependencies": ["W0-ASSETS-DOCS"],
       "writablePaths": ["packages/gameplay/src/vitals/**", "packages/gameplay/src/notifications/**", "packages/gameplay/src/arena/**", "tests/vitals-arena.test.ts"]
     },

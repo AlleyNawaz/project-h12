@@ -4,3 +4,6 @@ export * from "./environment/EnvironmentSimulation";
 export * from "./missions/MissionManager";
 export * from "./economy/PlayerProgression";
 export * from "./save/SaveSystem";
+export * from "./vitals/PlayerVitals";
+export * from "./notifications/NotificationQueue";
+export * from "./arena/ActionArenaState";
