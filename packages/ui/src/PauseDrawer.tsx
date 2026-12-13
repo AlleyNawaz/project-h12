@@ -9,9 +9,17 @@ import type {
   KeyBindings,
   MissionDef,
 } from "@h12/content";
-import { GRAPHICS_PRESETS, OUTFIT_PRESETS } from "@h12/content";
+import { DEFAULT_KEY_BINDINGS, GRAPHICS_PRESETS, OUTFIT_PRESETS } from "@h12/content";
 import type { EconomyStateSnapshot, MissionStatus, WeatherPreset } from "@h12/gameplay";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+export interface CastRelationshipEntry {
+  id: string;
+  name: string;
+  role: string;
+  tier: "warm" | "neutral" | "cool";
+  score: number;
+}
 
 export interface PauseDrawerProps {
   open: boolean;
@@ -44,6 +52,7 @@ export interface PauseDrawerProps {
   onUpdateAccessibility: (next: AccessibilitySettings) => void;
   onUpdateKeyBindings: (next: KeyBindings) => void;
   world: H12WorldData;
+  castRelationships?: ReadonlyArray<CastRelationshipEntry>;
 }
 
 type DrawerTab = "play" | "missions" | "environment" | "wardrobe" | "settings";
@@ -54,6 +63,109 @@ interface LightingPresetOption {
   timeOfDayHours: number;
   clockLabel: string;
   hdriNote: string;
+}
+
+export interface KeyBindingResolution {
+  nextBindings: KeyBindings;
+  conflictAction: keyof KeyBindings | null;
+  swappedToCode: string | null;
+}
+
+const KEY_ACTION_LABELS: Record<keyof KeyBindings, string> = {
+  forward: "Move Forward",
+  backward: "Move Backward",
+  left: "Strafe Left",
+  right: "Strafe Right",
+  sprint: "Sprint",
+  jump: "Jump / Dodge",
+  crouch: "Crouch",
+  interact: "Interact / Talk",
+  vehicle: "Enter / Exit Vehicle",
+  camera: "Switch Camera",
+  map: "Campus Map",
+  photo: "Photo Mode",
+  recover: "Recover Position",
+};
+
+export const GRAPHICS_PRESET_TRADEOFFS: Record<
+  Exclude<GraphicsPresetId, "custom">,
+  { label: string; summary: string }
+> = {
+  low: {
+    label: "Low",
+    summary:
+      "Reduces internal render scale to 75%, uses 512 px shadow maps, disables antialiasing, shortens draw distance to 320 m, and lowers pedestrian and traffic caps.",
+  },
+  medium: {
+    label: "Medium (Safe Baseline)",
+    summary:
+      "Native 100% render scale with 1024 px shadows, antialiasing enabled, 520 m draw distance, and balanced pedestrian (16) and traffic (6) caps.",
+  },
+  high: {
+    label: "High",
+    summary:
+      "Native 100% render scale with sharper 2048 px shadows, wider 760 m draw distance, and denser campus activity (24 pedestrians, 9 traffic vehicles).",
+  },
+  ultra: {
+    label: "Ultra",
+    summary:
+      "Supersamples to 125% render scale with 2048 px shadows, full 100% vegetation density, 960 m draw distance, and elevated crowd and traffic caps.",
+  },
+  cinematic: {
+    label: "Cinematic",
+    summary:
+      "Maximum detail for captures and high-end GPUs: 150% render scale, 4096 px shadows, 1200 m draw distance, full foliage, and maximum campus population.",
+  },
+};
+
+export function resolveKeyBindingChange(
+  current: KeyBindings,
+  action: keyof KeyBindings,
+  nextCode: string
+): KeyBindingResolution {
+  const previousCode = current[action];
+  const actions = Object.keys(current) as Array<keyof KeyBindings>;
+  const conflictAction =
+    actions.find((other) => other !== action && current[other] === nextCode) ?? null;
+
+  if (!conflictAction) {
+    return {
+      nextBindings: { ...current, [action]: nextCode },
+      conflictAction: null,
+      swappedToCode: null,
+    };
+  }
+
+  const swappedToCode = previousCode !== nextCode ? previousCode : "";
+  return {
+    nextBindings: {
+      ...current,
+      [action]: nextCode,
+      [conflictAction]: swappedToCode,
+    },
+    conflictAction,
+    swappedToCode,
+  };
+}
+
+export function findDuplicateKeyBindingActions(
+  bindings: KeyBindings
+): ReadonlySet<keyof KeyBindings> {
+  const byCode = new Map<string, Array<keyof KeyBindings>>();
+  for (const action of Object.keys(bindings) as Array<keyof KeyBindings>) {
+    const code = bindings[action];
+    if (!code) continue;
+    const list = byCode.get(code) ?? [];
+    list.push(action);
+    byCode.set(code, list);
+  }
+  const duplicates = new Set<keyof KeyBindings>();
+  for (const actions of byCode.values()) {
+    if (actions.length > 1) {
+      for (const action of actions) duplicates.add(action);
+    }
+  }
+  return duplicates;
 }
 
 const LIGHTING_PRESETS: readonly LightingPresetOption[] = [
@@ -95,13 +207,73 @@ const LIGHTING_PRESETS: readonly LightingPresetOption[] = [
 ];
 
 export function PauseDrawer(props: PauseDrawerProps) {
+  const { open, onClose, keyBindings, onUpdateKeyBindings } = props;
   const [tab, setTab] = useState<DrawerTab>("play");
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [wardrobeMessage, setWardrobeMessage] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
+  const [graphicsMessage, setGraphicsMessage] = useState<string | null>(null);
+  const [rebindNotice, setRebindNotice] = useState<{
+    tone: "info" | "warning";
+    text: string;
+  } | null>(null);
   const [importText, setImportText] = useState("");
   const [rebindingAction, setRebindingAction] = useState<keyof KeyBindings | null>(null);
 
-  if (!props.open) return null;
+  // Global keyboard handler while drawer is open: rebinding capture + clean Escape dismissal
+  useEffect(() => {
+    if (!open) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (rebindingAction) {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (event.key === "Escape") {
+          setRebindingAction(null);
+          setRebindNotice({
+            tone: "info",
+            text: `Cancelled rebinding for ${KEY_ACTION_LABELS[rebindingAction]}.`,
+          });
+          return;
+        }
+
+        const resolution = resolveKeyBindingChange(keyBindings, rebindingAction, event.code);
+        onUpdateKeyBindings(resolution.nextBindings);
+        setRebindingAction(null);
+
+        if (resolution.conflictAction) {
+          const targetLabel = KEY_ACTION_LABELS[rebindingAction];
+          const conflictLabel = KEY_ACTION_LABELS[resolution.conflictAction];
+          const swappedText = resolution.swappedToCode
+            ? `Swapped ${conflictLabel} to ${resolution.swappedToCode}.`
+            : `Cleared previous binding on ${conflictLabel}.`;
+          setRebindNotice({
+            tone: "warning",
+            text: `Key conflict resolved: ${event.code} was already assigned to ${conflictLabel}. Assigned ${event.code} to ${targetLabel}. ${swappedText}`,
+          });
+        } else {
+          setRebindNotice({
+            tone: "info",
+            text: `Assigned ${event.code} to ${KEY_ACTION_LABELS[rebindingAction]}.`,
+          });
+        }
+        return;
+      }
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, rebindingAction, keyBindings, onUpdateKeyBindings, onClose]);
+
+  if (!open) return null;
+
+  const motionClass = props.accessibility.reducedMotion ? "transition-none" : "transition";
+  const duplicateActions = findDuplicateKeyBindingActions(props.keyBindings);
 
   const handleSave = async () => {
     try {
@@ -169,13 +341,37 @@ export function PauseDrawer(props: PauseDrawerProps) {
     props.onResume();
   };
 
+  const handleResetSafeMediumDefaults = () => {
+    props.onSelectPreset("medium");
+    setGraphicsMessage(
+      "Applied Safe Medium defaults (100% render scale, 1024 px shadows, 520 m draw distance, 16 pedestrians, 6 traffic)."
+    );
+  };
+
+  const handleResetDefaultKeyBindings = () => {
+    setRebindingAction(null);
+    props.onUpdateKeyBindings({ ...DEFAULT_KEY_BINDINGS });
+    setRebindNotice({
+      tone: "info",
+      text: "Restored default keyboard bindings with zero conflicts.",
+    });
+  };
+
+  const hasCastRelationships =
+    Boolean(props.castRelationships) && (props.castRelationships?.length ?? 0) > 0;
+
   const tabs: Array<{ id: DrawerTab; label: string }> = [
     { id: "play", label: "Session" },
-    { id: "missions", label: "Missions" },
+    { id: "missions", label: hasCastRelationships ? "Missions & Cast" : "Missions" },
     { id: "environment", label: "Atmosphere" },
     { id: "wardrobe", label: "Wardrobe" },
     { id: "settings", label: "Settings" },
   ];
+
+  const activePresetDescription =
+    props.graphics.preset === "custom"
+      ? "Custom overrides active. Use the sliders below or reset to Safe Medium defaults if visual clarity or responsiveness drops."
+      : GRAPHICS_PRESET_TRADEOFFS[props.graphics.preset].summary;
 
   return (
     <div
@@ -183,21 +379,11 @@ export function PauseDrawer(props: PauseDrawerProps) {
       aria-modal="true"
       aria-label="PROJECT H-12 Pause Menu"
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d0f0d]/85 p-4 text-[#f3efe6]"
-      onKeyDown={(e) => {
-        if (rebindingAction) {
-          e.preventDefault();
-          e.stopPropagation();
-          props.onUpdateKeyBindings({ ...props.keyBindings, [rebindingAction]: e.code });
-          setRebindingAction(null);
-          return;
-        }
-        if (e.key === "Escape") props.onClose();
-      }}
     >
       <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-md border border-[#f3efe6]/20 bg-[#171a17] shadow-2xl">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f3efe6]/15 px-6 py-4">
           <div>
-            <p className="font-mono text-xs uppercase tracking-wider text-[#d4923a]">
+            <p className="font-mono text-xs uppercase tracking-wider text-[#f2be6b]">
               Sector H-12 Simulation Paused
             </p>
             <h2 className="text-xl font-semibold text-[#f3efe6]">PROJECT H-12</h2>
@@ -206,7 +392,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
             <button
               type="button"
               onClick={props.onResume}
-              className="cursor-pointer rounded bg-[#d4923a] px-4 py-2 text-sm font-semibold text-[#141614] transition hover:bg-[#e1a24c] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
+              className={`min-h-[40px] cursor-pointer rounded bg-[#d4923a] px-4 py-2 text-sm font-semibold text-[#141614] ${motionClass} hover:bg-[#e1a24c] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
             >
               Resume Campus
             </button>
@@ -222,11 +408,14 @@ export function PauseDrawer(props: PauseDrawerProps) {
               key={t.id}
               type="button"
               aria-pressed={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={`cursor-pointer rounded px-3.5 py-2 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${
+              onClick={() => {
+                setTab(t.id);
+                setRebindingAction(null);
+              }}
+              className={`min-h-[40px] cursor-pointer rounded px-3.5 py-2 text-sm font-medium ${motionClass} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] ${
                 tab === t.id
                   ? "bg-[#2a3329] text-[#f3efe6]"
-                  : "text-[#c8c2b6] hover:bg-[#1f241f] hover:text-[#f3efe6]"
+                  : "text-[#d4cec2] hover:bg-[#1f241f] hover:text-[#f3efe6]"
               }`}
             >
               {t.label}
@@ -241,40 +430,40 @@ export function PauseDrawer(props: PauseDrawerProps) {
                 <button
                   type="button"
                   onClick={handleSave}
-                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+                  className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
                 >
                   Save Progress Locally
-                  <span className="mt-0.5 block text-xs text-[#b5afa2]">
+                  <span className="mt-0.5 block text-xs text-[#c8c2b6]">
                     Writes checksum-verified state to IndexedDB
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={handleLoad}
-                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+                  className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
                 >
                   Load Saved Progress
-                  <span className="mt-0.5 block text-xs text-[#b5afa2]">
+                  <span className="mt-0.5 block text-xs text-[#c8c2b6]">
                     Restores position, credits, outfits, and quests
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={props.onRecover}
-                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+                  className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
                 >
                   Recover Position (R)
-                  <span className="mt-0.5 block text-xs text-[#b5afa2]">
+                  <span className="mt-0.5 block text-xs text-[#c8c2b6]">
                     Returns player or vehicle safely to clear ground
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={props.onToggleFullscreen}
-                  className="cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+                  className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
                 >
                   Toggle Fullscreen Viewport
-                  <span className="mt-0.5 block text-xs text-[#b5afa2]">
+                  <span className="mt-0.5 block text-xs text-[#c8c2b6]">
                     Switch between browser window and fullscreen
                   </span>
                 </button>
@@ -282,7 +471,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   type="button"
                   disabled={!props.onTeleportToArena}
                   onClick={handleTeleportToArena}
-                  className="cursor-pointer rounded border border-[#d4923a]/60 bg-[#262015] px-4 py-3 text-left text-sm font-semibold text-[#f3efe6] transition hover:border-[#f2be6b] hover:bg-[#312818] active:bg-[#1f1a11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:border-[#f3efe6]/15 disabled:bg-[#1c1f1c] disabled:opacity-55 sm:col-span-2"
+                  className={`cursor-pointer rounded border border-[#d4923a]/60 bg-[#262015] px-4 py-3 text-left text-sm font-semibold text-[#f3efe6] ${motionClass} hover:border-[#f2be6b] hover:bg-[#312818] active:bg-[#1f1a11] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:border-[#f3efe6]/15 disabled:bg-[#1c1f1c] disabled:opacity-55 sm:col-span-2`}
                 >
                   <span className="flex items-center justify-between gap-2">
                     <span>Travel to South Ring Action Arena (Fictional)</span>
@@ -314,12 +503,12 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   <button
                     type="button"
                     onClick={handleExportDownload}
-                    className="cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium transition hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
+                    className={`min-h-[38px] cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
                   >
                     Download JSON Backup
                   </button>
                 </div>
-                <label htmlFor="h12-save-import" className="block pt-2 text-xs text-[#c8c2b6]">
+                <label htmlFor="h12-save-import" className="block pt-2 text-xs text-[#d4cec2]">
                   Paste validated JSON save envelope to import:
                 </label>
                 <textarea
@@ -328,19 +517,19 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
                   placeholder='{"payload":{...},"checksum":"..."}'
-                  className="w-full rounded border border-[#f3efe6]/20 bg-[#101210] p-2 font-mono text-xs text-[#f3efe6]"
+                  className="w-full rounded border border-[#f3efe6]/20 bg-[#101210] p-2 font-mono text-xs text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                 />
                 <button
                   type="button"
                   disabled={importText.trim().length === 0}
                   onClick={handleImportSubmit}
-                  className="cursor-pointer rounded bg-[#495b45] px-3 py-1.5 text-xs font-semibold text-[#f3efe6] transition hover:bg-[#576c52] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45"
+                  className={`min-h-[38px] cursor-pointer rounded bg-[#495b45] px-3 py-1.5 text-xs font-semibold text-[#f3efe6] ${motionClass} hover:bg-[#576c52] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45`}
                 >
                   Verify and Import Save
                 </button>
               </div>
 
-              <div className="border-t border-[#f3efe6]/12 pt-3 text-xs text-[#b5afa2]">
+              <div className="border-t border-[#f3efe6]/12 pt-3 text-xs text-[#c8c2b6]">
                 World Version: <span className="font-mono text-[#f3efe6]">{props.world.worldVersion}</span>{" "}
                 | Attribution: {props.world.attribution}
               </div>
@@ -348,61 +537,119 @@ export function PauseDrawer(props: PauseDrawerProps) {
           )}
 
           {tab === "missions" && (
-            <div className="space-y-3">
-              {props.missions.length === 0 ? (
-                <p className="rounded border border-[#f3efe6]/15 bg-[#1e221e] px-4 py-6 text-center text-sm text-[#c8c2b6]">
-                  No missions available in this session.
-                </p>
-              ) : (
-                props.missions.map(({ mission, status }) => (
-                  <div
-                    key={mission.id}
-                    className="flex flex-col justify-between gap-3 rounded border border-[#f3efe6]/15 bg-[#1e221e] p-4 sm:flex-row sm:items-center"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-[11px] uppercase text-[#d4923a]">
-                          {mission.category === "story" ? `Chapter ${mission.chapter}` : "Side Activity"}
-                        </span>
-                        <span className="rounded bg-[#2b312b] px-2 py-0.5 text-[11px] uppercase text-[#e4ddd0]">
-                          {status}
-                        </span>
+            <div className="space-y-6">
+              <div className="space-y-3">
+                {props.missions.length === 0 ? (
+                  <p className="rounded border border-[#f3efe6]/15 bg-[#1e221e] px-4 py-6 text-center text-sm text-[#d4cec2]">
+                    No missions available in this session.
+                  </p>
+                ) : (
+                  props.missions.map(({ mission, status }) => (
+                    <div
+                      key={mission.id}
+                      className="flex flex-col justify-between gap-3 rounded border border-[#f3efe6]/15 bg-[#1e221e] p-4 sm:flex-row sm:items-center"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] uppercase text-[#f2be6b]">
+                            {mission.category === "story" ? `Chapter ${mission.chapter}` : "Side Activity"}
+                          </span>
+                          <span className="rounded bg-[#2b312b] px-2 py-0.5 text-[11px] uppercase text-[#e4ddd0]">
+                            {status}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-semibold text-[#f3efe6]">{mission.title}</h3>
+                        <p className="text-sm text-[#d4cec2]">{mission.summary}</p>
+                        <p className="font-mono text-xs text-[#a8bf9d]">
+                          Reward: {mission.rewardCredits} Campus Credits
+                          {mission.rewardUnlockId ? " + Wardrobe Unlock" : ""}
+                        </p>
                       </div>
-                      <h3 className="text-base font-semibold text-[#f3efe6]">{mission.title}</h3>
-                      <p className="text-sm text-[#c8c2b6]">{mission.summary}</p>
-                      <p className="font-mono text-xs text-[#a8bf9d]">
-                        Reward: {mission.rewardCredits} Campus Credits
-                        {mission.rewardUnlockId ? " + Wardrobe Unlock" : ""}
-                      </p>
+                      <div className="shrink-0">
+                        {status === "active" ? (
+                          <button
+                            type="button"
+                            onClick={props.onAbandonMission}
+                            className={`min-h-[38px] cursor-pointer rounded border border-[#d4923a] px-3.5 py-2 text-xs font-semibold text-[#f3efe6] ${motionClass} hover:bg-[#2a251c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                          >
+                            Abandon
+                          </button>
+                        ) : status === "available" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              props.onStartMission(mission.id);
+                              props.onResume();
+                            }}
+                            className={`min-h-[38px] cursor-pointer rounded bg-[#d4923a] px-3.5 py-2 text-xs font-semibold text-[#141614] ${motionClass} hover:bg-[#e1a24c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
+                          >
+                            Track Mission
+                          </button>
+                        ) : (
+                          <span className="text-xs text-[#c8c2b6]">
+                            {status === "completed" ? "Finished" : "Complete earlier chapter"}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="shrink-0">
-                      {status === "active" ? (
-                        <button
-                          type="button"
-                          onClick={props.onAbandonMission}
-                          className="cursor-pointer rounded border border-[#d4923a] px-3.5 py-2 text-xs font-semibold text-[#f3efe6] transition hover:bg-[#2a251c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]"
-                        >
-                          Abandon
-                        </button>
-                      ) : status === "available" ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            props.onStartMission(mission.id);
-                            props.onResume();
-                          }}
-                          className="cursor-pointer rounded bg-[#d4923a] px-3.5 py-2 text-xs font-semibold text-[#141614] transition hover:bg-[#e1a24c] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]"
-                        >
-                          Track Mission
-                        </button>
-                      ) : (
-                        <span className="text-xs text-[#b5afa2]">
-                          {status === "completed" ? "Finished" : "Complete earlier chapter"}
-                        </span>
-                      )}
-                    </div>
+                  ))
+                )}
+              </div>
+
+              {hasCastRelationships && props.castRelationships && (
+                <section
+                  aria-label="Campus Cast Relationships"
+                  className="space-y-3 border-t border-[#f3efe6]/15 pt-5"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-[#f3efe6]">
+                      Campus Cast Relationships
+                    </h3>
+                    <span className="font-mono text-[11px] text-[#c8c2b6]">
+                      Updated by dialogue replies and campus favors
+                    </span>
                   </div>
-                ))
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {props.castRelationships.map((member) => {
+                      const tierMarker =
+                        member.tier === "warm"
+                          ? "[WARM]"
+                          : member.tier === "cool"
+                            ? "[COOL]"
+                            : "[NEUTRAL]";
+                      const tierStyle =
+                        member.tier === "warm"
+                          ? "border-[#6da364]/60 bg-[#1b241a] text-[#b8e0b2]"
+                          : member.tier === "cool"
+                            ? "border-[#df7857]/60 bg-[#281b17] text-[#f5b9a8]"
+                            : "border-[#f3efe6]/25 bg-[#252925] text-[#e4ddd0]";
+                      const signedScore = member.score > 0 ? `+${member.score}` : `${member.score}`;
+                      return (
+                        <div
+                          key={member.id}
+                          className="flex items-center justify-between gap-3 rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-3.5 py-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-[#f3efe6]">
+                              {member.name}
+                            </p>
+                            <p className="truncate text-xs text-[#c8c2b6]">{member.role}</p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span
+                              className={`rounded-xs border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${tierStyle}`}
+                            >
+                              {tierMarker}
+                            </span>
+                            <span className="font-mono text-xs font-semibold text-[#f3efe6]">
+                              {signedScore}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
               )}
             </div>
           )}
@@ -414,7 +661,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   <h3 className="text-sm font-semibold text-[#f3efe6]">
                     One-Click Lighting & HDRI Sky Presets
                   </h3>
-                  <span className="font-mono text-[11px] text-[#b5afa2]">
+                  <span className="font-mono text-[11px] text-[#c8c2b6]">
                     Syncs weather, sun arc, and Poly Haven HDRI sky
                   </span>
                 </div>
@@ -427,7 +674,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                         type="button"
                         aria-pressed={isActive}
                         onClick={() => handleApplyLightingPreset(preset)}
-                        className={`cursor-pointer rounded border px-3.5 py-2.5 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${
+                        className={`cursor-pointer rounded border px-3.5 py-2.5 text-left ${motionClass} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] ${
                           isActive
                             ? "border-[#d4923a] bg-[#2a251c] text-[#f3efe6]"
                             : "border-[#f3efe6]/15 bg-[#1e221e] text-[#d4cec2] hover:border-[#f3efe6]/40 hover:text-[#f3efe6]"
@@ -443,7 +690,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                             </span>
                           )}
                         </span>
-                        <span className="mt-1 block font-mono text-[11px] text-[#c8c2b6]">
+                        <span className="mt-1 block font-mono text-[11px] text-[#d4cec2]">
                           {preset.clockLabel} | {preset.hdriNote}
                         </span>
                       </button>
@@ -458,7 +705,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   className="mb-2 flex items-center justify-between text-sm font-medium text-[#f3efe6]"
                 >
                   <span>Simulated Time of Day</span>
-                  <span className="font-mono text-[#d4923a]">
+                  <span className="font-mono text-[#f2be6b]">
                     {String(Math.floor(props.timeOfDayHours)).padStart(2, "0")}:
                     {String(Math.floor((props.timeOfDayHours % 1) * 60)).padStart(2, "0")} PKT
                   </span>
@@ -471,9 +718,9 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   step={0.1}
                   value={props.timeOfDayHours}
                   onChange={(e) => props.onSetTimeOfDay(Number(e.target.value))}
-                  className="w-full accent-[#d4923a]"
+                  className="w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                 />
-                <div className="mt-1 flex justify-between font-mono text-[11px] text-[#b5afa2]">
+                <div className="mt-1 flex justify-between font-mono text-[11px] text-[#c8c2b6]">
                   <span>00:00 Night</span>
                   <span>06:30 Dawn</span>
                   <span>12:30 Noon</span>
@@ -489,11 +736,11 @@ export function PauseDrawer(props: PauseDrawerProps) {
               <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#f3efe6]/15 bg-[#1e221e] px-4 py-3">
                 <div>
                   <span className="block text-sm font-medium text-[#f3efe6]">Available Balance</span>
-                  <span className="text-xs text-[#c8c2b6]">
+                  <span className="text-xs text-[#d4cec2]">
                     Applies full rigged 3D character model ({OUTFIT_PRESETS.length} outfits)
                   </span>
                 </div>
-                <span className="font-mono text-base font-semibold text-[#d4923a]">
+                <span className="font-mono text-base font-semibold text-[#f2be6b]">
                   {props.progression.credits} Campus Credits
                 </span>
               </div>
@@ -536,7 +783,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                         </div>
                         <div>
                           <p className="text-sm font-semibold text-[#f3efe6]">{outfit.name}</p>
-                          <p className="font-mono text-xs text-[#c8c2b6]">
+                          <p className="font-mono text-xs text-[#d4cec2]">
                             {unlocked ? "Owned" : `${outfit.costCredits} Credits`}
                           </p>
                         </div>
@@ -545,7 +792,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                         type="button"
                         disabled={equipped}
                         onClick={() => handleEquipOutfit(outfit.id, outfit.name)}
-                        className={`shrink-0 cursor-pointer rounded px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] ${
+                        className={`min-h-[38px] shrink-0 cursor-pointer rounded px-3 py-1.5 text-xs font-semibold ${motionClass} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] ${
                           equipped
                             ? "cursor-not-allowed border border-[#6da364]/50 bg-[#2d3b2b] text-[#d5e8d1]"
                             : "bg-[#d4923a] text-[#141614] hover:bg-[#e5a650] active:bg-[#c2822e]"
@@ -561,7 +808,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
               <div>
                 <h3 className="mb-2 text-sm font-semibold text-[#f3efe6]">Explorer Inventory</h3>
                 {props.progression.inventory.length === 0 ? (
-                  <p className="rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-4 py-3 text-xs text-[#c8c2b6]">
+                  <p className="rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-4 py-3 text-xs text-[#d4cec2]">
                     No explorer items collected yet.
                   </p>
                 ) : (
@@ -572,7 +819,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                         className="flex items-center justify-between px-4 py-2.5 text-sm"
                       >
                         <span>{item.name}</span>
-                        <span className="font-mono text-xs text-[#c8c2b6]">x{item.quantity}</span>
+                        <span className="font-mono text-xs text-[#d4cec2]">x{item.quantity}</span>
                       </li>
                     ))}
                   </ul>
@@ -583,84 +830,173 @@ export function PauseDrawer(props: PauseDrawerProps) {
 
           {tab === "settings" && (
             <div className="space-y-6">
-              <div>
-                <h3 className="mb-2 text-sm font-semibold text-[#f3efe6]">Graphics Quality Tier</h3>
+              {/* Graphics Tier & Honest Factual Tradeoffs */}
+              <section aria-label="Graphics Quality Settings" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#f3efe6]">Graphics Quality Tier</h3>
+                    <p className="text-xs text-[#c8c2b6]">
+                      Select a preset to adjust render scale, shadow resolution, view distance, and campus crowd caps.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleResetSafeMediumDefaults}
+                    className={`min-h-[38px] cursor-pointer rounded border border-[#d4923a]/65 bg-[#262015] px-3 py-1.5 text-xs font-semibold text-[#f2be6b] ${motionClass} hover:border-[#f2be6b] hover:bg-[#312818] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                  >
+                    Reset to Safe Medium Defaults
+                  </button>
+                </div>
+
                 <div className="flex flex-wrap gap-2">
                   {(Object.keys(GRAPHICS_PRESETS) as Array<Exclude<GraphicsPresetId, "custom">>).map(
-                    (preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => props.onSelectPreset(preset)}
-                        className={`cursor-pointer rounded border px-3 py-1.5 text-xs font-semibold uppercase ${
-                          props.graphics.preset === preset
-                            ? "border-[#d4923a] bg-[#d4923a] text-[#141614]"
-                            : "border-[#f3efe6]/20 bg-[#1e221e] text-[#e4ddd0]"
-                        }`}
-                      >
-                        {preset}
-                      </button>
-                    )
+                    (preset) => {
+                      const active = props.graphics.preset === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            props.onSelectPreset(preset);
+                            setGraphicsMessage(null);
+                          }}
+                          className={`min-h-[40px] cursor-pointer rounded border px-3.5 py-1.5 text-xs font-semibold uppercase ${motionClass} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] ${
+                            active
+                              ? "border-[#d4923a] bg-[#d4923a] text-[#141614]"
+                              : "border-[#f3efe6]/20 bg-[#1e221e] text-[#e4ddd0] hover:border-[#f3efe6]/45"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      );
+                    }
                   )}
                 </div>
 
-                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <label className="block text-xs text-[#c8c2b6]">
+                {/* Factual Active Tier Tradeoff Card (Zero invented FPS estimates) */}
+                <div className="rounded border border-[#f3efe6]/15 bg-[#1b1f1b] p-3.5">
+                  <p className="text-xs leading-relaxed text-[#ece7dc]">
+                    {activePresetDescription}
+                  </p>
+                  <dl className="mt-2.5 grid grid-cols-2 gap-2 border-t border-[#f3efe6]/10 pt-2.5 font-mono text-[11px] sm:grid-cols-3">
+                    <div>
+                      <dt className="text-[#c8c2b6]">Render Scale</dt>
+                      <dd className="text-[#f3efe6]">
+                        {Math.round(props.graphics.renderScale * 100)}%
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#c8c2b6]">Shadow Map</dt>
+                      <dd className="text-[#f3efe6]">
+                        {props.graphics.shadowMapSize > 0
+                          ? `${props.graphics.shadowMapSize} px`
+                          : "Off"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#c8c2b6]">Draw Distance</dt>
+                      <dd className="text-[#f3efe6]">{props.graphics.drawDistanceM} m</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#c8c2b6]">Pedestrian Cap</dt>
+                      <dd className="text-[#f3efe6]">{props.graphics.pedestrianCount}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#c8c2b6]">Traffic Cap</dt>
+                      <dd className="text-[#f3efe6]">{props.graphics.trafficCount}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#c8c2b6]">Antialiasing</dt>
+                      <dd className="text-[#f3efe6]">
+                        {props.graphics.antialias ? "Enabled" : "Disabled"}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+
+                {graphicsMessage && (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    className="rounded border border-[#6da364]/50 bg-[#1b241a] px-3 py-2 text-xs text-[#e4f0e1]"
+                  >
+                    {graphicsMessage}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
+                  <label htmlFor="h12-render-scale" className="block text-xs text-[#d4cec2]">
                     Render Scale ({Math.round(props.graphics.renderScale * 100)}%)
                     <input
+                      id="h12-render-scale"
                       type="range"
                       min={0.5}
                       max={1.5}
                       step={0.05}
                       value={props.graphics.renderScale}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setGraphicsMessage(null);
                         props.onUpdateGraphics({
                           ...props.graphics,
                           preset: "custom",
                           renderScale: Number(e.target.value),
-                        })
-                      }
-                      className="mt-1 w-full accent-[#d4923a]"
+                        });
+                      }}
+                      className="mt-1 w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                     />
                   </label>
-                  <label className="block text-xs text-[#c8c2b6]">
+                  <label htmlFor="h12-draw-distance" className="block text-xs text-[#d4cec2]">
                     Draw Distance ({props.graphics.drawDistanceM} m)
                     <input
+                      id="h12-draw-distance"
                       type="range"
                       min={220}
                       max={1200}
                       step={40}
                       value={props.graphics.drawDistanceM}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setGraphicsMessage(null);
                         props.onUpdateGraphics({
                           ...props.graphics,
                           preset: "custom",
                           drawDistanceM: Number(e.target.value),
-                        })
-                      }
-                      className="mt-1 w-full accent-[#d4923a]"
+                        });
+                      }}
+                      className="mt-1 w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                     />
                   </label>
                 </div>
-              </div>
+              </section>
 
-              <div className="border-t border-[#f3efe6]/12 pt-4">
-                <h3 className="mb-3 text-sm font-semibold text-[#f3efe6]">Audio Mixer</h3>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+              {/* Audio Mixer: Mute + Master / Ambience / SFX / Music */}
+              <section
+                aria-label="Audio Mixer Settings"
+                className="space-y-3 border-t border-[#f3efe6]/12 pt-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[#f3efe6]">Audio Mixer</h3>
+                  <label
+                    htmlFor="h12-audio-mute"
+                    className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#f3efe6]"
+                  >
                     <input
+                      id="h12-audio-mute"
                       type="checkbox"
                       checked={props.audio.muted}
                       onChange={(e) =>
                         props.onUpdateAudio({ ...props.audio, muted: e.target.checked })
                       }
-                      className="accent-[#d4923a]"
+                      className="h-4 w-4 cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                     />
                     Mute All Audio
                   </label>
-                  <label className="block text-xs text-[#c8c2b6]">
-                    Master ({Math.round(props.audio.masterVolume * 100)}%)
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label htmlFor="h12-audio-master" className="block text-xs text-[#d4cec2]">
+                    Master Volume ({Math.round(props.audio.masterVolume * 100)}%)
                     <input
+                      id="h12-audio-master"
                       type="range"
                       min={0}
                       max={1}
@@ -672,12 +1008,13 @@ export function PauseDrawer(props: PauseDrawerProps) {
                           masterVolume: Number(e.target.value),
                         })
                       }
-                      className="mt-1 w-full accent-[#d4923a]"
+                      className="mt-1 w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                     />
                   </label>
-                  <label className="block text-xs text-[#c8c2b6]">
-                    Ambience ({Math.round(props.audio.ambienceVolume * 100)}%)
+                  <label htmlFor="h12-audio-ambience" className="block text-xs text-[#d4cec2]">
+                    Ambience Volume ({Math.round(props.audio.ambienceVolume * 100)}%)
                     <input
+                      id="h12-audio-ambience"
                       type="range"
                       min={0}
                       max={1}
@@ -689,17 +1026,80 @@ export function PauseDrawer(props: PauseDrawerProps) {
                           ambienceVolume: Number(e.target.value),
                         })
                       }
-                      className="mt-1 w-full accent-[#d4923a]"
+                      className="mt-1 w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
+                    />
+                  </label>
+                  <label htmlFor="h12-audio-sfx" className="block text-xs text-[#d4cec2]">
+                    SFX Volume ({Math.round(props.audio.sfxVolume * 100)}%)
+                    <input
+                      id="h12-audio-sfx"
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={props.audio.sfxVolume}
+                      onChange={(e) =>
+                        props.onUpdateAudio({
+                          ...props.audio,
+                          sfxVolume: Number(e.target.value),
+                        })
+                      }
+                      className="mt-1 w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
+                    />
+                  </label>
+                  <label htmlFor="h12-audio-music" className="block text-xs text-[#d4cec2]">
+                    Music Volume ({Math.round(props.audio.musicVolume * 100)}%)
+                    <input
+                      id="h12-audio-music"
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={props.audio.musicVolume}
+                      onChange={(e) =>
+                        props.onUpdateAudio({
+                          ...props.audio,
+                          musicVolume: Number(e.target.value),
+                        })
+                      }
+                      className="mt-1 w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                     />
                   </label>
                 </div>
-              </div>
+              </section>
 
-              <div className="border-t border-[#f3efe6]/12 pt-4">
-                <h3 className="mb-3 text-sm font-semibold text-[#f3efe6]">Accessibility & Controls</h3>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#e4ddd0]">
+              {/* Accessibility & Keyboard Controls */}
+              <section
+                aria-label="Accessibility and Keyboard Controls"
+                className="space-y-4 border-t border-[#f3efe6]/12 pt-4"
+              >
+                <h3 className="text-sm font-semibold text-[#f3efe6]">Accessibility & Controls</h3>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label
+                    htmlFor="h12-acc-subtitles"
+                    className="flex cursor-pointer items-center gap-2.5 rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-3 py-2.5 text-xs text-[#ece7dc]"
+                  >
                     <input
+                      id="h12-acc-subtitles"
+                      type="checkbox"
+                      checked={props.accessibility.subtitles}
+                      onChange={(e) =>
+                        props.onUpdateAccessibility({
+                          ...props.accessibility,
+                          subtitles: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
+                    />
+                    Subtitles
+                  </label>
+                  <label
+                    htmlFor="h12-acc-high-contrast"
+                    className="flex cursor-pointer items-center gap-2.5 rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-3 py-2.5 text-xs text-[#ece7dc]"
+                  >
+                    <input
+                      id="h12-acc-high-contrast"
                       type="checkbox"
                       checked={props.accessibility.highContrastHud}
                       onChange={(e) =>
@@ -708,12 +1108,34 @@ export function PauseDrawer(props: PauseDrawerProps) {
                           highContrastHud: e.target.checked,
                         })
                       }
-                      className="accent-[#d4923a]"
+                      className="h-4 w-4 cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                     />
-                    High-Contrast HUD
+                    High Contrast HUD
                   </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[#e4ddd0]">
+                  <label
+                    htmlFor="h12-acc-reduced-motion"
+                    className="flex cursor-pointer items-center gap-2.5 rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-3 py-2.5 text-xs text-[#ece7dc]"
+                  >
                     <input
+                      id="h12-acc-reduced-motion"
+                      type="checkbox"
+                      checked={props.accessibility.reducedMotion}
+                      onChange={(e) =>
+                        props.onUpdateAccessibility({
+                          ...props.accessibility,
+                          reducedMotion: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
+                    />
+                    Reduced Motion
+                  </label>
+                  <label
+                    htmlFor="h12-acc-invert-y"
+                    className="flex cursor-pointer items-center gap-2.5 rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-3 py-2.5 text-xs text-[#ece7dc]"
+                  >
+                    <input
+                      id="h12-acc-invert-y"
                       type="checkbox"
                       checked={props.accessibility.invertY}
                       onChange={(e) =>
@@ -722,13 +1144,35 @@ export function PauseDrawer(props: PauseDrawerProps) {
                           invertY: e.target.checked,
                         })
                       }
-                      className="accent-[#d4923a]"
+                      className="h-4 w-4 cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                     />
                     Invert Mouse Y
                   </label>
-                  <label className="block text-xs text-[#c8c2b6]">
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label htmlFor="h12-acc-ui-scale" className="block text-xs text-[#d4cec2]">
+                    UI Scale ({Math.round(props.accessibility.uiScale * 100)}%)
+                    <input
+                      id="h12-acc-ui-scale"
+                      type="range"
+                      min={0.85}
+                      max={1.35}
+                      step={0.05}
+                      value={props.accessibility.uiScale}
+                      onChange={(e) =>
+                        props.onUpdateAccessibility({
+                          ...props.accessibility,
+                          uiScale: Number(e.target.value),
+                        })
+                      }
+                      className="mt-1 w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
+                    />
+                  </label>
+                  <label htmlFor="h12-acc-sensitivity" className="block text-xs text-[#d4cec2]">
                     Mouse Sensitivity ({props.accessibility.mouseSensitivity.toFixed(1)}x)
                     <input
+                      id="h12-acc-sensitivity"
                       type="range"
                       min={0.4}
                       max={2.2}
@@ -740,27 +1184,90 @@ export function PauseDrawer(props: PauseDrawerProps) {
                           mouseSensitivity: Number(e.target.value),
                         })
                       }
-                      className="mt-1 w-full accent-[#d4923a]"
+                      className="mt-1 w-full cursor-pointer accent-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
                     />
                   </label>
                 </div>
 
-                <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {(Object.keys(props.keyBindings) as Array<keyof KeyBindings>).map((action) => (
+                <div className="space-y-2.5 pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-[#f3efe6]">
+                        Keyboard Bindings
+                      </h4>
+                      <p className="text-[11px] text-[#c8c2b6]">
+                        Select any action, then press a new key. Pressing an existing key swaps bindings cleanly. Press Esc to cancel.
+                      </p>
+                    </div>
                     <button
-                      key={action}
                       type="button"
-                      onClick={() => setRebindingAction(action)}
-                      className="flex cursor-pointer items-center justify-between rounded border border-[#f3efe6]/15 bg-[#1b1f1b] px-2.5 py-1.5 text-xs hover:border-[#d4923a]"
+                      onClick={handleResetDefaultKeyBindings}
+                      className={`min-h-[36px] cursor-pointer rounded border border-[#f3efe6]/25 px-2.5 py-1 text-xs font-medium text-[#e4ddd0] ${motionClass} hover:border-[#d4923a] hover:text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
                     >
-                      <span className="capitalize text-[#c8c2b6]">{action}</span>
-                      <span className="font-mono text-[#d4923a]">
-                        {rebindingAction === action ? "Press key..." : props.keyBindings[action]}
-                      </span>
+                      Reset Default Keys
                     </button>
-                  ))}
+                  </div>
+
+                  {rebindNotice && (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className={`rounded border px-3 py-2 text-xs ${
+                        rebindNotice.tone === "warning"
+                          ? "border-[#df7857]/65 bg-[#281b17] text-[#f7d8cf]"
+                          : "border-[#d4923a]/45 bg-[#262119] text-[#f3efe6]"
+                      }`}
+                    >
+                      {rebindNotice.text}
+                    </p>
+                  )}
+
+                  {duplicateActions.size > 0 && (
+                    <p
+                      role="alert"
+                      className="rounded border border-[#df7857]/70 bg-[#281b17] px-3 py-2 text-xs text-[#f7d8cf]"
+                    >
+                      [CONFLICT] Duplicate key bindings detected. Rebind highlighted actions or reset default keys to resolve collisions.
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {(Object.keys(props.keyBindings) as Array<keyof KeyBindings>).map((action) => {
+                      const isListening = rebindingAction === action;
+                      const hasCollision = duplicateActions.has(action);
+                      const bindingValue = props.keyBindings[action] || "Unassigned";
+                      return (
+                        <button
+                          key={action}
+                          type="button"
+                          aria-label={`Rebind ${KEY_ACTION_LABELS[action]}, currently ${bindingValue}`}
+                          onClick={() => {
+                            setRebindingAction(action);
+                            setRebindNotice({
+                              tone: "info",
+                              text: `Listening for a new key for ${KEY_ACTION_LABELS[action]}. Press Esc to cancel.`,
+                            });
+                          }}
+                          className={`flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${motionClass} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] ${
+                            isListening
+                              ? "border-[#f2be6b] bg-[#2c2315] text-[#f3efe6]"
+                              : hasCollision
+                                ? "border-[#df7857]/75 bg-[#281b17] text-[#f7d8cf]"
+                                : "border-[#f3efe6]/18 bg-[#1b1f1b] text-[#e4ddd0] hover:border-[#d4923a]"
+                          }`}
+                        >
+                          <span className="truncate text-left">
+                            {hasCollision ? `[CONFLICT] ${KEY_ACTION_LABELS[action]}` : KEY_ACTION_LABELS[action]}
+                          </span>
+                          <span className="shrink-0 font-mono font-semibold text-[#f2be6b]">
+                            {isListening ? "Press key..." : bindingValue}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              </section>
             </div>
           )}
         </div>
