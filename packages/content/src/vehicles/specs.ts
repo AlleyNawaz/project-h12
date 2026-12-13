@@ -1,6 +1,13 @@
 import { z } from "zod";
 
-export const VehicleClassSchema = z.enum(["sedan", "shuttle", "hatchback", "scooter"]);
+export const VehicleClassSchema = z.enum([
+  "sedan",
+  "shuttle",
+  "hatchback",
+  "scooter",
+  "suv",
+  "motorcycle",
+]);
 export type VehicleClass = z.infer<typeof VehicleClassSchema>;
 
 export const VehicleSpecSchema = z.object({
@@ -8,6 +15,7 @@ export const VehicleSpecSchema = z.object({
   name: z.string(),
   vehicleClass: VehicleClassSchema,
   description: z.string(),
+  modelUrl: z.string().optional(),
   massKg: z.number().positive(),
   lengthM: z.number().positive(),
   widthM: z.number().positive(),
@@ -32,12 +40,25 @@ export const VehicleSpecSchema = z.object({
 
 export type VehicleSpec = z.infer<typeof VehicleSpecSchema>;
 
+export const ExtraVehicleModelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  vehicleClass: VehicleClassSchema,
+  modelUrl: z.string(),
+  lengthM: z.number().positive(),
+  defaultColorHex: z.string(),
+  accentColorHex: z.string(),
+});
+
+export type ExtraVehicleModel = z.infer<typeof ExtraVehicleModelSchema>;
+
 export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().parse([
   {
     id: "h12-sedan",
     name: "Potohar Touring Sedan",
     vehicleClass: "sedan",
     description: "Balanced all-wheel campus touring sedan with composed suspension and crisp brakes.",
+    modelUrl: "/assets/models/vehicles/sedan.glb",
     massKg: 1420,
     lengthM: 4.58,
     widthM: 1.84,
@@ -64,6 +85,7 @@ export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().p
     name: "Margalla Sport Hatch",
     vehicleClass: "hatchback",
     description: "Compact agile hatchback tuned for tight Indus Loop hairpins and timed runs.",
+    modelUrl: "/assets/models/vehicles/hatchback_sports.glb",
     massKg: 1180,
     lengthM: 4.08,
     widthM: 1.78,
@@ -90,6 +112,7 @@ export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().p
     name: "H-12 Electric Campus Shuttle",
     vehicleClass: "shuttle",
     description: "Whisper-quiet electric transit van with panoramic glass and steady urban torque.",
+    modelUrl: "/assets/models/vehicles/van.glb",
     massKg: 2320,
     lengthM: 5.65,
     widthM: 2.08,
@@ -113,28 +136,69 @@ export const VEHICLE_SPECS: readonly VehicleSpec[] = VehicleSpecSchema.array().p
   },
   {
     id: "h12-scooter",
-    name: "Cruiser E-Scooter",
-    vehicleClass: "scooter",
-    description: "Nimble electric commuter scooter ideal for campus plazas and courtyard pathways.",
-    massKg: 155,
-    lengthM: 1.92,
-    widthM: 0.72,
-    heightM: 1.12,
-    wheelbaseM: 1.32,
-    trackWidthM: 0.44,
-    wheelRadiusM: 0.24,
+    name: "Margalla Touring Motorcycle",
+    vehicleClass: "motorcycle",
+    description:
+      "Sculpted twin-cylinder touring motorcycle built for Sector H-12 boulevards and Margalla foothills.",
+    massKg: 195,
+    lengthM: 2.18,
+    widthM: 0.78,
+    heightM: 1.18,
+    wheelbaseM: 1.44,
+    trackWidthM: 0.48,
+    wheelRadiusM: 0.31,
     suspensionRestM: 0.24,
-    suspensionStiffness: 22,
-    suspensionDamping: 3.4,
-    maxEngineForce: 1350,
-    maxBrakeForce: 1850,
-    maxSteerRad: 0.68,
-    maxSpeedKmh: 54,
-    lateralGrip: 8.5,
-    bodyColorHex: "#c98b34",
-    accentColorHex: "#202426",
-    spawnPosition: [-128.0, 0.0, -118.0],
-    spawnYawRad: 1.1,
+    suspensionStiffness: 24,
+    suspensionDamping: 3.8,
+    maxEngineForce: 2250,
+    maxBrakeForce: 2850,
+    maxSteerRad: 0.66,
+    maxSpeedKmh: 92,
+    lateralGrip: 8.8,
+    bodyColorHex: "#c45a2b",
+    accentColorHex: "#1e2328",
+    spawnPosition: [226.0, 0.0, 294.0],
+    spawnYawRad: -Math.PI * 0.72,
     costCredits: 0,
   },
 ]);
+
+export const EXTRA_VEHICLE_MODELS: readonly ExtraVehicleModel[] =
+  ExtraVehicleModelSchema.array().parse([
+    {
+      id: "h12-sedan-sports",
+      name: "Margalla GT Sport Sedan",
+      vehicleClass: "sedan",
+      modelUrl: "/assets/models/vehicles/sedan_sports.glb",
+      lengthM: 4.48,
+      defaultColorHex: "#b84432",
+      accentColorHex: "#20252b",
+    },
+    {
+      id: "h12-suv-luxury",
+      name: "Potohar Executive SUV",
+      vehicleClass: "suv",
+      modelUrl: "/assets/models/vehicles/suv_luxury.glb",
+      lengthM: 4.82,
+      defaultColorHex: "#314252",
+      accentColorHex: "#23282e",
+    },
+    {
+      id: "h12-taxi",
+      name: "Islamabad Metro Cab",
+      vehicleClass: "sedan",
+      modelUrl: "/assets/models/vehicles/taxi.glb",
+      lengthM: 4.46,
+      defaultColorHex: "#e0a526",
+      accentColorHex: "#25292e",
+    },
+    {
+      id: "h12-delivery",
+      name: "Campus Logistics Delivery Van",
+      vehicleClass: "shuttle",
+      modelUrl: "/assets/models/vehicles/delivery.glb",
+      lengthM: 5.15,
+      defaultColorHex: "#e6e1d6",
+      accentColorHex: "#44535c",
+    },
+  ]);
