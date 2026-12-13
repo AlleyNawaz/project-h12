@@ -531,6 +531,23 @@ export function PlayExperience() {
           if (unmountedRef.current || engineRef.current !== engine) return;
           setHud(snapshot);
         },
+        onDeviceLoss: (reason) => {
+          if (unmountedRef.current || engineRef.current !== engine) return;
+          launchGenerationRef.current += 1;
+          disposeEngineSafely(engine);
+          engineRef.current = null;
+          setHud(null);
+          setLaunchError(
+            classifyLaunchError(
+              createCategorizedError(
+                "unsupported_renderer",
+                `Graphics context lost (${reason}). Select Retry Launch to recreate the 3D viewport.`
+              ),
+              { continueSaved: lastContinueModeRef.current }
+            )
+          );
+          setStage("error");
+        },
       });
 
       if (isStale() || timedOut) {
@@ -648,6 +665,11 @@ export function PlayExperience() {
       audio: inspector ? inspector.getAudioDiagnostics() : null,
       traffic: inspector ? inspector.getTrafficDiagnostics() : null,
       campusSchedule: inspector ? inspector.getCampusScheduleSummary() : null,
+      populationPipeline: inspector ? inspector.getPopulationPipelineReport() : null,
+      assetLoads: inspector ? inspector.getAssetLoadSummary() : null,
+      performanceSession: inspector ? inspector.getPerformanceSessionReport() : null,
+      inputLifecycle: inspector ? inspector.getInputLifecycleDiagnostics() : null,
+      playerRenderability: inspector ? inspector.getPlayerRenderability() : null,
     };
     return JSON.stringify(report, null, 2);
   };
@@ -1000,6 +1022,8 @@ export function PlayExperience() {
             vehiclesMinimap={hud.vehiclesMinimap}
             trafficMinimap={hud.trafficMinimap}
             performance={hud.performance}
+            populationStatus={hud.populationStatus}
+            onRetryAssets={() => void engine.retryFailedPopulationAssets()}
             photoMode={hud.photoMode}
             mapOpen={hud.mapOpen}
             telemetryOpen={hud.telemetryOpen}

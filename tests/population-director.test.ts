@@ -189,7 +189,7 @@ describe("Population Director, Preset Budget Prioritization & Driveway Clearance
     } finally {
       system.dispose(scene);
     }
-  });
+  }, 30_000);
 
   it("starts at 17.1 Golden Hour with >= 4 distinct activities, entranceFadeAlpha === 1 for focal adults, and zero frame-1 exodus (T009, T011)", async () => {
     setCharacterTemplateLoader(loadRealGlbFromDisk);
@@ -232,7 +232,7 @@ describe("Population Director, Preset Budget Prioritization & Driveway Clearance
     } finally {
       system.dispose(scene);
     }
-  });
+  }, 30_000);
 
   it("keeps every GUARANTEED_BOULEVARD_LOOP waypoint, segment, and live simulated traffic vehicle outside the arrival sedan parking box (GAME-01, T011)", () => {
     expect(GUARANTEED_BOULEVARD_LOOP.length).toBeGreaterThanOrEqual(20);

@@ -1,0 +1,184 @@
+{
+  "schemaVersion": "1.0.0",
+  "recordedAtIso": "2026-12-13T14:42:00Z",
+  "asset_manifest_sha256": "4eedbfb83acff4ca0c51e2d6645c68239c8ea137970d107e5d2f50af310b6d86",
+  "environment": {
+    "os": "macOS 27.2.1 (26B131)",
+    "browser": "Brave Browser",
+    "version": "159.1.101.63",
+    "backend": "webgpu",
+    "gpu": "apple metal-3",
+    "cpu": "Apple M1 (arm64)",
+    "ram": "8 GB",
+    "resolution": "1440x900 & 1280x720",
+    "dpr": 1,
+    "preset": "high, medium, low"
+  },
+  "results": [
+    {
+      "case_id": "T001",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "H12_URL=http://127.0.0.1:3098 node tests/e2e/verify-normal-startup.mjs"
+      ],
+      "assertions": [
+        "Build & Runtime Identity visible on prelaunch without ?h12qa=1",
+        "High t=0s: player rigReady=true, 28 loaded adults within 60m, 18 in opening camera frustum, 8 distinct activities, 0 failed character GLBs",
+        "High t=5s untouched (17:06 Golden Hour): 28 loaded within 60m, 18 in frustum, 64 FPS, p95 21.7 ms, 0 console/page/HTTP errors"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-normal-high-t0.png",
+        ".qa-artifacts/recovery/recovery-normal-high-t5.png",
+        ".qa-artifacts/recovery/ordinary-startup-report.json"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T002",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "H12_URL=http://127.0.0.1:3098 node tests/e2e/verify-normal-startup.mjs",
+        "pnpm vitest run tests/asset-readiness.test.ts tests/character-animation.test.ts tests/npc-visibility.test.ts"
+      ],
+      "assertions": [
+        "Injected HTTP 200 text/html HTML-as-GLB response blocked gameplay HUD entry and surfaced HTML FALLBACK recovery UI",
+        "Clicking Retry Launch after unblocking assets recovered cleanly to 28 loaded nearby adults with 0 failures"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-html-fallback-error.png",
+        ".qa-artifacts/recovery/recovery-after-retry.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T003",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "H12_URL=http://127.0.0.1:3098 node tests/e2e/verify-normal-startup.mjs",
+        "pnpm vitest run tests/save-migration.test.ts tests/input-focus.test.ts tests/audio-hud-ux.test.ts"
+      ],
+      "assertions": [
+        "Double-click New Exploration launched single engine with activeListenerCount <= 12",
+        "Route leave (/play -> / -> /play) + Continue Saved Session restored cleanly with 28 loaded nearby adults",
+        "Legacy v1/v2 pedestrianCount=0 save migration clamped to safe focal floor and preserved verbatim __pre_migration_backup"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-normal-continue.png",
+        ".qa-artifacts/recovery/recovery-normal-low-720p-t5.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T004",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "H12_URL=http://127.0.0.1:3098 node tests/e2e/verify-normal-startup.mjs"
+      ],
+      "assertions": [
+        "Unobstructed forward walk directly reached Bilal Qureshi (clearing prior bush trap)",
+        "Opened Bilal Qureshi branching dialogue cleanly, mounted Margalla Touring Motorcycle with visible helmeted seated rider, drove smoothly, dismounted, and saved to autosave"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-bilal-approach.png",
+        ".qa-artifacts/recovery/recovery-bilal-dialogue.png",
+        ".qa-artifacts/recovery/recovery-normal-vehicle-ride.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T005-T012",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "pnpm test",
+        "H12_URL=http://127.0.0.1:3098 node tests/e2e/verify-normal-startup.mjs"
+      ],
+      "assertions": [
+        "20/20 Vitest files, 203/203 tests passed including npc-visibility (4/4), population-director (5/5), asset-readiness (17/17), character-animation (14/14), npc-schedules (20/20)",
+        "Empty THREE.Group with visible=true cannot pass visible-human assertions",
+        "Medium (1440x900): 20 nearby / 15 frustum; Low (1280x720): 12 nearby / 11 frustum"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-normal-medium-t5.png",
+        ".qa-artifacts/recovery/recovery-normal-low-720p-t5.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T013-T016",
+      "source": "AUTHORED",
+      "status": "BLOCKED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [],
+      "assertions": [],
+      "artifacts": ["docs/corrective/ASSET_GAPS.md", "assets-manifests/recovery-world.json"],
+      "failure_or_blocker": "Commercial photorealistic adult Pakistani character models, skinned cloth garments, motion-capture clips, and native Urdu cultural reviewer signoff are not available without purchase/commission authorization."
+    },
+    {
+      "case_id": "T020+T037-T044",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": false,
+      "qa_mutations": ["verify-motorcycle-p0.mjs and verify-p1-p2-overhaul.mjs use /play?h12qa=1 regression harness"],
+      "commands": [
+        "node tests/e2e/verify-motorcycle-p0.mjs",
+        "node tests/e2e/verify-p1-p2-overhaul.mjs",
+        "node tests/e2e/verify-rebuild.mjs"
+      ],
+      "assertions": [
+        "Both touring and commuter motorcycles retain 0.000m saddle/wrist/foot IK, 92.3 km/h driving, 0 floor guards, 0 console/HTTP/page errors",
+        "All 6 missions, 8 cast, cafeteria economy, rain sheltering, and 10/10 left-hand traffic with 0 deadlocks passed"
+      ],
+      "artifacts": [],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T051",
+      "source": "AUTHORED",
+      "status": "NOT_RUN",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [],
+      "assertions": [],
+      "artifacts": [],
+      "failure_or_blocker": "Real-time 30-minute mixed-session wall-clock soak has not been executed (never extrapolated from shorter runs)."
+    },
+    {
+      "case_id": "T052",
+      "source": "AUTHORED",
+      "status": "NOT_RUN",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [],
+      "assertions": [],
+      "artifacts": [],
+      "failure_or_blocker": "Safari, Firefox, and mobile browser compatibility matrix not run in this environment (Brave Metal WebGPU verified)."
+    },
+    {
+      "case_id": "GENERATED_MATRIX_24_FAMILIES",
+      "source": "GENERATED",
+      "status": "NOT_RUN",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [],
+      "assertions": [],
+      "artifacts": [],
+      "failure_or_blocker": "Generated parameterized scenario matrix rows remain NOT_RUN until executed by an automated matrix adapter."
+    }
+  ]
+}

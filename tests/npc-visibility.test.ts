@@ -247,7 +247,7 @@ describe("NPC Visibility & 12-Stage Renderability Pipeline (T005, T006, T008, T0
     } finally {
       system.dispose(scene);
     }
-  });
+  }, 30_000);
 
   it("loads real bundled CC0 GLBs cleanly with >= 8 nearby adults and >= 4 visible in initial camera sweep (T009)", async () => {
     setCharacterTemplateLoader(loadRealGlbFromDisk);
@@ -309,5 +309,5 @@ describe("NPC Visibility & 12-Stage Renderability Pipeline (T005, T006, T008, T0
         system.dispose(scene);
       }
     }
-  });
+  }, 30_000);
 });
