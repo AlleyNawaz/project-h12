@@ -797,9 +797,14 @@ async function fetchGlbArrayBufferWithBoundedTimeout(
       attemptController.abort();
     }
     try {
-      void activeResponse?.body?.cancel?.();
+      const body = activeResponse?.body;
+      if (body && !body.locked && typeof body.cancel === "function") {
+        void Promise.resolve(body.cancel()).catch(() => {
+          // Ignore async stream cancellation errors on locked or closed responses
+        });
+      }
     } catch {
-      // Ignore stream cancel errors on synthetic or locked responses
+      // Ignore synchronous stream cancel errors on synthetic or locked responses
     }
     if (outerSignal.aborted) {
       rejectOnAbort?.(

@@ -951,30 +951,33 @@ describe("RiggedCharacter Load State Machine, Renderability & Natural Animation 
       }
     });
 
-    it("P1-03 (body stall): aborts and times out when fetch resolves headers immediately but response.arrayBuffer() hangs", async () => {
+    it("P1-03 (body stall): aborts and times out native locked ReadableStream body without unhandled rejections on timeout or disposal", async () => {
       const realGlb = await readRealGlbArrayBuffer(CHARACTER_MODEL_URLS.man_casual);
       setCharacterTemplateLoader(null);
       setCharacterFetchTimeoutForTests(45);
 
+      const unhandledRejections: unknown[] = [];
+      const onUnhandledRejection = (reason: unknown) => {
+        unhandledRejections.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandledRejection);
+
       let fetchCalls = 0;
-      let cancelCount = 0;
       vi.spyOn(globalThis, "fetch").mockImplementation(() => {
         fetchCalls += 1;
-        if (fetchCalls <= 3) {
-          // Headers resolve immediately with HTTP 200, but body stream hangs forever
-          const stalledResponse = {
-            ok: true,
-            status: 200,
-            headers: new Headers({ "content-type": "model/gltf-binary" }),
-            body: {
-              cancel: () => {
-                cancelCount += 1;
-                return Promise.resolve();
-              },
+        if (fetchCalls <= 4) {
+          // Real WHATWG Response with a hung ReadableStream: response.arrayBuffer() natively locks response.body!
+          const hungStream = new ReadableStream<Uint8Array>({
+            start() {
+              // Never enqueues or closes
             },
-            arrayBuffer: () => new Promise<ArrayBuffer>(() => undefined),
-          } as unknown as Response;
-          return Promise.resolve(stalledResponse);
+          });
+          return Promise.resolve(
+            new Response(hungStream, {
+              status: 200,
+              headers: { "content-type": "model/gltf-binary" },
+            })
+          );
         }
         return Promise.resolve(
           makeMockResponse({
@@ -985,24 +988,36 @@ describe("RiggedCharacter Load State Machine, Renderability & Natural Animation 
         );
       });
 
-      // 1. Timeout aborts hung response.arrayBuffer()
-      const charTimeout = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
       try {
-        expect(await charTimeout.waitForReady()).toBe(false);
-        expect(charTimeout.getLoadState()).toBe("failed");
-        expect(charTimeout.getLoadTelemetry().errorKind).toBe("network");
-        expect(cancelCount).toBeGreaterThan(0);
-      } finally {
-        charTimeout.dispose();
-      }
+        // 1. Timeout aborts hung native locked ReadableStream across all 3 attempts with 0 unhandled rejections
+        const charTimeout = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+        try {
+          expect(await charTimeout.waitForReady()).toBe(false);
+          expect(charTimeout.getLoadState()).toBe("failed");
+          expect(charTimeout.getLoadTelemetry().errorKind).toBe("network");
+        } finally {
+          charTimeout.dispose();
+        }
 
-      // 2. Subsequent load recovers cleanly once body delivers valid GLB
-      const charRecovered = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
-      try {
-        expect(await charRecovered.waitForReady()).toBe(true);
-        expect(charRecovered.getRenderabilityReport().visibleSkinnedMeshCount).toBeGreaterThan(0);
+        // 2. Mid-body disposal aborts hung native locked ReadableStream with 0 unhandled rejections
+        const charDispose = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+        await new Promise((r) => setTimeout(r, 15));
+        charDispose.dispose();
+        await new Promise((r) => setTimeout(r, 30));
+
+        // 3. Subsequent load recovers cleanly once body delivers valid GLB
+        const charRecovered = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+        try {
+          expect(await charRecovered.waitForReady()).toBe(true);
+          expect(charRecovered.getRenderabilityReport().visibleSkinnedMeshCount).toBeGreaterThan(0);
+        } finally {
+          charRecovered.dispose();
+        }
+
+        await new Promise((r) => setTimeout(r, 20));
+        expect(unhandledRejections).toEqual([]);
       } finally {
-        charRecovered.dispose();
+        process.off("unhandledRejection", onUnhandledRejection);
         setCharacterFetchTimeoutForTests(null);
       }
     });
