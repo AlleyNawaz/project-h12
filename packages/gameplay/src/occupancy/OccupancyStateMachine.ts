@@ -7,6 +7,12 @@ export type OccupancyPhase =
 
 export type SeatId = "driver" | "passenger_front" | "pillion";
 
+export type RequestSeatId = SeatId | "shuttle_passenger";
+
+export type PassengerSeatKind = "passenger_front" | "pillion" | "shuttle_passenger";
+
+export type OccupancyRole = "driver" | "passenger";
+
 export type CollisionPolicy =
   | "on_foot_default"
   | "mounted_ignore_own_vehicle"
@@ -27,6 +33,9 @@ export interface OccupancySnapshot {
   readonly actorId: string;
   readonly vehicleId: string | null;
   readonly seatId: SeatId | null;
+  readonly role?: OccupancyRole;
+  readonly passengerSeatKind?: PassengerSeatKind;
+  readonly passengerSeatIndex?: number;
   readonly transitionGeneration: number;
   readonly collisionPolicy: CollisionPolicy;
   readonly riderReady: boolean;
@@ -40,6 +49,9 @@ export interface SeatReservationEntry {
   readonly seatId: SeatId;
   readonly actorId: string;
   readonly generation: number;
+  readonly role?: OccupancyRole;
+  readonly passengerSeatKind?: PassengerSeatKind;
+  readonly passengerSeatIndex?: number;
 }
 
 export interface OccupancyMachineState {
@@ -61,7 +73,38 @@ export interface RequestEnterEvent {
   readonly type: "REQUEST_ENTER";
   readonly actorId: string;
   readonly vehicleId: string;
-  readonly seatId?: SeatId;
+  readonly seatId?: RequestSeatId;
+  readonly role?: OccupancyRole;
+  readonly passengerSeatIndex?: number;
+  readonly vehicleExists: boolean;
+  readonly vehicleReady: boolean;
+  readonly distanceM: number;
+  readonly maxRangeM?: number;
+  readonly vehicleSpeedMs: number;
+  readonly maxEntrySpeedMs?: number;
+  readonly simTimeSec: number;
+}
+
+export interface BeginEnterParams {
+  readonly actorId?: string;
+  readonly vehicleId: string;
+  readonly seatId?: RequestSeatId;
+  readonly role?: OccupancyRole;
+  readonly passengerSeatIndex?: number;
+  readonly vehicleExists: boolean;
+  readonly vehicleReady: boolean;
+  readonly distanceM: number;
+  readonly maxRangeM?: number;
+  readonly vehicleSpeedMs: number;
+  readonly maxEntrySpeedMs?: number;
+  readonly simTimeSec: number;
+}
+
+export interface BeginPassengerEnterParams {
+  readonly actorId?: string;
+  readonly vehicleId: string;
+  readonly seatId?: PassengerSeatKind;
+  readonly passengerSeatIndex?: number;
   readonly vehicleExists: boolean;
   readonly vehicleReady: boolean;
   readonly distanceM: number;
@@ -177,6 +220,30 @@ function isVehicleBoundPhase(phase: OccupancyPhase): boolean {
   return phase === "Entering" || phase === "Seated" || phase === "Exiting";
 }
 
+function canonicalizeSeatId(seatId: RequestSeatId): SeatId {
+  return seatId === "shuttle_passenger" ? "passenger_front" : seatId;
+}
+
+function isPassengerRequestSeat(seatId: RequestSeatId): seatId is PassengerSeatKind {
+  return seatId === "passenger_front" || seatId === "pillion" || seatId === "shuttle_passenger";
+}
+
+function attachOptionalOccupancyMeta(
+  base: OccupancySnapshot,
+  source: Pick<OccupancySnapshot, "role" | "passengerSeatKind" | "passengerSeatIndex">
+): OccupancySnapshot {
+  return {
+    ...base,
+    ...(source.role !== undefined ? { role: source.role } : {}),
+    ...(source.passengerSeatKind !== undefined
+      ? { passengerSeatKind: source.passengerSeatKind }
+      : {}),
+    ...(source.passengerSeatIndex !== undefined
+      ? { passengerSeatIndex: source.passengerSeatIndex }
+      : {}),
+  };
+}
+
 function releaseActorReservations(
   reservations: readonly SeatReservationEntry[],
   actorId: string
@@ -187,11 +254,22 @@ function releaseActorReservations(
 function findSeatReservation(
   reservations: readonly SeatReservationEntry[],
   vehicleId: string,
-  seatId: SeatId
+  seatId: RequestSeatId,
+  passengerSeatIndex?: number
 ): SeatReservationEntry | undefined {
-  return reservations.find(
-    (entry) => entry.vehicleId === vehicleId && entry.seatId === seatId
-  );
+  const canonicalSeat = canonicalizeSeatId(seatId);
+  return reservations.find((entry) => {
+    if (entry.vehicleId !== vehicleId || entry.seatId !== canonicalSeat) {
+      return false;
+    }
+    if (passengerSeatIndex === undefined) {
+      return true;
+    }
+    return (
+      entry.passengerSeatIndex === undefined ||
+      entry.passengerSeatIndex === passengerSeatIndex
+    );
+  });
 }
 
 function rejectWithReason(
@@ -253,14 +331,60 @@ function assertNever(value: never): never {
 }
 
 /**
- * Returns true when the requested (vehicleId, seatId) tuple is currently reserved.
+ * Resolves the actor's active vehicle occupancy role ("driver" | "passenger"),
+ * or null when on foot or recovering.
+ */
+export function getOccupancyRole(snapshot: OccupancySnapshot): OccupancyRole | null {
+  if (
+    snapshot.phase === "OnFoot" ||
+    snapshot.phase === "Recovering" ||
+    snapshot.seatId === null
+  ) {
+    return null;
+  }
+  if (snapshot.role !== undefined) {
+    return snapshot.role;
+  }
+  return snapshot.seatId === "driver" ? "driver" : "passenger";
+}
+
+/**
+ * Returns true when the actor is currently entering, seated in, or exiting a passenger seat.
+ */
+export function isPassengerOccupancy(snapshot: OccupancySnapshot): boolean {
+  return getOccupancyRole(snapshot) === "passenger";
+}
+
+/**
+ * Returns true when the actor is currently entering, seated in, or exiting a driver seat.
+ */
+export function isDriverOccupancy(snapshot: OccupancySnapshot): boolean {
+  return getOccupancyRole(snapshot) === "driver";
+}
+
+/**
+ * Returns true when the actor is currently bound to a campus shuttle passenger seat.
+ */
+export function isShuttlePassengerOccupancy(snapshot: OccupancySnapshot): boolean {
+  return (
+    isPassengerOccupancy(snapshot) &&
+    snapshot.passengerSeatKind === "shuttle_passenger"
+  );
+}
+
+/**
+ * Returns true when the requested (vehicleId, seatId[, passengerSeatIndex]) tuple is currently reserved.
  */
 export function isSeatReservedInState(
   state: OccupancyMachineState,
   vehicleId: string,
-  seatId: SeatId = "driver"
+  seatId: RequestSeatId = "driver",
+  passengerSeatIndex?: number
 ): boolean {
-  return findSeatReservation(state.reservations, vehicleId, seatId) !== undefined;
+  return (
+    findSeatReservation(state.reservations, vehicleId, seatId, passengerSeatIndex) !==
+    undefined
+  );
 }
 
 /**
@@ -297,6 +421,13 @@ export function createOccupancyState(
         seatId: entry.seatId,
         actorId: entry.actorId,
         generation: entry.generation,
+        ...(entry.role !== undefined ? { role: entry.role } : {}),
+        ...(entry.passengerSeatKind !== undefined
+          ? { passengerSeatKind: entry.passengerSeatKind }
+          : {}),
+        ...(entry.passengerSeatIndex !== undefined
+          ? { passengerSeatIndex: entry.passengerSeatIndex }
+          : {}),
       }))
     : [];
 
@@ -393,41 +524,78 @@ function handleRequestEnter(
     return rejectWithReason(state, "vehicle_too_fast");
   }
 
-  const seatId: SeatId = event.seatId ?? "driver";
+  const requestedSeatId: RequestSeatId = event.seatId ?? "driver";
+  const seatIsPassenger = isPassengerRequestSeat(requestedSeatId);
+
+  if (event.role === "driver" && seatIsPassenger) {
+    return rejectWithReason(state, "invalid_seat_role");
+  }
+  if (event.role === "passenger" && requestedSeatId === "driver") {
+    return rejectWithReason(state, "invalid_seat_role");
+  }
+
+  const passengerSeatIndex = event.passengerSeatIndex;
+  if (passengerSeatIndex !== undefined) {
+    if (!Number.isInteger(passengerSeatIndex) || passengerSeatIndex < 0) {
+      return rejectWithReason(state, "invalid_passenger_seat_index");
+    }
+    if (!seatIsPassenger && event.role !== "passenger") {
+      return rejectWithReason(state, "invalid_seat_role");
+    }
+  }
+
+  const canonicalSeatId: SeatId = canonicalizeSeatId(requestedSeatId);
   const existingReservation = findSeatReservation(
     state.reservations,
     event.vehicleId,
-    seatId
+    requestedSeatId,
+    passengerSeatIndex
   );
   if (existingReservation !== undefined) {
     return rejectWithReason(state, "seat_already_reserved");
   }
 
+  const resolvedRole: OccupancyRole | undefined =
+    event.role ?? (seatIsPassenger ? "passenger" : undefined);
+  const passengerSeatKind: PassengerSeatKind | undefined = seatIsPassenger
+    ? requestedSeatId
+    : undefined;
+
   const nextGeneration = snapshot.transitionGeneration + 1;
   const reservation: SeatReservationEntry = {
     vehicleId: event.vehicleId,
-    seatId,
+    seatId: canonicalSeatId,
     actorId: snapshot.actorId,
     generation: nextGeneration,
+    ...(resolvedRole !== undefined ? { role: resolvedRole } : {}),
+    ...(passengerSeatKind !== undefined ? { passengerSeatKind } : {}),
+    ...(passengerSeatIndex !== undefined ? { passengerSeatIndex } : {}),
   };
   const nextReservations = [
     ...releaseActorReservations(state.reservations, snapshot.actorId),
     reservation,
   ];
 
-  const nextSnapshot: OccupancySnapshot = {
-    revision: snapshot.revision + 1,
-    phase: "Entering",
-    actorId: snapshot.actorId,
-    vehicleId: event.vehicleId,
-    seatId,
-    transitionGeneration: nextGeneration,
-    collisionPolicy: "mounted_ignore_own_vehicle",
-    riderReady: false,
-    transitionElapsedSec: 0,
-    lastTransitionAtSimSec: event.simTimeSec,
-    lastRejectionReason: null,
-  };
+  const nextSnapshot: OccupancySnapshot = attachOptionalOccupancyMeta(
+    {
+      revision: snapshot.revision + 1,
+      phase: "Entering",
+      actorId: snapshot.actorId,
+      vehicleId: event.vehicleId,
+      seatId: canonicalSeatId,
+      transitionGeneration: nextGeneration,
+      collisionPolicy: "mounted_ignore_own_vehicle",
+      riderReady: false,
+      transitionElapsedSec: 0,
+      lastTransitionAtSimSec: event.simTimeSec,
+      lastRejectionReason: null,
+    },
+    {
+      role: resolvedRole,
+      passengerSeatKind,
+      passengerSeatIndex,
+    }
+  );
 
   return acceptTransition(state, nextSnapshot, nextReservations);
 }
@@ -463,25 +631,29 @@ function handleCompleteEnter(
   const reservation = findSeatReservation(
     state.reservations,
     snapshot.vehicleId,
-    snapshot.seatId
+    snapshot.seatId,
+    snapshot.passengerSeatIndex
   );
   if (reservation === undefined || reservation.actorId !== snapshot.actorId) {
     return rejectWithReason(state, "missing_seat_reservation");
   }
 
-  const nextSnapshot: OccupancySnapshot = {
-    revision: snapshot.revision + 1,
-    phase: "Seated",
-    actorId: snapshot.actorId,
-    vehicleId: snapshot.vehicleId,
-    seatId: snapshot.seatId,
-    transitionGeneration: snapshot.transitionGeneration,
-    collisionPolicy: "mounted_ignore_own_vehicle",
-    riderReady: true,
-    transitionElapsedSec: 0,
-    lastTransitionAtSimSec: event.simTimeSec,
-    lastRejectionReason: null,
-  };
+  const nextSnapshot: OccupancySnapshot = attachOptionalOccupancyMeta(
+    {
+      revision: snapshot.revision + 1,
+      phase: "Seated",
+      actorId: snapshot.actorId,
+      vehicleId: snapshot.vehicleId,
+      seatId: snapshot.seatId,
+      transitionGeneration: snapshot.transitionGeneration,
+      collisionPolicy: "mounted_ignore_own_vehicle",
+      riderReady: true,
+      transitionElapsedSec: 0,
+      lastTransitionAtSimSec: event.simTimeSec,
+      lastRejectionReason: null,
+    },
+    snapshot
+  );
 
   return acceptTransition(state, nextSnapshot);
 }
@@ -543,19 +715,22 @@ function handleRequestExit(
     return rejectWithReason(state, "missing_vehicle_binding");
   }
 
-  const nextSnapshot: OccupancySnapshot = {
-    revision: snapshot.revision + 1,
-    phase: "Exiting",
-    actorId: snapshot.actorId,
-    vehicleId: snapshot.vehicleId,
-    seatId: snapshot.seatId,
-    transitionGeneration: snapshot.transitionGeneration + 1,
-    collisionPolicy: "mounted_ignore_own_vehicle",
-    riderReady: false,
-    transitionElapsedSec: 0,
-    lastTransitionAtSimSec: event.simTimeSec,
-    lastRejectionReason: null,
-  };
+  const nextSnapshot: OccupancySnapshot = attachOptionalOccupancyMeta(
+    {
+      revision: snapshot.revision + 1,
+      phase: "Exiting",
+      actorId: snapshot.actorId,
+      vehicleId: snapshot.vehicleId,
+      seatId: snapshot.seatId,
+      transitionGeneration: snapshot.transitionGeneration + 1,
+      collisionPolicy: "mounted_ignore_own_vehicle",
+      riderReady: false,
+      transitionElapsedSec: 0,
+      lastTransitionAtSimSec: event.simTimeSec,
+      lastRejectionReason: null,
+    },
+    snapshot
+  );
 
   return acceptTransition(state, nextSnapshot);
 }
@@ -617,19 +792,22 @@ function handleRejectExit(
   }
 
   const rejectionReason = normalizeReason(event.reason, "exit_rejected");
-  const nextSnapshot: OccupancySnapshot = {
-    revision: snapshot.revision + 1,
-    phase: "Seated",
-    actorId: snapshot.actorId,
-    vehicleId: snapshot.vehicleId,
-    seatId: snapshot.seatId,
-    transitionGeneration: snapshot.transitionGeneration + 1,
-    collisionPolicy: "mounted_ignore_own_vehicle",
-    riderReady: true,
-    transitionElapsedSec: 0,
-    lastTransitionAtSimSec: event.simTimeSec,
-    lastRejectionReason: rejectionReason,
-  };
+  const nextSnapshot: OccupancySnapshot = attachOptionalOccupancyMeta(
+    {
+      revision: snapshot.revision + 1,
+      phase: "Seated",
+      actorId: snapshot.actorId,
+      vehicleId: snapshot.vehicleId,
+      seatId: snapshot.seatId,
+      transitionGeneration: snapshot.transitionGeneration + 1,
+      collisionPolicy: "mounted_ignore_own_vehicle",
+      riderReady: true,
+      transitionElapsedSec: 0,
+      lastTransitionAtSimSec: event.simTimeSec,
+      lastRejectionReason: rejectionReason,
+    },
+    snapshot
+  );
 
   return acceptTransition(state, nextSnapshot);
 }
@@ -888,8 +1066,63 @@ export class OccupancyController {
     });
   }
 
-  public isSeatReserved(vehicleId: string, seatId: SeatId = "driver"): boolean {
-    return isSeatReservedInState(this.state, vehicleId, seatId);
+  public beginEnter(params: BeginEnterParams): OccupancyReduceResult {
+    return this.dispatch({
+      type: "REQUEST_ENTER",
+      actorId: params.actorId ?? this.state.snapshot.actorId,
+      vehicleId: params.vehicleId,
+      seatId: params.seatId,
+      role: params.role,
+      passengerSeatIndex: params.passengerSeatIndex,
+      vehicleExists: params.vehicleExists,
+      vehicleReady: params.vehicleReady,
+      distanceM: params.distanceM,
+      maxRangeM: params.maxRangeM,
+      vehicleSpeedMs: params.vehicleSpeedMs,
+      maxEntrySpeedMs: params.maxEntrySpeedMs,
+      simTimeSec: params.simTimeSec,
+    });
+  }
+
+  public beginPassengerEnter(params: BeginPassengerEnterParams): OccupancyReduceResult {
+    return this.beginEnter({
+      actorId: params.actorId,
+      vehicleId: params.vehicleId,
+      seatId: params.seatId ?? "shuttle_passenger",
+      role: "passenger",
+      passengerSeatIndex: params.passengerSeatIndex,
+      vehicleExists: params.vehicleExists,
+      vehicleReady: params.vehicleReady,
+      distanceM: params.distanceM,
+      maxRangeM: params.maxRangeM,
+      vehicleSpeedMs: params.vehicleSpeedMs,
+      maxEntrySpeedMs: params.maxEntrySpeedMs,
+      simTimeSec: params.simTimeSec,
+    });
+  }
+
+  public getRole(): OccupancyRole | null {
+    return getOccupancyRole(this.state.snapshot);
+  }
+
+  public isPassenger(): boolean {
+    return isPassengerOccupancy(this.state.snapshot);
+  }
+
+  public isDriver(): boolean {
+    return isDriverOccupancy(this.state.snapshot);
+  }
+
+  public isShuttlePassenger(): boolean {
+    return isShuttlePassengerOccupancy(this.state.snapshot);
+  }
+
+  public isSeatReserved(
+    vehicleId: string,
+    seatId: RequestSeatId = "driver",
+    passengerSeatIndex?: number
+  ): boolean {
+    return isSeatReservedInState(this.state, vehicleId, seatId, passengerSeatIndex);
   }
 
   public getReservations(): readonly SeatReservationEntry[] {
