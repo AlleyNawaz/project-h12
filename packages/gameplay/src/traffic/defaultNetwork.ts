@@ -8,6 +8,29 @@ import type {
   TrafficVehicleSpawnSpec,
 } from "./types";
 
+/**
+ * Protected Knowledge Commons arrival pedestrian & parked vehicle bay
+ * (`Potohar Touring Sedan` at [216, 304] / [220.4, 307.8], parked motorcycles at [225..227.5, 300.5..303.5],
+ * player spawn at [224.43, 311.2], Bilal at [221.5, 297.0], Tariq at [218.0, 314.0]).
+ * No autonomous traffic lane centerline, left-hand travel offset, or curbside parking bay may enter this zone.
+ */
+export const KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS = {
+  minX: 210,
+  maxX: 227,
+  minZ: 297,
+  maxZ: 316,
+} as const;
+
+export function isPointInKnowledgeCommonsArrivalBay(x: number, z: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+  return (
+    x >= KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS.minX &&
+    x <= KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS.maxX &&
+    z >= KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS.minZ &&
+    z <= KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS.maxZ
+  );
+}
+
 export const DEFAULT_VEHICLE_ARCHETYPE_SPEC: TrafficVehicleArchetypeSpec = {
   id: "sedan",
   lengthM: 4.2,
@@ -236,7 +259,7 @@ export function createDefaultH12TrafficNetwork(): TrafficNetwork {
       ],
       speedLimitMs: 11.5,
       leftHandOffsetM: 1.85,
-      nextLaneIds: ["lane_scholar_roundabout_north_cw"],
+      nextLaneIds: ["lane_scholar_roundabout_north_cw", "lane_kc_loop_southbound"],
       junctionId: "jnc_scholar_roundabout_west",
       priority: 3,
       crossingZones: [
@@ -284,7 +307,7 @@ export function createDefaultH12TrafficNetwork(): TrafficNetwork {
       ],
       speedLimitMs: 9.0,
       leftHandOffsetM: 1.65,
-      nextLaneIds: ["lane_kc_loop_southbound", "lane_scholar_roundabout_south_cw"],
+      nextLaneIds: ["lane_scholar_roundabout_south_cw"],
       junctionId: "jnc_civic_hall_crossing",
       priority: 3,
       crossingZones: [
@@ -300,17 +323,24 @@ export function createDefaultH12TrafficNetwork(): TrafficNetwork {
       name: "Scholar Avenue Roundabout South (CW)",
       points: [
         [215, 228],
-        [208, 254],
-        [190, 272],
-        [164, 280],
-        [136, 274],
-        [115, 256],
-        [104, 230],
+        [212, 246],
+        [204, 261],
+        [191, 272],
+        [174, 279],
+        [156, 279],
+        [138, 274],
+        [122, 263],
+        [110, 248],
+        [104, 228],
         [106, 200],
       ],
       speedLimitMs: 9.0,
       leftHandOffsetM: 1.65,
-      nextLaneIds: ["lane_scholar_ave_wb", "lane_scholar_roundabout_north_cw"],
+      nextLaneIds: [
+        "lane_scholar_ave_wb",
+        "lane_scholar_roundabout_north_cw",
+        "lane_kc_loop_southbound",
+      ],
       junctionId: "jnc_scholar_roundabout_west",
       priority: 3,
       crossingZones: [
@@ -324,12 +354,18 @@ export function createDefaultH12TrafficNetwork(): TrafficNetwork {
     makeLane({
       id: "lane_kc_loop_southbound",
       name: "Knowledge Commons Loop Southbound",
+      // Routed strictly along the outer Knowledge Commons South Crescent eastbound carriageway
+      // (opposing lane_kc_south_crescent_wb with Pakistani left-hand separation; X <= 202 or Z >= 324)
+      // so autonomous traffic never enters the Knowledge Commons arrival bay [210..227, 297..316].
       points: [
-        [215, 228],
-        [206, 256],
-        [204, 281],
-        [220, 304],
-        [234, 323],
+        [106, 200],
+        [108, 256],
+        [114, 292],
+        [126, 322],
+        [140, 345],
+        [160, 357],
+        [184, 359],
+        [212, 352],
         [241, 338],
       ],
       speedLimitMs: 8.5,
@@ -345,7 +381,7 @@ export function createDefaultH12TrafficNetwork(): TrafficNetwork {
         },
         {
           id: "cz_kc_plaza_south",
-          distanceAlongLaneM: 102,
+          distanceAlongLaneM: 205,
           halfWidthM: 2.8,
         },
       ],
@@ -355,10 +391,13 @@ export function createDefaultH12TrafficNetwork(): TrafficNetwork {
       name: "Knowledge Commons South Crescent Westbound",
       points: [
         [241, 338],
-        [200, 352],
-        [156, 346],
-        [124, 314],
-        [108, 266],
+        [212, 352],
+        [184, 359],
+        [160, 357],
+        [140, 345],
+        [126, 322],
+        [114, 292],
+        [108, 256],
         [106, 200],
       ],
       speedLimitMs: 9.0,
@@ -413,7 +452,7 @@ export function createDefaultH12TrafficNetwork(): TrafficNetwork {
       ],
       speedLimitMs: 9.5,
       leftHandOffsetM: 1.65,
-      nextLaneIds: ["lane_kc_loop_southbound", "lane_scholar_roundabout_south_cw"],
+      nextLaneIds: ["lane_scholar_roundabout_south_cw"],
       junctionId: "jnc_civic_hall_crossing",
       priority: 1,
       crossingZones: [
@@ -478,8 +517,8 @@ export function createDefaultH12TrafficNetwork(): TrafficNetwork {
   }
 
   const parkingBays: ParkingBay[] = [
-    buildCurbsideParkingBay("bay_kc_plaza_curb_1", laneById.get("lane_kc_loop_southbound")!, 24),
-    buildCurbsideParkingBay("bay_kc_plaza_curb_2", laneById.get("lane_kc_loop_southbound")!, 74),
+    buildCurbsideParkingBay("bay_kc_plaza_curb_1", laneById.get("lane_kc_loop_southbound")!, 45),
+    buildCurbsideParkingBay("bay_kc_plaza_curb_2", laneById.get("lane_kc_loop_southbound")!, 175),
     buildCurbsideParkingBay("bay_indus_civic_curb_1", laneById.get("lane_indus_loop_east_nb")!, 60),
     buildCurbsideParkingBay(
       "bay_indus_auditorium_curb_2",

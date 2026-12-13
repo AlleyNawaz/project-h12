@@ -1,9 +1,11 @@
 import {
   DEFAULT_H12_FLEET_SPECS,
   DEFAULT_VEHICLE_ARCHETYPE_SPEC,
+  KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS,
   TRAFFIC_ARCHETYPE_SPECS,
   createDefaultH12TrafficNetwork,
   getTrafficArchetypeSpec,
+  isPointInKnowledgeCommonsArrivalBay,
 } from "./defaultNetwork";
 import {
   clamp,
@@ -48,6 +50,7 @@ import type {
 export {
   DEFAULT_H12_FLEET_SPECS,
   DEFAULT_VEHICLE_ARCHETYPE_SPEC,
+  KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS,
   TRAFFIC_ARCHETYPE_SPECS,
   compileLane,
   computeLeftNormal,
@@ -55,6 +58,7 @@ export {
   computeSignedLeftOffset,
   createDefaultH12TrafficNetwork,
   getTrafficArchetypeSpec,
+  isPointInKnowledgeCommonsArrivalBay,
   sampleCompiledLane,
 };
 
@@ -143,6 +147,7 @@ interface InternalVehicle {
   maneuverStartPos: [number, number];
   maneuverStartYaw: number;
   stopHoldTimerSec: number;
+  laneTransitionGlide: boolean;
 }
 
 interface LongitudinalConstraint {
@@ -493,6 +498,7 @@ export class TrafficSimulation {
       maneuverStartPos: [pos[0], pos[1]],
       maneuverStartYaw: yawRad,
       stopHoldTimerSec: 0,
+      laneTransitionGlide: false,
     };
 
     this.vehicles.set(id, internal);
@@ -1890,6 +1896,7 @@ export class TrafficSimulation {
     // Advance along lane and transition cleanly onto plannedNextLaneId at lane end
     let currentCompiled = compiled;
     let remainingS = nextS;
+    let transitionedLane = false;
 
     if (remainingS >= currentCompiled.totalLengthM) {
       const nextLaneId =
@@ -1917,6 +1924,8 @@ export class TrafficSimulation {
         );
         currentCompiled = nextCompiled;
         remainingS = clamp(overshoot, 0, Math.max(0, nextCompiled.totalLengthM - 0.1));
+        transitionedLane = true;
+        internal.laneTransitionGlide = true;
       } else {
         // Dead-end fallback: hold cleanly at lane end
         remainingS = currentCompiled.totalLengthM;
@@ -1930,12 +1939,13 @@ export class TrafficSimulation {
     const dzPos = newPose.z - state.position[1];
     const targetMoveDist = Math.hypot(dxPos, dzPos);
     const maxSmoothMove = Math.max(state.speedMs * 1.45, 5.5) * dt;
-    if (targetMoveDist > maxSmoothMove && targetMoveDist > 1e-5) {
+    if ((transitionedLane || internal.laneTransitionGlide) && targetMoveDist > maxSmoothMove && targetMoveDist > 1e-5) {
       const ratio = maxSmoothMove / targetMoveDist;
       state.position = [state.position[0] + dxPos * ratio, state.position[1] + dzPos * ratio];
       const moveYaw = Math.atan2(dxPos, dzPos);
       state.yawRad = lerpAngle(state.yawRad, moveYaw, 1 - Math.exp(-9.0 * dt));
     } else {
+      internal.laneTransitionGlide = false;
       state.position = [newPose.x, newPose.z];
       state.yawRad = lerpAngle(state.yawRad, newPose.yawRad, 1 - Math.exp(-9.0 * dt));
     }
