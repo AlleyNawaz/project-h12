@@ -5,6 +5,7 @@ import {
   type CharacterActionState,
   type CharacterModelKey,
 } from "./RiggedCharacter";
+import type { MountedSeatTargets, RiderDiagnosticSnapshot } from "./rider/RiderSeatContract";
 
 export type PlayerTriggeredAction = "punch" | "dodge" | "wave";
 
@@ -31,6 +32,11 @@ const OUTFIT_MODEL_MAP: Record<string, CharacterModelKey> = {
   outfit_campus_woman_formal: "woman_formal",
 };
 
+// Pre-allocated scratch objects for zero-allocation mounted seatWorld decomposition
+const scratchSeatPos = new THREE.Vector3();
+const scratchSeatQuat = new THREE.Quaternion();
+const scratchSeatScale = new THREE.Vector3();
+
 function resolveOutfitModelUrl(outfitId: string): string {
   const mappedKey = OUTFIT_MODEL_MAP[outfitId];
   if (mappedKey) {
@@ -48,10 +54,12 @@ export class PlayerAvatar {
   private readonly character: RiggedCharacter;
   private activeAction: PlayerTriggeredAction | null = null;
   private actionRemainingSec = 0;
+  private mounted = false;
+  private lastMountedTargets: MountedSeatTargets | null = null;
 
-  public constructor(scene: THREE.Scene) {
+  public constructor(scene: THREE.Scene, initialModelUrl: string = CHARACTER_MODEL_URLS.man_casual, targetHeightM = 1.78) {
     this.group.name = "H12_PlayerAvatar";
-    this.character = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+    this.character = new RiggedCharacter(initialModelUrl, targetHeightM);
     this.group.add(this.character.root);
     scene.add(this.group);
   }
@@ -59,6 +67,26 @@ export class PlayerAvatar {
   public applyOutfit(outfitId: string): void {
     const targetUrl = resolveOutfitModelUrl(outfitId);
     this.character.swapModel(targetUrl);
+  }
+
+  public swapModel(modelUrl: string): void {
+    this.character.swapModel(modelUrl);
+  }
+
+  public isRigReady(): boolean {
+    return this.character.isReady();
+  }
+
+  public waitForRigReady(): Promise<boolean> {
+    return this.character.waitForReady();
+  }
+
+  public getActiveModelUrl(): string {
+    return this.character.getModelUrl();
+  }
+
+  public getDiagnostics(): RiderDiagnosticSnapshot {
+    return this.character.measureMountedDiagnostics(this.mounted ? this.lastMountedTargets : null);
   }
 
   public triggerAction(action: PlayerTriggeredAction, durationSec?: number): void {
@@ -82,6 +110,14 @@ export class PlayerAvatar {
   ): void {
     const safeDt = Math.max(0, dt);
 
+    if (this.mounted) {
+      // Clean dismount reset: strip all vehicle lean/pitch/roll & restore full head visibility (RI-08, RI-10)
+      this.mounted = false;
+      this.lastMountedTargets = null;
+      this.group.quaternion.identity();
+      this.character.setFirstPersonHeadHidden(false);
+    }
+
     if (this.activeAction !== null) {
       this.actionRemainingSec -= safeDt;
       if (this.actionRemainingSec <= 0) {
@@ -91,17 +127,62 @@ export class PlayerAvatar {
     }
 
     this.group.visible = visible;
-    if (!visible) return;
-
     this.group.position.copy(position);
-    this.group.rotation.y = yaw;
+    this.group.quaternion.identity();
+    this.group.rotation.set(0, yaw, 0);
     this.group.scale.set(1, 1, 1);
 
     const actionOverride: CharacterActionState | null = this.activeAction;
+    if (!visible) {
+      // Keep internal state synced out of mounted pose even if dismounted in first-person
+      if (
+        this.character.getActionState() === "ride_motorcycle" ||
+        this.character.getActionState() === "seated_driver"
+      ) {
+        this.character.update(safeDt, speedMs, grounded, crouching, actionOverride);
+      }
+      return;
+    }
+
+    this.group.updateMatrixWorld(true);
     this.character.update(safeDt, speedMs, grounded, crouching, actionOverride);
   }
 
+  /**
+   * Mounts the player avatar cleanly onto a vehicle seat anchor (`RI-01`..`RI-10`).
+   * Composes exact world transform directly from `targets.seatAnchor.matrixWorld` (zero double-applied
+   * vehicle transform), keeps rider visible across all third-person/chase/orbit views, and hides ONLY
+   * the head when riding in first-person open-cabin mode so hands on handlebars stay visible.
+   */
+  public updateMounted(dt: number, targets: MountedSeatTargets): void {
+    const safeDt = Math.max(0, dt);
+
+    this.activeAction = null;
+    this.actionRemainingSec = 0;
+    this.mounted = true;
+    this.lastMountedTargets = targets;
+
+    if (targets.cameraView === "first_person") {
+      this.group.visible = targets.openCabin;
+      this.character.setFirstPersonHeadHidden(true);
+    } else {
+      this.group.visible = true;
+      this.character.setFirstPersonHeadHidden(false);
+    }
+
+    targets.seatAnchor.updateWorldMatrix(true, false);
+    targets.seatAnchor.matrixWorld.decompose(scratchSeatPos, scratchSeatQuat, scratchSeatScale);
+    this.group.position.copy(scratchSeatPos);
+    this.group.quaternion.copy(scratchSeatQuat);
+    this.group.scale.set(1, 1, 1);
+    this.group.updateMatrixWorld(true);
+
+    this.character.updateMounted(safeDt, targets);
+  }
+
   public dispose(scene: THREE.Scene): void {
+    this.mounted = false;
+    this.lastMountedTargets = null;
     this.character.dispose();
     scene.remove(this.group);
   }
