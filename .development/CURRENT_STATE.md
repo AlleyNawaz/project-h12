@@ -1,14 +1,24 @@
 # Current Development State
 
 - **Date:** 2026-12-13
-- **Active Phase:** M5 Complete (Vertical Slice Shipped & Verified; Ready for Chapter 2–3 / Exterior District Expansion)
+- **Active Phase:** **PROJECT H-12: REBUILT Overhaul Complete & Verified (Waves 0–4)** — Ready for Chapter 2–3 Story & Exterior District Expansion
 - **Git Branch:** `main` -> `https://github.com/AlleyNawaz/project-h12.git`
+- **Multi-Agent Rebuild Waves (All Verified & Integrated on `main`):**
+  - `W0-ASSETS-DOCS`: 56 verified CC0-1.0 assets (`28.95 MiB`, SHA-256 manifest in `assets-manifests/assets-cc0.json`), rebuild architecture & specs.
+  - `W1-A` (`20fd934`): `PlayerVitals`, `NotificationQueue` (BUG-01 TTL fix), `ActionArenaState` (South Ring Quarry Arena bounds & rules).
+  - `W1-B` (`90abe46`): `AssetLoader` (`GLTFLoader` + `HDRLoader` + Poly Haven 1K PBR loader), `ProceduralPBR` upgrades, `AtmosphereSystem` 4-HDRI IBL lighting.
+  - `W1-C` (`0d4fc5b`): `RiggedCharacter` (10 Quaternius CC0 `SkinnedMesh` rigs, `skinWeight` sanitizer, 9 poses) & `PlayerAvatar`.
+  - `W2-A` (`5cfd091`): `WorldBuilder` (566 GPU-instanced CC0 branching trees, 46 bushes, 3 CC0 plaza shopfronts, stone plinths, overhanging eaves, landmark awnings, curbs, 14 crosswalks, curved lamps, 14 benches, street signs).
+  - `W2-B` (`7b6b732`): `VehicleFactory` & `specs.ts` (Kenney CC0 GLB cars with steering/spinning wheels + PBR clearcoat + sculpted Margalla Touring Motorcycle).
+  - `W2-C` (`1cf5861`): `NpcAndTrafficSystem` (5 waving rigged Story NPCs, 24 rigged adult pedestrians concentrated on campus spine, 9 sculpted CC0 traffic cars).
+  - `W3-A` (`f9c6002`): `ActionArenaSystem` (isolated South Ring Quarry Arena deck, 3 stunt ramps, octagonal sparring ring, 3 rigged rivals with HP bars & telegraph rings, pursuit checkpoint gate & sculpted chaser car).
+  - `W3-B` (`cb7a852`): `GameHud`, `Minimap`, `PauseDrawer` (HP/Stamina bars, peaceful vs fictional arena zone badge, arena mode controls, BUG-01 UI guard, 6 rigged outfits, 5 atmosphere presets, Arena map zone).
+  - `W4-INTEGRATE-QA`: Wired `H12Engine`, fixed Rapier heightfield X/Z transposition + kinematic driving collision (`PhysicsWorld.ts`), fixed WebGPU per-frame draw calls (`RendererFactory.ts`), added physics regression tests, verified across 6 WebGPU lighting/gameplay modes with `0` errors.
 - **Verified Status:**
-  - `67 / 100` specification modules (`670 / 1,000` feature scenarios) verified with concrete code & test evidence in `docs/requirements-index.json`.
-  - `pnpm typecheck`: PASS
-  - `pnpm lint`: PASS
-  - `pnpm test`: 8/8 PASS
-  - `pnpm test:gis`: 4/4 PASS
-  - `pnpm build`: PASS (11 static Next.js 16 routes)
-  - `tests/e2e/verify-browser.mjs`: PASS (18/18 checks, 0 console errors, 0 page errors, WebGPU 294 FPS / 3.4 ms p50 on Apple M1 Metal).
-- **Remaining Expansion Backlog:** Story Chapters 2 & 3 (`M50`, `M51`), enterable fictional interiors (`M12`), sports minigames (`M54`), optional arcade stunt district (`M58`), multi-language localization (`M91`), and per-tile building geometry batching to reduce baseline draw calls below 160 (`TD-03`).
+  - `pnpm typecheck`: PASS (5/5 workspaces)
+  - `pnpm lint`: PASS (0 errors, 0 warnings)
+  - `pnpm test`: PASS (20/20 Vitest tests across `gameplay`, `vitals-arena`, `physics-regression`)
+  - `pnpm test:gis`: PASS (4/4 Python GIS tests)
+  - `pnpm build`: PASS (11/11 Next.js 16.5.1 static routes)
+  - `tests/e2e/verify-rebuild.mjs`: PASS (`0` console errors, `0` HTTP errors, `0` page errors; WebGPU `46–57 FPS` at 1440×900 High preset on Apple M1 Metal).
+- **Remaining Expansion Backlog:** Story Chapters 2 & 3 (`M50`, `M51`), enterable fictional interiors (`M12`), sports minigames (`M54`), multi-language localization (`M91`), and pedestrian/building distance LOD + mesh merging to pull WebGPU High-preset draw calls below `450` and push FPS `> 60` (`TD-03`).
