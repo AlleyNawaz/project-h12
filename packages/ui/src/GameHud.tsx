@@ -247,6 +247,8 @@ export function GameHud({
       if (activeFoodMenu) {
         if (event.key === "Escape" && onCloseFoodMenu) {
           event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
           onCloseFoodMenu();
         }
         return;
@@ -255,6 +257,8 @@ export function GameHud({
       if (activeDialogue) {
         if (event.key === "Escape") {
           event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
           onCloseDialogue();
           return;
         }
@@ -270,14 +274,16 @@ export function GameHud({
           const choice = activeDialogueChoices[idx];
           if (choice) {
             event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
             onSelectDialogueChoice(choice.id);
           }
         }
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
     activeDialogue,
     activeDialogueChoices,
@@ -800,7 +806,11 @@ export function GameHud({
           aria-modal="true"
           aria-label={`${activeFoodMenu.vendorName} Menu`}
           onKeyDown={(e) => {
-            if (e.key === "Escape") onCloseFoodMenu?.();
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              onCloseFoodMenu?.();
+            }
           }}
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#0b0d0b]/82 p-4"
         >
@@ -903,7 +913,11 @@ export function GameHud({
           aria-modal="true"
           aria-label="Sector H-12 Interactive Campus Map"
           onKeyDown={(e) => {
-            if (e.key === "Escape") onToggleMap();
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              onToggleMap();
+            }
           }}
           className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#0d0f0d]/80 p-4"
         >

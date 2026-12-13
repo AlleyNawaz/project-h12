@@ -2022,7 +2022,7 @@ export function buildH12World(
     })
   );
   const cafeSignBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.62, 0.09)), cafeSignMat);
-  cafeSignBoard.position.set(0, 2.98, 2.04);
+  cafeSignBoard.position.set(0, 2.98, 2.16);
   cafeGroup.add(cafeSignBoard);
 
   // 3 Cafe tables + 6 stools under the pergola

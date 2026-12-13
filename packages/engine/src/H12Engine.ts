@@ -149,6 +149,7 @@ export interface EngineDebugInspector {
   getVehiclePosition: (vehicleId: string) => [number, number, number] | null;
   getVehicleYaw: (vehicleId: string) => number | null;
   getCampusScheduleSummary: () => ReturnType<NpcAndTrafficSystem["getCampusScheduleSummary"]>;
+  getTrafficDiagnostics: () => ReturnType<NpcAndTrafficSystem["getTrafficDiagnostics"]>;
   getAudioDiagnostics: () => ReturnType<SpatialAudioEngine["getDiagnostics"]>;
   getWorldFlags: () => string[];
   setCameraOrbit?: (yaw: number, pitch: number) => void;
@@ -408,6 +409,7 @@ export class H12Engine {
       },
       getCampusScheduleSummary: () =>
         this.npcTraffic.getCampusScheduleSummary(this.physics.getPlayerPosition()),
+      getTrafficDiagnostics: () => this.npcTraffic.getTrafficDiagnostics(),
       getAudioDiagnostics: () => this.audio.getDiagnostics(),
       getWorldFlags: () => this.missions.getWorldFlags(),
       getVehicleYaw: (vehicleId: string) => {

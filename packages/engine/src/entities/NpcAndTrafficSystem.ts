@@ -7,10 +7,12 @@ import {
 } from "@h12/content";
 import {
   CampusScheduleSystem,
+  createDefaultH12TrafficNetwork,
+  TrafficSimulation,
   type CampusSpineSummary,
   type CampusStudentAgent,
   type StuckRecoveryEvent,
-  type StudentActivity,
+  type TrafficDiagnostics,
 } from "@h12/gameplay";
 import { cloneNormalizedGlb } from "../assets/AssetLoader";
 import {
@@ -216,16 +218,21 @@ function accessoriesForScheduledStudent(agent: CampusStudentAgent): {
 }
 
 function actionForScheduledActivity(
-  activity: StudentActivity,
-  speedMs: number,
+  agent: CampusStudentAgent,
   agentIndex: number
 ): CharacterActionState | null {
-  if (activity === "cafeteria_seated") return "sit_bench";
-  if (speedMs > 0.25) {
-    if (activity === "library_study" && agentIndex % 3 === 0) return "carry_sketchbook";
+  if (agent.speedMs > 0.18) {
+    if (agent.activity === "library_study" && agentIndex % 3 === 0) return "carry_sketchbook";
     return null;
   }
-  switch (activity) {
+  const distToDest = Math.hypot(
+    agent.destination[0] - agent.position[0],
+    agent.destination[1] - agent.position[1]
+  );
+  if (agent.activity === "cafeteria_seated" && distToDest <= 1.25) {
+    return "sit_bench";
+  }
+  switch (agent.activity) {
     case "conversing":
     case "society_noticeboard":
       return "converse";
@@ -613,6 +620,7 @@ export class NpcAndTrafficSystem {
   private readonly root = new THREE.Group();
   private readonly storyNpcGroups = new Map<string, StoryNpcAgent>();
   private readonly campusSchedules = new CampusScheduleSystem();
+  private readonly trafficSim = new TrafficSimulation(createDefaultH12TrafficNetwork());
   private readonly pedestrians: AmbientPedestrian[] = [];
   private readonly traffic: TrafficAgent[] = [];
   private readonly sharedDisposables: Array<{ dispose(): void }> = [];
@@ -674,7 +682,8 @@ export class NpcAndTrafficSystem {
     // 2. Living Adult Pedestrians prioritized around Knowledge Commons Plaza & Scholar Avenue
     this.initPedestrians(worldData, spawnX, spawnZ);
 
-    // 3. Sculpted CC0 GLB Campus Traffic cruising Scholar Avenue, Civic Hall & Indus Loop
+    // 3. Sculpted CC0 GLB Campus Traffic driven by left-hand lane-graph TrafficSimulation + boulevard loop
+    this.trafficSim.spawnDefaultH12Fleet();
     this.initTraffic(worldData);
   }
 
@@ -1531,7 +1540,7 @@ export class NpcAndTrafficSystem {
       ped.group.position.copy(ped.pos);
       ped.group.rotation.y = ped.yaw;
 
-      const action = actionForScheduledActivity(agent.activity, agent.speedMs, i);
+      const action = actionForScheduledActivity(agent, i);
       ped.character.update(dt, agent.speedMs, true, false, action);
     }
 
@@ -1691,7 +1700,84 @@ export class NpcAndTrafficSystem {
     const visibleCount = Math.min(this.activeTrafficCount, this.traffic.length);
     const lowLightFactor = clamp((0.6 - daylightFactor) / 0.45, 0, 1);
 
-    for (let i = 0; i < this.traffic.length; i++) {
+    // Step authoritative left-hand lane-graph TrafficSimulation (pedestrian crossing yield,
+    // junction reservations, blocked-exit checks, queue draining, deadlock recovery & parking)
+    const activePedObstacles: Array<{ x: number; z: number }> = [];
+    for (let p = 0; p < Math.min(this.effectiveVisiblePedCount, this.pedestrians.length); p++) {
+      const ped = this.pedestrians[p]!;
+      if (ped.group.visible) {
+        activePedObstacles.push({ x: ped.pos.x, z: ped.pos.z });
+      }
+    }
+    this.trafficSim.step(dt, {
+      pedestrians: activePedObstacles,
+      playerPosition: [playerPos.x, playerPos.z],
+      streetLightsOn: lowLightFactor > 0.15,
+    });
+    const simVehicles = this.trafficSim.getVehicles();
+    const simDrivenCount = Math.min(simVehicles.length, visibleCount);
+
+    for (let i = 0; i < simDrivenCount; i++) {
+      const car = this.traffic[i]!;
+      const sv = simVehicles[i]!;
+      car.group.visible = true;
+      car.speed = sv.speedMs;
+      car.braking = sv.braking || sv.stopReason !== "none";
+      car.yaw = sv.yawRad;
+
+      const cx = sv.position[0];
+      const cz = sv.position[1];
+      const headingFwdX = Math.sin(car.yaw);
+      const headingFwdZ = Math.cos(car.yaw);
+      const headingLeftX = headingFwdZ;
+      const headingLeftZ = -headingFwdX;
+      const halfWB = car.wheelbaseM * 0.5;
+      const halfTW = car.trackWidthM * 0.5;
+
+      const hFront = sampleTerrainHeight(cx + headingFwdX * halfWB, cz + headingFwdZ * halfWB);
+      const hRear = sampleTerrainHeight(cx - headingFwdX * halfWB, cz - headingFwdZ * halfWB);
+      const hLeft = sampleTerrainHeight(cx + headingLeftX * halfTW, cz + headingLeftZ * halfTW);
+      const hRight = sampleTerrainHeight(cx - headingLeftX * halfTW, cz - headingLeftZ * halfTW);
+
+      const cy = (hFront + hRear + hLeft + hRight) * 0.25 + ROAD_SURFACE_OFFSET_M;
+      const targetPitch = clamp(-Math.atan2(hFront - hRear, car.wheelbaseM), -0.26, 0.26);
+      const targetRoll = clamp(Math.atan2(hLeft - hRight, car.trackWidthM), -0.22, 0.22);
+
+      const orientBlend = 1 - Math.exp(-8.5 * dt);
+      car.pitch += (targetPitch - car.pitch) * orientBlend;
+      car.roll += (targetRoll - car.roll) * orientBlend;
+
+      car.pos.set(cx, cy, cz);
+      car.group.position.copy(car.pos);
+      car.group.rotation.set(car.pitch, car.yaw, car.roll);
+
+      if (car.wheels.length > 0 && car.speed > 0.01) {
+        car.wheelSpinRad =
+          (car.wheelSpinRad + (car.speed * dt) / car.wheelRadiusM) % (Math.PI * 2);
+        const signedAngle = car.wheelSpinSign * car.wheelSpinRad;
+        for (const wheel of car.wheels) {
+          wheel.rotation.x = signedAngle;
+        }
+      }
+
+      if (car.headlightMat) {
+        car.headlightMat.emissiveIntensity = 0.25 + lowLightFactor * 2.35;
+      }
+      if (car.brakeLightMat) {
+        car.brakeLightMat.emissiveIntensity = car.braking
+          ? 2.8
+          : 0.18 + lowLightFactor * 0.72;
+      }
+      if (car.beamMat) {
+        const beamVisible = lowLightFactor > 0.15;
+        car.beamMat.opacity = beamVisible ? lowLightFactor * 0.24 : 0;
+        for (const beam of car.beamMeshes) {
+          beam.visible = beamVisible;
+        }
+      }
+    }
+
+    for (let i = simDrivenCount; i < this.traffic.length; i++) {
       const car = this.traffic[i]!;
       const visible = i < visibleCount;
       car.group.visible = visible;
@@ -1940,6 +2026,10 @@ export class NpcAndTrafficSystem {
 
   public getCampusStuckEvents(): readonly StuckRecoveryEvent[] {
     return this.campusSchedules.getStuckEventLog();
+  }
+
+  public getTrafficDiagnostics(): TrafficDiagnostics {
+    return this.trafficSim.getDiagnostics();
   }
 
   public dispose(scene: THREE.Scene): void {
