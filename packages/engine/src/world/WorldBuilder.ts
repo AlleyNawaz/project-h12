@@ -105,7 +105,7 @@ const POLYHAVEN_PROP_PATHS = {
 const HERO_LANDMARK_SPECS: Record<string, HeroLandmarkSpec> = {
   bld_1056118368: {
     title: "NUST CENTRAL LIBRARY",
-    subtitle: "MAIN KNOWLEDGE COMMONS  |  SECTOR H-12",
+    subtitle: "CENTRAL RESEARCH LIBRARY  |  SECTOR H-12",
     accentHex: "#dfa243",
     headerBgHex: "#152536",
     heroKind: "library",
@@ -3070,7 +3070,7 @@ export function buildH12World(
     const deck = new THREE.Mesh(shelterDeckGeo, pbr.archConcrete);
     deck.position.set(0, 0.01, 0);
     deck.receiveShadow = true;
-    deck.castShadow = true;
+    deck.castShadow = false;
     shGroup.add(deck);
 
     // 4 charcoal steel columns + cantilevered roof canopy
@@ -3125,20 +3125,20 @@ export function buildH12World(
     // Integrated waiting bench inside shelter
     const seat = new THREE.Mesh(shelterBenchSeatGeo, shelterTimberMat);
     seat.position.set(0, 0.64, -0.45);
-    seat.castShadow = true;
+    seat.castShadow = false;
     seat.receiveShadow = true;
     const backrest = new THREE.Mesh(shelterBenchBackGeo, shelterTimberMat);
     backrest.position.set(0, 0.96, -0.68);
-    backrest.castShadow = true;
+    backrest.castShadow = false;
     shGroup.add(seat, backrest);
 
     // Standing green "NUST E-SHUTTLE STOP" sign pole on boarding corner
     const pole = new THREE.Mesh(shelterPoleGeo, shelterGreenPoleMat);
     pole.position.set(2.45, 1.54, 0.92);
-    pole.castShadow = true;
+    pole.castShadow = false;
     const blade = new THREE.Mesh(shelterBladeGeo, eShuttleBladeMat);
     blade.position.set(2.45, 2.78, 0.92);
-    blade.castShadow = true;
+    blade.castShadow = false;
     shGroup.add(pole, blade);
 
     // Stop Name Fascia Board cleanly mounted along front edge of roof canopy
@@ -3271,7 +3271,7 @@ export function buildH12World(
 
     const canopyInst = new THREE.InstancedMesh(template.canopyGeo, canopyMat, placements.length);
     canopyInst.name = `H12_TreeCanopy_${species}`;
-    canopyInst.castShadow = true;
+    canopyInst.castShadow = false;
     canopyInst.receiveShadow = true;
 
     for (let i = 0; i < placements.length; i++) {
@@ -3390,7 +3390,7 @@ export function buildH12World(
     if (placements.length === 0) return;
     const inst = new THREE.InstancedMesh(shrubGeo, mat, placements.length);
     inst.name = name;
-    inst.castShadow = true;
+    inst.castShadow = false;
     inst.receiveShadow = true;
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]!;
@@ -3557,7 +3557,7 @@ export function buildH12World(
   }
   spawnInstancedPolyHavenGltf(POLYHAVEN_PROP_PATHS.streetLamp, 4.1, polyHavenLampPlacements, {
     namePrefix: "H12_PH_StreetLamp",
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   });
 
@@ -3598,7 +3598,7 @@ export function buildH12World(
     }));
   spawnInstancedPolyHavenGltf(POLYHAVEN_PROP_PATHS.woodenBench, 1.02, benchPlacements, {
     namePrefix: "H12_PH_PaintedBench",
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   });
 
@@ -3625,7 +3625,7 @@ export function buildH12World(
     }));
   spawnInstancedPolyHavenGltf(POLYHAVEN_PROP_PATHS.cafeTableSet, 0.92, cafeSetPlacements, {
     namePrefix: "H12_PH_CafeTableSet",
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   });
 
@@ -3646,7 +3646,7 @@ export function buildH12World(
     }));
   spawnInstancedPolyHavenGltf(POLYHAVEN_PROP_PATHS.coffeeCart, 1.92, coffeeCartPlacements, {
     namePrefix: "H12_PH_CoffeeCart",
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   });
 
@@ -3674,7 +3674,7 @@ export function buildH12World(
     }));
   spawnInstancedPolyHavenGltf(POLYHAVEN_PROP_PATHS.planterBox, 0.62, planterBoxPlacements, {
     namePrefix: "H12_PH_PlanterBox",
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   });
   // Nest small botanical foliage tufts inside each planter box so planters bloom with greenery
@@ -3706,7 +3706,7 @@ export function buildH12World(
     }));
   spawnInstancedPolyHavenGltf(POLYHAVEN_PROP_PATHS.chalkboard, 1.48, chalkboardPlacements, {
     namePrefix: "H12_PH_StandingChalkboard",
-    castShadow: true,
+    castShadow: false,
     receiveShadow: true,
   });
 

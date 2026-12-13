@@ -2017,11 +2017,15 @@ export class NpcAndTrafficSystem {
     this.ringMat.opacity = 0.56 + Math.sin(this.elapsedSec * 2.8) * 0.16;
 
     let storyIndex = 0;
+    const playerInArena = isInActionArena(playerPos.x, playerPos.z);
     for (const story of this.storyNpcGroups.values()) {
       const dx = playerPos.x - story.group.position.x;
       const dz = playerPos.z - story.group.position.z;
       const dist = Math.hypot(dx, dz);
+      const storyInArena = isInActionArena(story.group.position.x, story.group.position.z);
+      story.group.visible = storyInArena === playerInArena;
       story.lodTier = classifyPopulationLodTier(dist, story.lodTier);
+      story.character.setCastShadow(story.group.visible && dist < 28);
 
       const isRenderable = this.isActorVisuallyRenderable(story.character);
       story.ring.visible = isRenderable && dist < STORY_NPC_RING_RANGE_M;
@@ -2129,6 +2133,7 @@ export class NpcAndTrafficSystem {
         playerPos.z - ped.pos.z
       );
       ped.lodTier = classifyPopulationLodTier(distToPlayer, ped.lodTier);
+      ped.character.setCastShadow(distToPlayer < 24);
 
       if (ped.scheduledAgentIndex !== null) {
         const agent = scheduleStep.agents[ped.scheduledAgentIndex];

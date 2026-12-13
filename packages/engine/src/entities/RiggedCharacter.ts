@@ -1513,6 +1513,7 @@ export class RiggedCharacter {
   private bodyHeightScale = 1.0;
   private bodyShoulderScale = 1.0;
   private campusRole: CampusRoleStyle | null = null;
+  private shadowCastingEnabled = true;
 
   private readonly restQuaternions = new Map<string, THREE.Quaternion>();
   private readonly bindings = new Map<RigBoneKey, BoneBinding>();
@@ -1801,6 +1802,21 @@ export class RiggedCharacter {
   public setFirstPersonHeadHidden(hidden: boolean): void {
     this.firstPersonHeadHidden = hidden;
     this.applyFirstPersonHeadVisibility();
+  }
+
+  /**
+   * Toggles shadow-map casting across all mounted body and accessory meshes.
+   * Disabling shadows for distant LOD pedestrians and canopy-sheltered shuttle occupants
+   * cuts redundant skinned-mesh shadow draw calls on Apple Silicon WebGPU without affecting visuals.
+   */
+  public setCastShadow(enabled: boolean): void {
+    if (this.shadowCastingEnabled === enabled) return;
+    this.shadowCastingEnabled = enabled;
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = enabled;
+      }
+    });
   }
 
   /**
@@ -2397,7 +2413,7 @@ export class RiggedCharacter {
         allBones.push(obj);
       }
       if (obj instanceof THREE.Mesh) {
-        obj.castShadow = true;
+        obj.castShadow = this.shadowCastingEnabled;
         obj.receiveShadow = true;
         if (obj instanceof THREE.SkinnedMesh) {
           obj.frustumCulled = false;
@@ -2786,7 +2802,7 @@ export class RiggedCharacter {
         if (scale) {
           mesh.scale.set(scale[0], scale[1], scale[2]);
         }
-        mesh.castShadow = true;
+        mesh.castShadow = this.shadowCastingEnabled;
         mesh.receiveShadow = true;
         socket.add(mesh);
         meshes.push(mesh);

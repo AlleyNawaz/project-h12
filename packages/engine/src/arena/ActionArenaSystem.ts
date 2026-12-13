@@ -762,6 +762,11 @@ export class ActionArenaSystem {
     lightsOn: boolean
   ): void {
     if (this.disposed) return;
+    const distSqToArena =
+      (playerPos.x - ARENA_CENTER_X) ** 2 + (playerPos.z - ARENA_CENTER_Z) ** 2;
+    const shouldRenderArena = snapshot.inArena || distSqToArena < 420 * 420;
+    this.root.visible = shouldRenderArena;
+    if (!shouldRenderArena) return;
     const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.1) : 0;
 
     this.updateLightingAndRingVisuals(safeDt, snapshot, lightsOn);
@@ -861,6 +866,22 @@ export class ActionArenaSystem {
     deckMesh.name = "ArenaConcreteDeck";
     deckMesh.receiveShadow = true;
     this.arenaGroup.add(deckMesh);
+
+    // Wide surrounding desert-gravel proving-ground apron so the disconnected arcade has solid horizon ground
+    const apronGeo = this.trackGeometry(new THREE.PlaneGeometry(520, 520));
+    apronGeo.rotateX(-Math.PI * 0.5);
+    const apronMat = this.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: "#6c6557",
+        roughness: 0.94,
+        metalness: 0.02,
+      })
+    );
+    const apronMesh = new THREE.Mesh(apronGeo, apronMat);
+    apronMesh.name = "ArenaHorizonApron";
+    apronMesh.position.set(0, -0.14, 0);
+    apronMesh.receiveShadow = true;
+    this.arenaGroup.add(apronMesh);
 
     // Upgrade deck surface cleanly with real 1K Poly Haven CC0 PBR asphalt maps
     void loadPbrTextureSet("asphalt_02", 18, 15, 8).then((pbrSet) => {

@@ -212,8 +212,9 @@ export class ShuttleVisualSystem {
     visual.group.rotation.order = "YXZ";
     visual.updateDestinationSign(initialStopName, shuttle.availableSeats, initialStatus);
 
-    // Visible rigged Shuttle Driver seated on the forward RHD driver bench
+    // Visible rigged Shuttle Driver seated on the forward RHD driver bench (canopy casts shuttle shadow)
     const driver = new RiggedCharacter(CHARACTER_MODEL_URLS.man_worker, 1.78);
+    driver.setCastShadow(false);
     driver.applyCampusRoleStyling("shuttle_driver");
     driver.setAccessories(["waistcoat"], "#115740");
     driver.root.position.set(0, 0, 0);
@@ -228,6 +229,7 @@ export class ShuttleVisualSystem {
       const archetype =
         SHUTTLE_PASSENGER_ARCHETYPES[(idSeed + seatIndex) % SHUTTLE_PASSENGER_ARCHETYPES.length]!;
       const character = new RiggedCharacter(CHARACTER_MODEL_URLS[archetype.key], archetype.heightM);
+      character.setCastShadow(false);
       character.setBodyProportions(archetype.heightScale, archetype.shoulderScale);
       if (archetype.accessories.length > 0) {
         character.setAccessories(archetype.accessories, archetype.accentHex);

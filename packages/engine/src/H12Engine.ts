@@ -378,7 +378,7 @@ function buildRuntimePlayableVehicles(): readonly AnyVehicleSpec[] {
     modelUrl: "/assets/models/vehicles/sedan_sports.glb",
     bodyColorHex: "#c94c2f",
     accentColorHex: "#1d2229",
-    spawnPosition: [4942.0, 0.0, 4896.0],
+    spawnPosition: [4958.0, 0.0, 4912.0],
     spawnYawRad: 0.0,
   };
   return [...ALL_PLAYABLE_VEHICLE_SPECS, arcadeProvingCar];
@@ -1354,13 +1354,23 @@ export class H12Engine {
     const activeVeh = activeVehicleId ? this.physics.getVehicleState(activeVehicleId) ?? null : null;
 
     // 1. Sync all vehicle visual rigs & live Electric Campus Shuttles FIRST so seat anchors have fresh world matrices
+    const focusNowForCull = this.getCurrentFocusPosition();
+    const viewerInArena = isInActionArena(focusNowForCull.x, focusNowForCull.z);
     for (const [id, phys] of this.physics.getVehicleStates()) {
       const rig = this.vehicleRigs.get(id);
       if (rig) {
-        syncVehicleRig(rig, phys, atm.streetLightsOn, id === activeVehicleId, dt);
+        const vehInArena = isInActionArena(phys.position.x, phys.position.z);
+        rig.group.visible = vehInArena === viewerInArena;
+        if (rig.group.visible) {
+          syncVehicleRig(rig, phys, atm.streetLightsOn, id === activeVehicleId, dt);
+        }
       }
     }
-    this.shuttleVisuals.sync(this.shuttleSim.getShuttles(), dt, atm.daylightFactor);
+    this.shuttleVisuals.sync(
+      viewerInArena ? [] : this.shuttleSim.getShuttles(),
+      dt,
+      atm.daylightFactor
+    );
 
     let focusPos: THREE.Vector3;
     let focusYaw = this.physics.getPlayerYaw();
