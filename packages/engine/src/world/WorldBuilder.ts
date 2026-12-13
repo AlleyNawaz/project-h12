@@ -1,12 +1,15 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   sampleTerrainHeight,
   type BuildingStyle,
   type H12WorldData,
   type TreeSpecies,
   type WorldBuilding,
+  type WorldRoad,
 } from "@h12/content";
+import { cloneNormalizedGlb } from "../assets/AssetLoader";
 import type { PbrMaterialBundle } from "../materials/ProceduralPBR";
 
 export interface BuiltWorld {
@@ -24,6 +27,279 @@ export interface BuiltWorld {
   ) => number;
   setVegetationDensity: (density: number) => void;
   dispose: () => void;
+}
+
+interface InstancePlacement {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  tintSeed?: number;
+}
+
+interface LampPlacement {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+}
+
+interface RoadSample {
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  rightX: number;
+  rightZ: number;
+  width: number;
+}
+
+interface ClearanceZone {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+const TREE_ASSET_PATHS = {
+  pine1: "/assets/models/nature/pine_tree_1.glb",
+  pine2: "/assets/models/nature/pine_tree_2.glb",
+  birch: "/assets/models/nature/birch_tree_1.glb",
+  birchAutumn: "/assets/models/nature/birch_tree_autumn_1.glb",
+  common1: "/assets/models/nature/common_tree_1.glb",
+  common2: "/assets/models/nature/common_tree_2.glb",
+  common3: "/assets/models/nature/common_tree_3.glb",
+  bush1: "/assets/models/nature/bush_1.glb",
+  bush2: "/assets/models/nature/bush_2.glb",
+} as const;
+
+const ARCHITECTURE_ASSET_PATHS = {
+  cafeSign: "/assets/models/architecture/cafe_sign.glb",
+  shopColumns: "/assets/models/architecture/shop_columns.glb",
+  shopBalcony: "/assets/models/architecture/shop_balcony.glb",
+} as const;
+
+const PROP_ASSET_PATHS = {
+  lightCurved: "/assets/models/props/light_curved.glb",
+  lightDouble: "/assets/models/props/light_double.glb",
+  bench: "/assets/models/props/bench_1.glb",
+  signStop: "/assets/models/props/sign_stop.glb",
+  signNoParking: "/assets/models/props/sign_noparking.glb",
+} as const;
+
+const CURB_ROAD_IDS = new Set<string>([
+  "road_1213442937",
+  "road_260070668",
+]);
+
+// Minimal 1x1 PNG used to intercept Kenney GLB external `Textures/colormap.png` URI so zero 404s occur
+// while replacing the lamp mesh surface with `pbr.lampMetal`.
+const KENNEY_COLORMAP_PLACEHOLDER_URI =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+
+let kenneySafeGltfLoader: GLTFLoader | null = null;
+
+function getKenneySafeGltfLoader(): GLTFLoader {
+  if (!kenneySafeGltfLoader) {
+    const manager = new THREE.LoadingManager();
+    manager.setURLModifier((url) =>
+      url.includes("colormap.png") ? KENNEY_COLORMAP_PLACEHOLDER_URI : url
+    );
+    kenneySafeGltfLoader = new GLTFLoader(manager);
+  }
+  return kenneySafeGltfLoader;
+}
+
+/**
+ * Load a Kenney street-lamp GLB without triggering an HTTP 404 on its external `Textures/colormap.png`
+ * reference, normalize its metric height and ground anchor, bake world matrices into owned cloned
+ * geometries, and dispose all temporary parsed GLTF resources.
+ */
+async function loadNormalizedLampGeometries(
+  publicUrl: string,
+  targetHeightM: number
+): Promise<THREE.BufferGeometry[]> {
+  const gltf = await getKenneySafeGltfLoader().loadAsync(publicUrl);
+  const sceneRoot = gltf.scene;
+  sceneRoot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(sceneRoot);
+  const size = new THREE.Vector3();
+  if (!box.isEmpty()) {
+    box.getSize(size);
+    if (size.y > 1e-4) {
+      sceneRoot.scale.multiplyScalar(targetHeightM / size.y);
+      sceneRoot.updateMatrixWorld(true);
+      box.setFromObject(sceneRoot);
+    }
+    sceneRoot.position.y -= box.min.y;
+    sceneRoot.updateMatrixWorld(true);
+  }
+
+  const bakedGeos: THREE.BufferGeometry[] = [];
+  const tempGeos = new Set<THREE.BufferGeometry>();
+  const tempMats = new Set<THREE.Material>();
+  const tempTexs = new Set<THREE.Texture>();
+
+  sceneRoot.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    tempGeos.add(child.geometry);
+    const baked = child.geometry.clone();
+    baked.applyMatrix4(child.matrixWorld);
+    if (!baked.getAttribute("normal")) {
+      baked.computeVertexNormals();
+    }
+    bakedGeos.push(baked);
+
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (const m of mats) {
+      if (!m) continue;
+      tempMats.add(m);
+      if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhysicalMaterial) {
+        if (m.map) tempTexs.add(m.map);
+        if (m.normalMap) tempTexs.add(m.normalMap);
+        if (m.roughnessMap) tempTexs.add(m.roughnessMap);
+        if (m.metalnessMap) tempTexs.add(m.metalnessMap);
+        if (m.emissiveMap) tempTexs.add(m.emissiveMap);
+      }
+    }
+  });
+
+  for (const tex of tempTexs) tex.dispose();
+  for (const mat of tempMats) mat.dispose();
+  for (const geo of tempGeos) geo.dispose();
+
+  return bakedGeos;
+}
+
+function isFoliageMaterialName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower.includes("green") ||
+    lower.includes("orange") ||
+    lower.includes("leaf") ||
+    lower.includes("leaves") ||
+    lower.includes("foliage")
+  );
+}
+
+/** Dispose only cloned materials owned by a normalized GLB clone (never shared template geometries/textures). */
+function disposeClonedGroupMaterials(root: THREE.Object3D): void {
+  const materials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (Array.isArray(obj.material)) {
+      for (const m of obj.material) {
+        if (m) materials.add(m);
+      }
+    } else if (obj.material) {
+      materials.add(obj.material);
+    }
+  });
+  for (const m of materials) {
+    m.dispose();
+  }
+}
+
+/** Ensure polygon ring has positive signed area in XZ so (dz/len, -dx/len) always points outward. */
+function ensureOutwardRing(ring: [number, number][]): [number, number][] {
+  let area2 = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, z0] = ring[i]!;
+    const [x1, z1] = ring[(i + 1) % ring.length]!;
+    area2 += x0 * z1 - x1 * z0;
+  }
+  return area2 >= 0 ? ring : [...ring].reverse();
+}
+
+/** Miter-offset a 2D polygon ring outward by `offsetM` meters with sharp-corner clamping. */
+function offsetPolygonOutward(ring: [number, number][], offsetM: number): [number, number][] {
+  const n = ring.length;
+  const edgeNormals: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const [x0, z0] = ring[i]!;
+    const [x1, z1] = ring[(i + 1) % n]!;
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz) || 1;
+    edgeNormals.push([dz / len, -dx / len]);
+  }
+
+  const out: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const [x, z] = ring[i]!;
+    const [px, pz] = edgeNormals[(i - 1 + n) % n]!;
+    const [nx, nz] = edgeNormals[i]!;
+    const bx = px + nx;
+    const bz = pz + nz;
+    const bLen = Math.hypot(bx, bz);
+    if (bLen < 1e-3) {
+      out.push([x + nx * offsetM, z + nz * offsetM]);
+    } else {
+      const ux = bx / bLen;
+      const uz = bz / bLen;
+      const dot = Math.max(0.48, ux * nx + uz * nz);
+      const miter = Math.min(1.9, 1 / dot);
+      out.push([x + ux * offsetM * miter, z + uz * offsetM * miter]);
+    }
+  }
+  return out;
+}
+
+/** Subdivide long polyline segments so terrain-hugging strips never dip or float over slopes. */
+function subdividePolyline(points: [number, number][], maxSegLenM: number): [number, number][] {
+  if (points.length < 2) return points;
+  const out: [number, number][] = [points[0]!];
+  for (let i = 0; i < points.length - 1; i++) {
+    const [x0, z0] = points[i]!;
+    const [x1, z1] = points[i + 1]!;
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const steps = Math.max(1, Math.ceil(len / maxSegLenM));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      out.push([x0 + (x1 - x0) * t, z0 + (z1 - z0) * t]);
+    }
+  }
+  return out;
+}
+
+/** Sample a point, tangent, and right normal at fractional arc length along a road polyline. */
+function sampleRoadPoint(road: WorldRoad, fraction: number): RoadSample | null {
+  if (road.points.length < 2) return null;
+  const segLens: number[] = [];
+  let totalLen = 0;
+  for (let i = 0; i < road.points.length - 1; i++) {
+    const [x0, z0] = road.points[i]!;
+    const [x1, z1] = road.points[i + 1]!;
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    segLens.push(len);
+    totalLen += len;
+  }
+  if (totalLen < 1e-3) return null;
+
+  let target = Math.max(0, Math.min(1, fraction)) * totalLen;
+  for (let i = 0; i < segLens.length; i++) {
+    const segLen = segLens[i]!;
+    if (target <= segLen || i === segLens.length - 1) {
+      const u = segLen > 1e-4 ? Math.max(0, Math.min(1, target / segLen)) : 0;
+      const [x0, z0] = road.points[i]!;
+      const [x1, z1] = road.points[i + 1]!;
+      const len = Math.hypot(x1 - x0, z1 - z0) || 1;
+      const dirX = (x1 - x0) / len;
+      const dirZ = (z1 - z0) / len;
+      return {
+        x: x0 + (x1 - x0) * u,
+        z: z0 + (z1 - z0) * u,
+        dirX,
+        dirZ,
+        rightX: -dirZ,
+        rightZ: dirX,
+        width: road.width,
+      };
+    }
+    target -= segLen;
+  }
+  return null;
 }
 
 /** Build a terrain-conforming flat ribbon geometry along a 2D polyline with metric arc-length UVs. */
@@ -49,7 +325,6 @@ function buildPolylineRibbon(
       accumDist += Math.hypot(px - prevX, pz - prevZ);
     }
 
-    // Compute smooth tangent direction
     let tx = 0;
     let tz = 0;
     if (i > 0) {
@@ -72,7 +347,6 @@ function buildPolylineRibbon(
     tx /= tLen;
     tz /= tLen;
 
-    // Perpendicular right vector in XZ plane
     const rx = -tz;
     const rz = tx;
 
@@ -102,21 +376,225 @@ function buildPolylineRibbon(
   return geo;
 }
 
-/** Build an extruded polygon building with world-metric wall UVs (no stretched facades!). */
-function buildBuildingGeometries(
-  b: WorldBuilding
-): { wallGeo: THREE.BufferGeometry; roofGeo: THREE.BufferGeometry; parapetGeo: THREE.BufferGeometry } {
-  const ring = b.footprint;
+/**
+ * Build a 3D raised precast concrete curb strip (`widthM` wide, `heightM` tall) along one road edge
+ * with split face normals (top, left vertical, right vertical) and outward CCW triangle winding.
+ */
+function buildCurbStripGeometry(
+  rawPoints: [number, number][],
+  lateralOffsetM: number,
+  widthM: number,
+  heightM: number,
+  baseYOffsetM: number
+): THREE.BufferGeometry | null {
+  const points = subdividePolyline(rawPoints, 14);
+  if (points.length < 2) return null;
+
+  const halfW = widthM * 0.5;
+  const innerOffset = lateralOffsetM - halfW;
+  const outerOffset = lateralOffsetM + halfW;
+
+  const leftPts: Array<[number, number, number, number]> = []; // x, z, botY, topY
+  const rightPts: Array<[number, number, number, number]> = [];
+  const rightVecs: Array<[number, number]> = [];
+  const dists: number[] = [];
+
+  let accum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [px, pz] = points[i]!;
+    if (i > 0) {
+      const [ax, az] = points[i - 1]!;
+      accum += Math.hypot(px - ax, pz - az);
+    }
+    dists.push(accum);
+
+    let tx = 0;
+    let tz = 0;
+    if (i > 0) {
+      const [ax, az] = points[i - 1]!;
+      const dx = px - ax;
+      const dz = pz - az;
+      const l = Math.hypot(dx, dz) || 1;
+      tx += dx / l;
+      tz += dz / l;
+    }
+    if (i < points.length - 1) {
+      const [bx, bz] = points[i + 1]!;
+      const dx = bx - px;
+      const dz = bz - pz;
+      const l = Math.hypot(dx, dz) || 1;
+      tx += dx / l;
+      tz += dz / l;
+    }
+    const tLen = Math.hypot(tx, tz) || 1;
+    tx /= tLen;
+    tz /= tLen;
+
+    const rx = -tz;
+    const rz = tx;
+    rightVecs.push([rx, rz]);
+
+    const lx = px + rx * innerOffset;
+    const lz = pz + rz * innerOffset;
+    const lBot = sampleTerrainHeight(lx, lz) + baseYOffsetM;
+    leftPts.push([lx, lz, lBot, lBot + heightM]);
+
+    const rxx = px + rx * outerOffset;
+    const rzz = pz + rz * outerOffset;
+    const rBot = sampleTerrainHeight(rxx, rzz) + baseYOffsetM;
+    rightPts.push([rxx, rzz, rBot, rBot + heightM]);
+  }
+
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+
+  // 1. Top horizontal face (+Y normal)
+  for (let i = 0; i < points.length - 1; i++) {
+    const l0 = leftPts[i]!;
+    const r0 = rightPts[i]!;
+    const l1 = leftPts[i + 1]!;
+    const r1 = rightPts[i + 1]!;
+    const v0 = dists[i]! / 3.0;
+    const v1 = dists[i + 1]! / 3.0;
+
+    const base = pos.length / 3;
+    pos.push(l0[0], l0[3], l0[1], r0[0], r0[3], r0[1], l1[0], l1[3], l1[1], r1[0], r1[3], r1[1]);
+    norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    uv.push(0, v0, 0.25, v0, 0, v1, 0.25, v1);
+    idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+  }
+
+  // 2. Left vertical face (-right normal)
+  for (let i = 0; i < points.length - 1; i++) {
+    const l0 = leftPts[i]!;
+    const l1 = leftPts[i + 1]!;
+    const dx = l1[0] - l0[0];
+    const dz = l1[1] - l0[1];
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 0.05) continue;
+    const [rx, rz] = rightVecs[i]!;
+    const nx = -rx;
+    const nz = -rz;
+    const v0 = dists[i]! / 3.0;
+    const v1 = dists[i + 1]! / 3.0;
+
+    const base = pos.length / 3;
+    pos.push(l0[0], l0[2], l0[1], l1[0], l1[2], l1[1], l1[0], l1[3], l1[1], l0[0], l0[3], l0[1]);
+    norm.push(nx, 0, nz, nx, 0, nz, nx, 0, nz, nx, 0, nz);
+    uv.push(v0, 0, v1, 0, v1, 0.2, v0, 0.2);
+    idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+
+  // 3. Right vertical face (+right normal)
+  for (let i = 0; i < points.length - 1; i++) {
+    const r0 = rightPts[i]!;
+    const r1 = rightPts[i + 1]!;
+    const dx = r1[0] - r0[0];
+    const dz = r1[1] - r0[1];
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 0.05) continue;
+    const [rx, rz] = rightVecs[i]!;
+    const v0 = dists[i]! / 3.0;
+    const v1 = dists[i + 1]! / 3.0;
+
+    const base = pos.length / 3;
+    pos.push(r0[0], r0[2], r0[1], r1[0], r1[2], r1[1], r1[0], r1[3], r1[1], r0[0], r0[3], r0[1]);
+    norm.push(rx, 0, rz, rx, 0, rz, rx, 0, rz, rx, 0, rz);
+    uv.push(v0, 0, v1, 0, v1, 0.2, v0, 0.2);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  if (pos.length === 0) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  return geo;
+}
+
+/** Build crisp white painted pedestrian zebra crosswalk stripes across a road segment. */
+function buildZebraCrosswalkGeometry(sample: RoadSample): THREE.BufferGeometry {
+  const usableWidth = Math.max(2.6, sample.width - 0.9);
+  const stripeWidth = 0.46;
+  const stripeSpacing = 0.92;
+  const stripeHalfLen = 1.55; // 3.1m long crossing bars along road direction
+  const yOffset = 0.118;
+
+  const count = Math.max(3, Math.floor(usableWidth / stripeSpacing));
+  const span = (count - 1) * stripeSpacing;
+
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+
+  for (let s = 0; s < count; s++) {
+    const lateralCenter = -span * 0.5 + s * stripeSpacing;
+    const latL = lateralCenter - stripeWidth * 0.5;
+    const latR = lateralCenter + stripeWidth * 0.5;
+
+    const c0x = sample.x + sample.rightX * latL - sample.dirX * stripeHalfLen;
+    const c0z = sample.z + sample.rightZ * latL - sample.dirZ * stripeHalfLen;
+    const c1x = sample.x + sample.rightX * latR - sample.dirX * stripeHalfLen;
+    const c1z = sample.z + sample.rightZ * latR - sample.dirZ * stripeHalfLen;
+    const c2x = sample.x + sample.rightX * latL + sample.dirX * stripeHalfLen;
+    const c2z = sample.z + sample.rightZ * latL + sample.dirZ * stripeHalfLen;
+    const c3x = sample.x + sample.rightX * latR + sample.dirX * stripeHalfLen;
+    const c3z = sample.z + sample.rightZ * latR + sample.dirZ * stripeHalfLen;
+
+    const base = pos.length / 3;
+    pos.push(
+      c0x, sampleTerrainHeight(c0x, c0z) + yOffset, c0z,
+      c1x, sampleTerrainHeight(c1x, c1z) + yOffset, c1z,
+      c2x, sampleTerrainHeight(c2x, c2z) + yOffset, c2z,
+      c3x, sampleTerrainHeight(c3x, c3z) + yOffset, c3z
+    );
+    norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    uv.push(0, 0, 1, 0, 0, 1, 1, 1);
+    idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  return geo;
+}
+
+/**
+ * Build an extruded polygon building with:
+ * - Outward-facing metric-UV main facade walls
+ * - 2.4 m ground-floor architectural stone base plinth skirt + ledge cap
+ * - Overhanging 0.52 m roof eaves cornice + raised parapet rim
+ * - Flat triangulated roof deck
+ */
+function buildBuildingGeometries(b: WorldBuilding): {
+  wallGeo: THREE.BufferGeometry;
+  plinthGeo: THREE.BufferGeometry;
+  corniceParapetGeo: THREE.BufferGeometry;
+  roofGeo: THREE.BufferGeometry;
+} {
+  const ring = ensureOutwardRing(b.footprint);
   const n = ring.length;
   const baseTerrainY = sampleTerrainHeight(b.centroid[0], b.centroid[1]);
-  const bottomY = baseTerrainY - 2.6; // Deep foundation plinth prevents slope gaps
+  const bottomY = baseTerrainY - 2.6; // Deep foundation skirt prevents slope gaps
+  const plinthHeight = Math.min(2.4, Math.max(1.4, b.height * 0.34));
+  const plinthTopY = baseTerrainY + plinthHeight;
   const topY = baseTerrainY + b.height;
 
-  // 1. Wall quads with exact metric UV coordinates (14m wide x 7.2m tall per 2-floor tile)
+  const plinthRing = offsetPolygonOutward(ring, 0.16);
+  const eavesRing = offsetPolygonOutward(ring, 0.52);
+
+  // 1. Main upper facade walls (outward CCW winding, exact metric UVs: 13.5 m wide x 7.2 m tall per 2-floor tile)
   const wPos: number[] = [];
   const wNorm: number[] = [];
   const wUv: number[] = [];
   const wIdx: number[] = [];
+  const wallStartY = plinthTopY - 0.08;
 
   for (let i = 0; i < n; i++) {
     const [x0, z0] = ring[i]!;
@@ -126,18 +604,16 @@ function buildBuildingGeometries(
     const segLen = Math.hypot(dx, dz);
     if (segLen < 0.1) continue;
 
-    // Outward normal for CCW ring in (x, z)
     const nx = dz / segLen;
     const nz = -dx / segLen;
-
     const uEnd = segLen / 13.5;
-    const vEnd = (topY - bottomY) / 7.2;
+    const vEnd = Math.max(0.2, (topY - wallStartY) / 7.2);
 
     const base = wPos.length / 3;
-    wPos.push(x0, bottomY, z0, x1, bottomY, z1, x1, topY, z1, x0, topY, z0);
+    wPos.push(x0, wallStartY, z0, x1, wallStartY, z1, x1, topY, z1, x0, topY, z0);
     wNorm.push(nx, 0, nz, nx, 0, nz, nx, 0, nz, nx, 0, nz);
     wUv.push(0, 0, uEnd, 0, uEnd, vEnd, 0, vEnd);
-    wIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    wIdx.push(base, base + 2, base + 1, base, base + 3, base + 2);
   }
 
   const wallGeo = new THREE.BufferGeometry();
@@ -146,7 +622,126 @@ function buildBuildingGeometries(
   wallGeo.setAttribute("uv", new THREE.Float32BufferAttribute(wUv, 2));
   wallGeo.setIndex(wIdx);
 
-  // 2. Flat triangulated roof deck using THREE.ShapeGeometry rotated into XZ
+  // 2. Ground-floor architectural stone base plinth skirt (2.4 m tall above datum + top bevel ledge)
+  const plPos: number[] = [];
+  const plNorm: number[] = [];
+  const plUv: number[] = [];
+  const plIdx: number[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const [ox0, oz0] = plinthRing[i]!;
+    const [ox1, oz1] = plinthRing[(i + 1) % n]!;
+    const [ix0, iz0] = ring[i]!;
+    const [ix1, iz1] = ring[(i + 1) % n]!;
+    const dx = ox1 - ox0;
+    const dz = oz1 - oz0;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 0.1) continue;
+
+    const nx = dz / segLen;
+    const nz = -dx / segLen;
+    const uEnd = segLen / 4.5;
+    const vEnd = (plinthTopY - bottomY) / 3.6;
+
+    // Outer plinth face
+    const faceBase = plPos.length / 3;
+    plPos.push(ox0, bottomY, oz0, ox1, bottomY, oz1, ox1, plinthTopY, oz1, ox0, plinthTopY, oz0);
+    plNorm.push(nx, 0, nz, nx, 0, nz, nx, 0, nz, nx, 0, nz);
+    plUv.push(0, 0, uEnd, 0, uEnd, vEnd, 0, vEnd);
+    plIdx.push(faceBase, faceBase + 2, faceBase + 1, faceBase, faceBase + 3, faceBase + 2);
+
+    // Top horizontal plinth cap ledge (+Y normal)
+    const capBase = plPos.length / 3;
+    plPos.push(ix0, plinthTopY, iz0, ix1, plinthTopY, iz1, ox1, plinthTopY, oz1, ox0, plinthTopY, oz0);
+    plNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    plUv.push(0, 0, uEnd, 0, uEnd, 0.12, 0, 0.12);
+    plIdx.push(capBase, capBase + 1, capBase + 2, capBase, capBase + 2, capBase + 3);
+  }
+
+  const plinthGeo = new THREE.BufferGeometry();
+  plinthGeo.setAttribute("position", new THREE.Float32BufferAttribute(plPos, 3));
+  plinthGeo.setAttribute("normal", new THREE.Float32BufferAttribute(plNorm, 3));
+  plinthGeo.setAttribute("uv", new THREE.Float32BufferAttribute(plUv, 2));
+  plinthGeo.setIndex(plIdx);
+
+  // 3. Overhanging roof eaves cornice (+0.52 m projection, underside soffit + fascia + top ledge) + roof parapet
+  const cpPos: number[] = [];
+  const cpNorm: number[] = [];
+  const cpUv: number[] = [];
+  const cpIdx: number[] = [];
+
+  const eavesBotY = topY - 0.3;
+  const eavesTopY = topY + 0.24;
+  const paraTopY = topY + 0.78;
+  const paraInnerRing = offsetPolygonOutward(ring, -0.22);
+
+  for (let i = 0; i < n; i++) {
+    const [ix0, iz0] = ring[i]!;
+    const [ix1, iz1] = ring[(i + 1) % n]!;
+    const [ex0, ez0] = eavesRing[i]!;
+    const [ex1, ez1] = eavesRing[(i + 1) % n]!;
+    const [px0, pz0] = paraInnerRing[i]!;
+    const [px1, pz1] = paraInnerRing[(i + 1) % n]!;
+
+    const edx = ex1 - ex0;
+    const edz = ez1 - ez0;
+    const eLen = Math.hypot(edx, edz);
+    if (eLen < 0.1) continue;
+
+    const enx = edz / eLen;
+    const enz = -edx / eLen;
+    const uEnd = eLen / 4.0;
+
+    // 3a. Outer eaves fascia face (outward normal)
+    const fBase = cpPos.length / 3;
+    cpPos.push(ex0, eavesBotY, ez0, ex1, eavesBotY, ez1, ex1, eavesTopY, ez1, ex0, eavesTopY, ez0);
+    cpNorm.push(enx, 0, enz, enx, 0, enz, enx, 0, enz, enx, 0, enz);
+    cpUv.push(0, 0, uEnd, 0, uEnd, 0.2, 0, 0.2);
+    cpIdx.push(fBase, fBase + 2, fBase + 1, fBase, fBase + 3, fBase + 2);
+
+    // 3b. Eaves underside soffit (-Y normal, visible looking up from street!)
+    const sBase = cpPos.length / 3;
+    cpPos.push(ix0, eavesBotY, iz0, ix1, eavesBotY, iz1, ex1, eavesBotY, ez1, ex0, eavesBotY, ez0);
+    cpNorm.push(0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0);
+    cpUv.push(0, 0, uEnd, 0, uEnd, 0.25, 0, 0.25);
+    cpIdx.push(sBase, sBase + 2, sBase + 1, sBase, sBase + 3, sBase + 2);
+
+    // 3c. Eaves top drip ledge (+Y normal)
+    const tBase = cpPos.length / 3;
+    cpPos.push(ix0, eavesTopY, iz0, ix1, eavesTopY, iz1, ex1, eavesTopY, ez1, ex0, eavesTopY, ez0);
+    cpNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    cpUv.push(0, 0, uEnd, 0, uEnd, 0.25, 0, 0.25);
+    cpIdx.push(tBase, tBase + 1, tBase + 2, tBase, tBase + 2, tBase + 3);
+
+    // 3d. Raised parapet outer band (outward normal)
+    const rdx = ix1 - ix0;
+    const rdz = iz1 - iz0;
+    const rLen = Math.hypot(rdx, rdz);
+    if (rLen >= 0.1) {
+      const rnx = rdz / rLen;
+      const rnz = -rdx / rLen;
+      const pBase = cpPos.length / 3;
+      cpPos.push(ix0, eavesTopY, iz0, ix1, eavesTopY, iz1, ix1, paraTopY, iz1, ix0, paraTopY, iz0);
+      cpNorm.push(rnx, 0, rnz, rnx, 0, rnz, rnx, 0, rnz, rnx, 0, rnz);
+      cpUv.push(0, 0, uEnd, 0, uEnd, 0.22, 0, 0.22);
+      cpIdx.push(pBase, pBase + 2, pBase + 1, pBase, pBase + 3, pBase + 2);
+
+      // Parapet top coping (+Y normal)
+      const cBase = cpPos.length / 3;
+      cpPos.push(px0, paraTopY, pz0, px1, paraTopY, pz1, ix1, paraTopY, iz1, ix0, paraTopY, iz0);
+      cpNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+      cpUv.push(0, 0, uEnd, 0, uEnd, 0.15, 0, 0.15);
+      cpIdx.push(cBase, cBase + 1, cBase + 2, cBase, cBase + 2, cBase + 3);
+    }
+  }
+
+  const corniceParapetGeo = new THREE.BufferGeometry();
+  corniceParapetGeo.setAttribute("position", new THREE.Float32BufferAttribute(cpPos, 3));
+  corniceParapetGeo.setAttribute("normal", new THREE.Float32BufferAttribute(cpNorm, 3));
+  corniceParapetGeo.setAttribute("uv", new THREE.Float32BufferAttribute(cpUv, 2));
+  corniceParapetGeo.setIndex(cpIdx);
+
+  // 4. Flat triangulated roof deck using THREE.ShapeGeometry rotated into XZ (+Y normal)
   const shape = new THREE.Shape();
   for (let i = 0; i < n; i++) {
     const [x, z] = ring[i]!;
@@ -157,33 +752,9 @@ function buildBuildingGeometries(
 
   const roofGeo = new THREE.ShapeGeometry(shape);
   roofGeo.rotateX(-Math.PI / 2);
-  roofGeo.translate(0, topY + 0.04, 0);
+  roofGeo.translate(0, topY + 0.06, 0);
 
-  // 3. Architectural roof parapet lip (+0.65m raised edge frame)
-  const pPos: number[] = [];
-  const pNorm: number[] = [];
-  const pIdx: number[] = [];
-  const paraTop = topY + 0.65;
-  for (let i = 0; i < n; i++) {
-    const [x0, z0] = ring[i]!;
-    const [x1, z1] = ring[(i + 1) % n]!;
-    const dx = x1 - x0;
-    const dz = z1 - z0;
-    const segLen = Math.hypot(dx, dz);
-    if (segLen < 0.1) continue;
-    const nx = dz / segLen;
-    const nz = -dx / segLen;
-    const base = pPos.length / 3;
-    pPos.push(x0, topY, z0, x1, topY, z1, x1, paraTop, z1, x0, paraTop, z0);
-    pNorm.push(nx, 0, nz, nx, 0, nz, nx, 0, nz, nx, 0, nz);
-    pIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  const parapetGeo = new THREE.BufferGeometry();
-  parapetGeo.setAttribute("position", new THREE.Float32BufferAttribute(pPos, 3));
-  parapetGeo.setAttribute("normal", new THREE.Float32BufferAttribute(pNorm, 3));
-  parapetGeo.setIndex(pIdx);
-
-  return { wallGeo, roofGeo, parapetGeo };
+  return { wallGeo, plinthGeo, corniceParapetGeo, roofGeo };
 }
 
 function materialForStyle(style: BuildingStyle, pbr: PbrMaterialBundle): THREE.Material {
@@ -207,6 +778,27 @@ function materialForStyle(style: BuildingStyle, pbr: PbrMaterialBundle): THREE.M
   }
 }
 
+function plinthMaterialForStyle(style: BuildingStyle, pbr: PbrMaterialBundle): THREE.Material {
+  switch (style) {
+    case "civic-colonnade":
+    case "glass-pavilion":
+    case "auditorium":
+    case "courtyard-stone":
+    case "plaza-cafe":
+      return pbr.travertine;
+    default:
+      return pbr.concreteDark;
+  }
+}
+
+function isClearOfZones(x: number, z: number, zones: readonly ClearanceZone[], extraPad = 0): boolean {
+  for (const zone of zones) {
+    const d = Math.hypot(x - zone.x, z - zone.z);
+    if (d < zone.radius + extraPad) return false;
+  }
+  return true;
+}
+
 export function buildH12World(
   scene: THREE.Scene,
   worldData: H12WorldData,
@@ -215,6 +807,9 @@ export function buildH12World(
   const root = new THREE.Group();
   root.name = "H12_WorldRoot";
   scene.add(root);
+
+  let disposed = false;
+  let currentVegetationDensity = 1.0;
 
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
@@ -227,14 +822,58 @@ export function buildH12World(
     return m;
   };
 
+  const [sx, , sz] = worldData.spawnPoint;
+  const protectedZones: ClearanceZone[] = [
+    { x: sx, z: sz, radius: 4.5 }, // Spawn
+    { x: 218.0, z: 314.0, radius: 3.2 }, // Tariq
+    { x: 206.0, z: 294.0, radius: 3.2 }, // Hamza
+    { x: 198.0, z: 318.0, radius: 3.2 }, // Bilal
+    { x: -10.0, z: 266.0, radius: 3.2 }, // Dr. Saima
+    { x: -202.0, z: 194.0, radius: 3.2 }, // Zara
+    { x: 216.0, z: 304.0, radius: 4.6 }, // Parked Touring Sedan
+    { x: 212.0, z: 178.0, radius: 5.0 }, // Parked Electric Shuttle
+    { x: -12.0, z: 256.0, radius: 4.4 }, // Parked Sport Hatch
+    { x: -128.0, z: -118.0, radius: 3.0 }, // Parked E-Scooter
+    { x: sx - 14, z: sz + 11, radius: 3.8 }, // Plaza Planter
+    { x: 203.0, z: 326.0, radius: 4.6 }, // Espresso Kiosk
+    { x: 252.0, z: 296.0, radius: 5.4 }, // Shop Columns
+    { x: 256.0, z: 276.0, radius: 5.4 }, // Shop Balcony
+  ];
+
+  const isPointInsidePolygon = (px: number, pz: number, poly: [number, number][]): boolean => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, zi] = poly[i]!;
+      const [xj, zj] = poly[j]!;
+      const intersect =
+        zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-9) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  };
+
+  const isInsideAnyBuilding = (px: number, pz: number, pad = 0.8): boolean => {
+    for (const b of worldData.buildings) {
+      if (
+        px < b.bbox.minX - pad ||
+        px > b.bbox.maxX + pad ||
+        pz < b.bbox.minZ - pad ||
+        pz > b.bbox.maxZ + pad
+      ) {
+        continue;
+      }
+      if (isPointInsidePolygon(px, pz, b.footprint)) return true;
+    }
+    return false;
+  };
+
   // ---------------------------------------------------------------------------
-  // 1. Potohar Campus Terrain Mesh (1360 m x 1360 m) with vertex color nuance
+  // 1. Potohar Campus Terrain Mesh (1360 m x 1360 m) — Crisp Bright 1K Lawn
   // ---------------------------------------------------------------------------
   const terrainGeo = trackGeo(new THREE.PlaneGeometry(1360, 1360, 140, 140));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.getAttribute("position") as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
-  const tmpColor = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i++) {
     const x = posAttr.getX(i);
@@ -242,23 +881,22 @@ export function buildH12World(
     const h = sampleTerrainHeight(x, z);
     posAttr.setY(i, h);
 
-    // Rich irrigated green in central campus transitioning to warm Potohar earth on outer slopes
+    // Bright natural 0.94..1.05 subtle lawn/earth tinting so Poly Haven 1K grass_ground stays crisp
     const dist = Math.hypot(x, z);
     const outer = Math.max(0, Math.min(1, (dist - 440) / 240));
-    const micro = Math.sin(x * 0.04) * Math.cos(z * 0.04) * 0.05;
-    tmpColor.setRGB(
-      0.86 + outer * 0.14 + micro,
-      0.92 - outer * 0.12 + micro,
-      0.82 - outer * 0.14
-    );
-    colors[i * 3] = tmpColor.r;
-    colors[i * 3 + 1] = tmpColor.g;
-    colors[i * 3 + 2] = tmpColor.b;
+    const micro = Math.sin(x * 0.04) * Math.cos(z * 0.04) * 0.024;
+    const r = Math.max(0.94, Math.min(1.05, 0.96 + outer * 0.075 + micro));
+    const g = Math.max(0.94, Math.min(1.05, 1.02 - outer * 0.045 + micro));
+    const b = Math.max(0.94, Math.min(1.05, 0.955 - outer * 0.012 + micro * 0.5));
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
   }
   terrainGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
   const terrainMesh = new THREE.Mesh(terrainGeo, pbr.grassLawn);
+  terrainMesh.name = "H12_Terrain";
   terrainMesh.receiveShadow = true;
   root.add(terrainMesh);
 
@@ -271,15 +909,14 @@ export function buildH12World(
   const hCols = new Float32Array(hPos.count * 3);
   for (let i = 0; i < hPos.count; i++) {
     const x = hPos.getX(i);
-    const zLocal = hPos.getZ(i); // [-475, +475]
-    const northT = Math.max(0, (475 - zLocal) / 950); // 0 at south foot, 1 at deep north ridge
+    const zLocal = hPos.getZ(i);
+    const northT = Math.max(0, (475 - zLocal) / 950);
     const ridge1 = Math.sin(x * 0.0028 + 0.6) * 0.45 + Math.cos(x * 0.0063 - 1.1) * 0.32;
     const ridge2 = Math.sin(x * 0.015 + zLocal * 0.009) * 0.22;
     const peakEnvelope = Math.sin(northT * Math.PI) * Math.pow(northT, 0.72);
     const elev = Math.max(0, (180 + ridge1 * 110 + ridge2 * 45) * peakEnvelope);
     hPos.setY(i, elev - 4);
 
-    // Sub-Himalayan dusty limestone-olive shading
     const snowMist = Math.min(1, elev / 230);
     hCols[i * 3] = 0.27 + snowMist * 0.18;
     hCols[i * 3 + 1] = 0.34 + snowMist * 0.16;
@@ -295,21 +932,22 @@ export function buildH12World(
     })
   );
   const hillsMesh = new THREE.Mesh(hillsGeo, hillsMat);
+  hillsMesh.name = "H12_MargallaHills";
   hillsMesh.position.set(0, 0, -1120);
   root.add(hillsMesh);
 
   // ---------------------------------------------------------------------------
   // 3. Central Knowledge Commons & Civic Hall Travertine Arrival Plaza
   // ---------------------------------------------------------------------------
-  const [sx, , sz] = worldData.spawnPoint;
   const plazaY = sampleTerrainHeight(sx, sz) + 0.05;
   const plazaGeo = trackGeo(new THREE.CylinderGeometry(22, 23, 0.35, 32));
   const plazaMesh = new THREE.Mesh(plazaGeo, pbr.travertinePlaza);
+  plazaMesh.name = "H12_ArrivalPlaza";
   plazaMesh.position.set(sx - 6, plazaY - 0.12, sz);
   plazaMesh.receiveShadow = true;
   root.add(plazaMesh);
 
-  // Subtle architectural stone planter centerpiece on the south side of the arrival plaza (clear of parked sedan)
+  // Architectural stone planter centerpiece on the south side of the arrival plaza (clear of parked sedan)
   const planterGeo = trackGeo(new THREE.CylinderGeometry(3.0, 3.4, 0.65, 24));
   const planterMesh = new THREE.Mesh(planterGeo, pbr.concrete);
   planterMesh.position.set(sx - 14, plazaY + 0.28, sz + 11);
@@ -318,24 +956,44 @@ export function buildH12World(
   root.add(planterMesh);
 
   // ---------------------------------------------------------------------------
-  // 4. Campus Roads (115) & Travertine Footways (150) — Batched into 3 Draw Calls
+  // 4. Campus Roads, Footways, Batched Raised Concrete Curbs & Zebra Crosswalks
   // ---------------------------------------------------------------------------
   const roadGroup = new THREE.Group();
   roadGroup.name = "H12_Roads";
+  const roadById = new Map<string, WorldRoad>();
   const lampPositions: THREE.Vector3[] = [];
+  const curvedLampPlacements: LampPlacement[] = [];
+  const doubleLampPlacements: LampPlacement[] = [];
   const mainRoadGeos: THREE.BufferGeometry[] = [];
   const minorRoadGeos: THREE.BufferGeometry[] = [];
+  const curbGeos: THREE.BufferGeometry[] = [];
 
   for (const r of worldData.roads) {
+    roadById.set(r.id, r);
     const geo = buildPolylineRibbon(r.points, r.width, 0.09, 9.0);
     if (geo) {
-      if (r.width >= 7.5) mainRoadGeos.push(geo);
+      if (r.width >= 7.5 || r.name === "Scholar Avenue") mainRoadGeos.push(geo);
       else minorRoadGeos.push(geo);
     }
 
-    // Place street lamp coordinates every ~38 m along primary campus roads
-    if (r.width >= 7.0) {
-      let accum = 15;
+    const isPrimary = r.width >= 7.0;
+    const isScholarAve = r.name === "Scholar Avenue";
+    const hasCurbs = isPrimary || isScholarAve || CURB_ROAD_IDS.has(r.id);
+
+    // Batched raised concrete curbs (0.22 m wide, 0.14 m tall) along both edges of primary & boulevard roads
+    if (hasCurbs) {
+      const curbOffset = r.width * 0.5 + 0.11;
+      const leftCurb = buildCurbStripGeometry(r.points, -curbOffset, 0.22, 0.14, 0.06);
+      const rightCurb = buildCurbStripGeometry(r.points, curbOffset, 0.22, 0.14, 0.06);
+      if (leftCurb) curbGeos.push(leftCurb);
+      if (rightCurb) curbGeos.push(rightCurb);
+    }
+
+    // Place curved street lamp coordinates along primary avenues & vertical slice collectors
+    const hasSidewalkLamps = isPrimary || CURB_ROAD_IDS.has(r.id) || r.id === "road_1213442936";
+    if (hasSidewalkLamps) {
+      const spacingM = isPrimary ? 38 : 34;
+      let accum = isPrimary ? 15 : 14;
       for (let i = 0; i < r.points.length - 1; i++) {
         const [x0, z0] = r.points[i]!;
         const [x1, z1] = r.points[i + 1]!;
@@ -346,15 +1004,44 @@ export function buildH12World(
         const rx = -dz;
         const rz = dx;
         while (accum < len) {
-          const lx = x0 + dx * accum + rx * (r.width * 0.5 + 1.15);
-          const lz = z0 + dz * accum + rz * (r.width * 0.5 + 1.15);
-          if (lampPositions.length < 180) {
-            lampPositions.push(new THREE.Vector3(lx, sampleTerrainHeight(lx, lz), lz));
+          const lx = x0 + dx * accum + rx * (r.width * 0.5 + 1.05);
+          const lz = z0 + dz * accum + rz * (r.width * 0.5 + 1.05);
+          if (
+            lampPositions.length < 168 &&
+            !isInsideAnyBuilding(lx, lz, 1.0) &&
+            isClearOfZones(lx, lz, protectedZones, 0.6)
+          ) {
+            const ly = sampleTerrainHeight(lx, lz);
+            // light_curved.glb arm extends along local -Z -> yaw = atan2(rx, rz) aims -Z inward over road (-rx, -rz)
+            const rotY = Math.atan2(rx, rz);
+            lampPositions.push(new THREE.Vector3(lx, ly, lz));
+            curvedLampPlacements.push({ x: lx, y: ly, z: lz, rotY });
           }
-          accum += 38;
+          accum += spacingM;
         }
         accum -= len;
       }
+    }
+  }
+
+  // Double boulevard street lamps down the central landscaped median of Scholar Avenue
+  const scholarSouth = roadById.get("road_209668232");
+  const scholarNorth = roadById.get("road_209668233");
+  if (scholarSouth && scholarNorth) {
+    const medianLampCount = 10;
+    for (let i = 0; i < medianLampCount; i++) {
+      const frac = 0.08 + (i / (medianLampCount - 1)) * 0.84;
+      const sPt = sampleRoadPoint(scholarSouth, frac);
+      const nPt = sampleRoadPoint(scholarNorth, 1 - frac);
+      if (!sPt || !nPt) continue;
+      const mx = (sPt.x + nPt.x) * 0.5;
+      const mz = (sPt.z + nPt.z) * 0.5;
+      if (isInsideAnyBuilding(mx, mz, 1.0)) continue;
+      const my = sampleTerrainHeight(mx, mz);
+      // light_double.glb arms span -Z and +Z -> align +/-Z perpendicular to boulevard axis
+      const rotY = Math.atan2(sPt.rightX, sPt.rightZ);
+      lampPositions.push(new THREE.Vector3(mx, my, mz));
+      doubleLampPlacements.push({ x: mx, y: my, z: mz, rotY });
     }
   }
 
@@ -376,6 +1063,66 @@ export function buildH12World(
       const mesh = new THREE.Mesh(mergedMinor, pbr.asphalt);
       mesh.receiveShadow = true;
       roadGroup.add(mesh);
+    }
+  }
+  if (curbGeos.length > 0) {
+    const mergedCurbs = mergeGeometries(curbGeos, false);
+    for (const g of curbGeos) g.dispose();
+    if (mergedCurbs) {
+      trackGeo(mergedCurbs);
+      const curbMesh = new THREE.Mesh(mergedCurbs, pbr.concrete);
+      curbMesh.name = "H12_RaisedCurbs";
+      curbMesh.castShadow = true;
+      curbMesh.receiveShadow = true;
+      roadGroup.add(curbMesh);
+    }
+  }
+
+  // Painted crisp white zebra crosswalk stripes near Knowledge Commons Plaza, Civic Hall Plaza & Scholar Ave junctions
+  const crosswalkSpecs: ReadonlyArray<[string, number]> = [
+    ["road_1213442936", 0.24], // Knowledge Commons Plaza north pedestrian crossing
+    ["road_1213442936", 0.78], // Knowledge Commons Plaza south pedestrian crossing
+    ["road_1213442937", 0.28], // East Commercial Avenue overlook crossing
+    ["road_1213442937", 0.48], // Knowledge Commons south junction crossing
+    ["road_260070668", 0.62], // Civic Hall Plaza west crossing
+    ["road_260070668", 0.72], // Civic Hall southwest plaza crossing
+    ["road_209668232", 0.04], // Scholar Avenue east junction (southbound)
+    ["road_209668233", 0.96], // Scholar Avenue east junction (northbound)
+    ["road_209668232", 0.3], // Scholar Avenue central boulevard crossing (southbound)
+    ["road_209668233", 0.7], // Scholar Avenue central boulevard crossing (northbound)
+    ["road_209668232", 0.96], // Scholar Avenue / Indus Loop west junction (southbound)
+    ["road_209668233", 0.05], // Scholar Avenue / Indus Loop west junction (northbound)
+    ["road_273360485", 0.455], // Indus Loop east civic crossing
+    ["road_273360485", 0.495], // Indus Loop Knowledge Commons east approach
+  ];
+  const crosswalkGeos: THREE.BufferGeometry[] = [];
+  for (const [roadId, frac] of crosswalkSpecs) {
+    const road = roadById.get(roadId);
+    if (!road) continue;
+    const sample = sampleRoadPoint(road, frac);
+    if (sample) {
+      crosswalkGeos.push(buildZebraCrosswalkGeometry(sample));
+    }
+  }
+  if (crosswalkGeos.length > 0) {
+    const mergedCrosswalks = mergeGeometries(crosswalkGeos, false);
+    for (const g of crosswalkGeos) g.dispose();
+    if (mergedCrosswalks) {
+      trackGeo(mergedCrosswalks);
+      const crosswalkMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: "#f2efe8",
+          roughness: 0.78,
+          metalness: 0.02,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+      );
+      const crosswalkMesh = new THREE.Mesh(mergedCrosswalks, crosswalkMat);
+      crosswalkMesh.name = "H12_ZebraCrosswalks";
+      crosswalkMesh.receiveShadow = true;
+      roadGroup.add(crosswalkMesh);
     }
   }
   root.add(roadGroup);
@@ -433,7 +1180,7 @@ export function buildH12World(
   }
 
   // ---------------------------------------------------------------------------
-  // 6. 62 Real-Footprint Modular H-12 Buildings Grouped by Spatial 128 m Tile
+  // 6. 62 Real-Footprint Modular H-12 Buildings with Plinths, Eaves & Awnings
   // ---------------------------------------------------------------------------
   const tileGroups = new Map<string, { group: THREE.Group; centerX: number; centerZ: number }>();
   const getTileGroup = (x: number, z: number): THREE.Group => {
@@ -451,44 +1198,42 @@ export function buildH12World(
     return entry.group;
   };
 
+  const landmarkBuildingIds = new Set(worldData.landmarks.map((lm) => lm.buildingId));
   const solarPanelGeo = trackGeo(new THREE.BoxGeometry(8.5, 0.25, 4.8));
   const hvacGeo = trackGeo(new THREE.BoxGeometry(3.4, 1.5, 2.8));
   const columnGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.46, 5.2, 10));
-
-  const isPointInsidePolygon = (px: number, pz: number, poly: [number, number][]): boolean => {
-    let inside = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const [xi, zi] = poly[i]!;
-      const [xj, zj] = poly[j]!;
-      const intersect =
-        zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-9) + xi;
-      if (intersect) inside = !inside;
-    }
-    return inside;
-  };
+  const awningSlabGeo = trackGeo(new THREE.BoxGeometry(7.4, 0.28, 3.2));
+  const awningTrimGeo = trackGeo(new THREE.BoxGeometry(7.6, 0.14, 3.36));
+  const awningPierGeo = trackGeo(new THREE.BoxGeometry(0.26, 4.1, 0.26));
 
   for (const b of worldData.buildings) {
     const tileG = getTileGroup(b.centroid[0], b.centroid[1]);
-    const { wallGeo, roofGeo, parapetGeo } = buildBuildingGeometries(b);
+    const { wallGeo, plinthGeo, corniceParapetGeo, roofGeo } = buildBuildingGeometries(b);
     trackGeo(wallGeo);
+    trackGeo(plinthGeo);
+    trackGeo(corniceParapetGeo);
     trackGeo(roofGeo);
-    trackGeo(parapetGeo);
 
     const wallMesh = new THREE.Mesh(wallGeo, materialForStyle(b.style, pbr));
     wallMesh.castShadow = true;
     wallMesh.receiveShadow = true;
     tileG.add(wallMesh);
 
+    const plinthMesh = new THREE.Mesh(plinthGeo, plinthMaterialForStyle(b.style, pbr));
+    plinthMesh.castShadow = true;
+    plinthMesh.receiveShadow = true;
+    tileG.add(plinthMesh);
+
     const roofMesh = new THREE.Mesh(roofGeo, pbr.roofGravel);
     roofMesh.receiveShadow = true;
     tileG.add(roofMesh);
 
-    const paraMesh = new THREE.Mesh(parapetGeo, pbr.concrete);
-    paraMesh.castShadow = true;
-    paraMesh.receiveShadow = true;
-    tileG.add(paraMesh);
+    const corniceMesh = new THREE.Mesh(corniceParapetGeo, pbr.concrete);
+    corniceMesh.castShadow = true;
+    corniceMesh.receiveShadow = true;
+    tileG.add(corniceMesh);
 
-    // Authentic NUST H-12 rooftop solar arrays & HVAC penthouses only when centroid sits on solid roof
+    // Authentic NUST H-12 rooftop solar arrays & HVAC penthouses when centroid sits on solid roof
     const baseY = sampleTerrainHeight(b.centroid[0], b.centroid[1]);
     const roofY = baseY + b.height + 0.1;
     if (b.areaM2 > 450 && isPointInsidePolygon(b.centroid[0], b.centroid[1], b.footprint)) {
@@ -516,10 +1261,271 @@ export function buildH12World(
         tileG.add(col);
       }
     }
+
+    // Architectural cantilevered entrance awnings on all 10 campus landmarks
+    if (landmarkBuildingIds.has(b.id)) {
+      const ring = ensureOutwardRing(b.footprint);
+      const targetX = b.centroid[0] > 140 ? sx : 0;
+      const targetZ = b.centroid[0] > 140 ? sz : 0;
+
+      let bestEdge: { mx: number; mz: number; nx: number; nz: number; score: number } | null = null;
+      for (let i = 0; i < ring.length; i++) {
+        const [x0, z0] = ring[i]!;
+        const [x1, z1] = ring[(i + 1) % ring.length]!;
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 6.8) continue;
+
+        const nx = dz / segLen;
+        const nz = -dx / segLen;
+        const mx = (x0 + x1) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        const projX = mx + nx * 1.65;
+        const projZ = mz + nz * 1.65;
+        if (!isClearOfZones(projX, projZ, protectedZones, 1.0)) continue;
+
+        const toTargetX = targetX - mx;
+        const toTargetZ = targetZ - mz;
+        const toTargetLen = Math.hypot(toTargetX, toTargetZ) || 1;
+        const facingScore = (nx * toTargetX + nz * toTargetZ) / toTargetLen;
+        const score = facingScore * 12 + Math.min(segLen, 16) * 0.35;
+        if (!bestEdge || score > bestEdge.score) {
+          bestEdge = { mx, mz, nx, nz, score };
+        }
+      }
+
+      if (bestEdge) {
+        const awningGroup = new THREE.Group();
+        awningGroup.name = `Awning_${b.id}`;
+        const awningY = sampleTerrainHeight(bestEdge.mx, bestEdge.mz);
+        awningGroup.position.set(
+          bestEdge.mx + bestEdge.nx * 1.45,
+          awningY,
+          bestEdge.mz + bestEdge.nz * 1.45
+        );
+        awningGroup.rotation.y = Math.atan2(bestEdge.nx, bestEdge.nz);
+
+        const slab = new THREE.Mesh(awningSlabGeo, pbr.concreteDark);
+        slab.position.set(0, 3.65, 0);
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+
+        const trim = new THREE.Mesh(awningTrimGeo, pbr.travertine);
+        trim.position.set(0, 3.84, 0);
+        trim.castShadow = true;
+        trim.receiveShadow = true;
+
+        const leftPier = new THREE.Mesh(awningPierGeo, pbr.travertine);
+        leftPier.position.set(-3.1, 1.55, 1.25);
+        leftPier.castShadow = true;
+        leftPier.receiveShadow = true;
+
+        const rightPier = new THREE.Mesh(awningPierGeo, pbr.travertine);
+        rightPier.position.set(3.1, 1.55, 1.25);
+        rightPier.castShadow = true;
+        rightPier.receiveShadow = true;
+
+        awningGroup.add(slab, trim, leftPier, rightPier);
+        tileG.add(awningGroup);
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
-  // 7. Instanced Native Islamabad Urban Forest (566 Trees, 5 Species)
+  // 6b. Vertical Slice Architectural Showcase Shopfronts & Cafe Pavilion (CC0 GLB)
+  // ---------------------------------------------------------------------------
+  const showcaseBuildings: ReadonlyArray<{
+    name: string;
+    url: string;
+    x: number;
+    z: number;
+    targetHeightM: number;
+    rotY: number;
+    padW: number;
+    padD: number;
+  }> = [
+    {
+      name: "KnowledgeCommons_EspressoKiosk",
+      url: ARCHITECTURE_ASSET_PATHS.cafeSign,
+      x: 203.0,
+      z: 326.0,
+      targetHeightM: 5.2,
+      // +Z front face aimed northeast directly into Knowledge Commons Arrival Plaza
+      rotY: Math.atan2(219.0 - 203.0, 311.0 - 326.0),
+      padW: 7.4,
+      padD: 7.4,
+    },
+    {
+      name: "ScholarOverlook_ShopColumns",
+      url: ARCHITECTURE_ASSET_PATHS.shopColumns,
+      x: 252.0,
+      z: 296.0,
+      targetHeightM: 9.5,
+      // +Z front face aimed west-southwest toward Knowledge Commons Plaza & park overlook
+      rotY: Math.atan2(222.0 - 252.0, 308.0 - 296.0),
+      padW: 8.8,
+      padD: 9.8,
+    },
+    {
+      name: "ScholarOverlook_ShopBalcony",
+      url: ARCHITECTURE_ASSET_PATHS.shopBalcony,
+      x: 256.0,
+      z: 276.0,
+      targetHeightM: 9.5,
+      // Cohesive streetfront alignment with ShopColumns overlooking the plaza park
+      rotY: Math.atan2(222.0 - 252.0, 308.0 - 296.0),
+      padW: 8.6,
+      padD: 9.4,
+    },
+  ];
+
+  for (const sb of showcaseBuildings) {
+    const tileG = getTileGroup(sb.x, sb.z);
+    const groundY = sampleTerrainHeight(sb.x, sb.z);
+
+    // Level architectural travertine plinth terrace prevents corner floating on Potohar slopes
+    const padGeo = trackGeo(new THREE.BoxGeometry(sb.padW, 0.56, sb.padD));
+    const padMesh = new THREE.Mesh(padGeo, pbr.travertinePlaza);
+    padMesh.name = `${sb.name}_Terrace`;
+    padMesh.position.set(sb.x, groundY - 0.22, sb.z);
+    padMesh.rotation.y = sb.rotY;
+    padMesh.receiveShadow = true;
+    padMesh.castShadow = true;
+    tileG.add(padMesh);
+
+    if (typeof window !== "undefined") {
+      void cloneNormalizedGlb(sb.url, {
+        targetHeightM: sb.targetHeightM,
+        anchorBottom: true,
+        castShadow: true,
+        receiveShadow: true,
+      })
+        .then((glbGroup) => {
+          if (disposed) {
+            disposeClonedGroupMaterials(glbGroup);
+            return;
+          }
+          glbGroup.name = sb.name;
+          glbGroup.position.set(sb.x, groundY + 0.05, sb.z);
+          glbGroup.rotation.y = sb.rotY;
+          glbGroup.traverse((child) => {
+            if (!(child instanceof THREE.Mesh)) return;
+            if (Array.isArray(child.material)) {
+              for (const m of child.material) {
+                if (m) trackMat(m);
+              }
+            } else if (child.material) {
+              trackMat(child.material);
+            }
+          });
+          tileG.add(glbGroup);
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7. GPU-Instanced CC0 GLB Helper (Trees, Shrubs, Street Lamps, Benches, Signs)
+  // ---------------------------------------------------------------------------
+  const instancedVegetationMeshes: Array<{ mesh: THREE.InstancedMesh; totalCount: number }> = [];
+  const instDummy = new THREE.Object3D();
+  const tintColor = new THREE.Color();
+
+  const spawnInstancedGlb = (
+    publicUrl: string,
+    targetHeightM: number,
+    placements: readonly InstancePlacement[],
+    options: {
+      namePrefix: string;
+      castShadow?: boolean;
+      receiveShadow?: boolean;
+      isVegetation?: boolean;
+      tintFoliage?: boolean;
+    }
+  ): void => {
+    if (placements.length === 0 || typeof window === "undefined") return;
+
+    void cloneNormalizedGlb(publicUrl, {
+      targetHeightM,
+      anchorBottom: true,
+      castShadow: options.castShadow ?? true,
+      receiveShadow: options.receiveShadow ?? true,
+    })
+      .then((normalizedGroup) => {
+        if (disposed) {
+          disposeClonedGroupMaterials(normalizedGroup);
+          return;
+        }
+
+        normalizedGroup.updateMatrixWorld(true);
+        const parts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[] }> = [];
+        normalizedGroup.traverse((child) => {
+          if (!(child instanceof THREE.Mesh)) return;
+          // Clone geometry & bake normalized node transform so template cache stays immutable on dispose
+          const bakedGeo = trackGeo(child.geometry.clone());
+          bakedGeo.applyMatrix4(child.matrixWorld);
+          if (!bakedGeo.getAttribute("normal")) {
+            bakedGeo.computeVertexNormals();
+          }
+
+          const mat = child.material;
+          if (Array.isArray(mat)) {
+            for (const m of mat) {
+              if (m) trackMat(m);
+            }
+          } else if (mat) {
+            trackMat(mat);
+          }
+          parts.push({ geometry: bakedGeo, material: mat });
+        });
+
+        for (let partIdx = 0; partIdx < parts.length; partIdx++) {
+          const part = parts[partIdx]!;
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
+          inst.name = `${options.namePrefix}_${partIdx}`;
+          inst.castShadow = options.castShadow ?? true;
+          inst.receiveShadow = options.receiveShadow ?? true;
+
+          const applyBotanicalTint =
+            Boolean(options.tintFoliage) &&
+            !Array.isArray(part.material) &&
+            isFoliageMaterialName(part.material.name ?? "");
+
+          for (let i = 0; i < placements.length; i++) {
+            const p = placements[i]!;
+            instDummy.position.set(p.x, p.y, p.z);
+            instDummy.rotation.set(0, p.rotY, 0);
+            instDummy.scale.setScalar(p.scale);
+            instDummy.updateMatrix();
+            inst.setMatrixAt(i, instDummy.matrix);
+
+            if (applyBotanicalTint) {
+              const seed = p.tintSeed ?? i;
+              const v = 0.91 + ((seed * 37) % 19) / 100; // 0.91..1.09 organic foliage variance
+              tintColor.setRGB(v, Math.min(1.1, v * 1.02), Math.max(0.86, v * 0.96));
+              inst.setColorAt(i, tintColor);
+            }
+          }
+
+          inst.instanceMatrix.needsUpdate = true;
+          if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+          inst.computeBoundingBox();
+          inst.computeBoundingSphere();
+
+          if (options.isVegetation) {
+            inst.count = Math.max(1, Math.floor(placements.length * currentVegetationDensity));
+            instancedVegetationMeshes.push({ mesh: inst, totalCount: placements.length });
+          }
+
+          root.add(inst);
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  // ---------------------------------------------------------------------------
+  // 7a. Instanced Native Islamabad Urban Forest (566 Real CC0 GLB Trees)
   // ---------------------------------------------------------------------------
   const speciesBuckets: Record<TreeSpecies, typeof worldData.trees> = {
     chir_pine: [],
@@ -532,134 +1538,255 @@ export function buildH12World(
     speciesBuckets[t.species].push(t);
   }
 
-  const instancedTreeMeshes: Array<{ mesh: THREE.InstancedMesh; totalCount: number }> = [];
-  const dummy = new THREE.Object3D();
+  const toTreePlacement = (tr: H12WorldData["trees"][number], idx: number): InstancePlacement => ({
+    x: tr.x,
+    y: sampleTerrainHeight(tr.x, tr.z) - 0.12,
+    z: tr.z,
+    rotY: tr.rotationY,
+    scale: tr.scale,
+    tintSeed: idx,
+  });
 
-  const buildSpeciesInstances = (
-    species: TreeSpecies,
-    trunkH: number,
-    trunkR: number,
-    crownGeo: THREE.BufferGeometry,
-    crownY: number,
-    crownColor: string,
-    paleBark: boolean
-  ) => {
-    const list = speciesBuckets[species];
-    if (list.length === 0) return;
+  const pine1List: InstancePlacement[] = [];
+  const pine2List: InstancePlacement[] = [];
+  speciesBuckets.chir_pine.forEach((tr, idx) => {
+    if (idx % 2 === 0) pine1List.push(toTreePlacement(tr, idx));
+    else pine2List.push(toTreePlacement(tr, idx));
+  });
 
-    const trunkGeo = trackGeo(new THREE.CylinderGeometry(trunkR * 0.62, trunkR, trunkH, 7));
-    trunkGeo.translate(0, trunkH * 0.5, 0);
-    trackGeo(crownGeo);
+  const olive1List: InstancePlacement[] = [];
+  const olive3List: InstancePlacement[] = [];
+  speciesBuckets.olive_shade.forEach((tr, idx) => {
+    if (idx % 2 === 0) olive1List.push(toTreePlacement(tr, idx));
+    else olive3List.push(toTreePlacement(tr, idx));
+  });
 
-    const crownMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: crownColor,
-        map: pbr.foliageMap,
-        normalMap: pbr.foliageNormal,
-        normalScale: new THREE.Vector2(0.8, 0.8),
-        roughness: 0.84,
-        metalness: 0.0,
+  const eucalyptusList = speciesBuckets.eucalyptus.map(toTreePlacement);
+  const amaltasList = speciesBuckets.amaltas.map(toTreePlacement);
+  const kachnarList = speciesBuckets.kachnar.map(toTreePlacement);
+
+  spawnInstancedGlb(TREE_ASSET_PATHS.pine1, 10.5, pine1List, {
+    namePrefix: "H12_Tree_ChirPineA",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+  spawnInstancedGlb(TREE_ASSET_PATHS.pine2, 10.5, pine2List, {
+    namePrefix: "H12_Tree_ChirPineB",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+  spawnInstancedGlb(TREE_ASSET_PATHS.birch, 11.5, eucalyptusList, {
+    namePrefix: "H12_Tree_Eucalyptus",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+  spawnInstancedGlb(TREE_ASSET_PATHS.birchAutumn, 8.5, amaltasList, {
+    namePrefix: "H12_Tree_Amaltas",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+  spawnInstancedGlb(TREE_ASSET_PATHS.common2, 8.0, kachnarList, {
+    namePrefix: "H12_Tree_Kachnar",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+  spawnInstancedGlb(TREE_ASSET_PATHS.common1, 9.0, olive1List, {
+    namePrefix: "H12_Tree_OliveShadeA",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+  spawnInstancedGlb(TREE_ASSET_PATHS.common3, 9.0, olive3List, {
+    namePrefix: "H12_Tree_OliveShadeB",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+
+  // ---------------------------------------------------------------------------
+  // 7b. Instanced Ornamental GLB Shrubs (~46 Framing Plazas, Medians & Courtyards)
+  // ---------------------------------------------------------------------------
+  const shrubCoords: ReadonlyArray<[number, number, number]> = [
+    // Knowledge Commons Plaza & vertical slice park overlook (18)
+    [205.5, 320.0, 1.0],
+    [209.5, 327.0, 0.92],
+    [215.0, 323.5, 1.05],
+    [198.5, 328.5, 0.96],
+    [207.5, 330.5, 1.08],
+    [209.5, 297.0, 0.94],
+    [219.5, 293.0, 1.02],
+    [229.0, 298.5, 0.95],
+    [236.5, 305.0, 1.06],
+    [239.0, 314.0, 0.98],
+    [238.5, 321.5, 1.04],
+    [226.5, 330.0, 0.92],
+    [245.5, 301.5, 1.05],
+    [247.0, 290.5, 0.96],
+    [249.5, 282.5, 1.02],
+    [250.0, 270.0, 0.94],
+    [237.5, 286.5, 1.08],
+    [232.0, 289.0, 0.95],
+    // Scholar Avenue central landscaped median islands (14)
+    [98.0, 192.0, 1.06],
+    [72.0, 178.0, 0.96],
+    [45.0, 163.5, 1.04],
+    [18.0, 149.5, 0.98],
+    [-10.0, 135.0, 1.08],
+    [-38.0, 120.5, 0.95],
+    [-66.0, 106.5, 1.04],
+    [-95.0, 92.0, 0.96],
+    [-125.0, 77.0, 1.06],
+    [-156.0, 61.5, 0.94],
+    [-190.0, 44.5, 1.02],
+    [-225.0, 27.0, 0.98],
+    [-265.0, 7.0, 1.05],
+    [-310.0, -15.5, 0.96],
+    // Concordia Commons East courtyard (7)
+    [-6.0, -165.0, 1.02],
+    [-18.0, -162.0, 0.94],
+    [-36.0, -173.0, 1.06],
+    [5.0, -178.0, 0.98],
+    [3.0, -198.0, 1.04],
+    [-21.0, -206.0, 0.95],
+    [-42.0, -210.0, 1.02],
+    // Concordia Pavilion West courtyard (7)
+    [-204.0, 184.0, 1.0],
+    [-203.0, 198.0, 0.94],
+    [-206.0, 210.0, 1.05],
+    [-222.0, 222.0, 0.96],
+    [-238.0, 216.0, 1.04],
+    [-244.0, 190.0, 0.98],
+    [-234.0, 170.0, 1.02],
+  ];
+
+  const bush1Placements: InstancePlacement[] = [];
+  const bush2Placements: InstancePlacement[] = [];
+  shrubCoords.forEach(([x, z, scale], idx) => {
+    const placement: InstancePlacement = {
+      x,
+      y: sampleTerrainHeight(x, z) - 0.06,
+      z,
+      rotY: ((idx * 1.6180339) % 1) * Math.PI * 2,
+      scale,
+      tintSeed: idx + 11,
+    };
+    if (idx % 2 === 0) bush1Placements.push(placement);
+    else bush2Placements.push(placement);
+  });
+
+  spawnInstancedGlb(TREE_ASSET_PATHS.bush1, 1.4, bush1Placements, {
+    namePrefix: "H12_Shrub_A",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+  spawnInstancedGlb(TREE_ASSET_PATHS.bush2, 1.4, bush2Placements, {
+    namePrefix: "H12_Shrub_B",
+    isVegetation: true,
+    tintFoliage: true,
+  });
+
+  // ---------------------------------------------------------------------------
+  // 8. GPU-Instanced Kenney Curved Street Lamps + Glowing Fixtures + Night Lights
+  // ---------------------------------------------------------------------------
+  if (curvedLampPlacements.length > 0 && typeof window !== "undefined") {
+    void loadNormalizedLampGeometries(PROP_ASSET_PATHS.lightCurved, 6.4)
+      .then((lampGeos) => {
+        if (disposed) {
+          for (const g of lampGeos) g.dispose();
+          return;
+        }
+        for (let partIdx = 0; partIdx < lampGeos.length; partIdx++) {
+          const geo = trackGeo(lampGeos[partIdx]!);
+          const lampInst = new THREE.InstancedMesh(geo, pbr.lampMetal, curvedLampPlacements.length);
+          lampInst.name = `H12_StreetLamp_Curved_${partIdx}`;
+          lampInst.castShadow = true;
+          lampInst.receiveShadow = true;
+          for (let i = 0; i < curvedLampPlacements.length; i++) {
+            const lp = curvedLampPlacements[i]!;
+            instDummy.position.set(lp.x, lp.y - 0.05, lp.z);
+            instDummy.rotation.set(0, lp.rotY, 0);
+            instDummy.scale.setScalar(1);
+            instDummy.updateMatrix();
+            lampInst.setMatrixAt(i, instDummy.matrix);
+          }
+          lampInst.instanceMatrix.needsUpdate = true;
+          lampInst.computeBoundingBox();
+          lampInst.computeBoundingSphere();
+          root.add(lampInst);
+        }
+
+        const fixtureGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.08, 0.56));
+        const fixtureInst = new THREE.InstancedMesh(fixtureGeo, pbr.lampBulb, curvedLampPlacements.length);
+        fixtureInst.name = "H12_StreetLamp_CurvedFixtures";
+        for (let i = 0; i < curvedLampPlacements.length; i++) {
+          const lp = curvedLampPlacements[i]!;
+          // light_curved.glb normalized to 6.4 m places its luminaire head underside at local (0, 6.16, -1.66)
+          const tipX = lp.x - Math.sin(lp.rotY) * 1.66;
+          const tipZ = lp.z - Math.cos(lp.rotY) * 1.66;
+          instDummy.position.set(tipX, lp.y + 6.11, tipZ);
+          instDummy.rotation.set(0, lp.rotY, 0);
+          instDummy.scale.setScalar(1);
+          instDummy.updateMatrix();
+          fixtureInst.setMatrixAt(i, instDummy.matrix);
+        }
+        fixtureInst.instanceMatrix.needsUpdate = true;
+        fixtureInst.computeBoundingBox();
+        fixtureInst.computeBoundingSphere();
+        root.add(fixtureInst);
       })
-    );
+      .catch(() => undefined);
+  }
 
-    const trunkInst = new THREE.InstancedMesh(
-      trunkGeo,
-      paleBark ? pbr.barkPale : pbr.bark,
-      list.length
-    );
-    trunkInst.castShadow = true;
-    trunkInst.receiveShadow = true;
+  if (doubleLampPlacements.length > 0 && typeof window !== "undefined") {
+    void loadNormalizedLampGeometries(PROP_ASSET_PATHS.lightDouble, 6.6)
+      .then((lampGeos) => {
+        if (disposed) {
+          for (const g of lampGeos) g.dispose();
+          return;
+        }
+        for (let partIdx = 0; partIdx < lampGeos.length; partIdx++) {
+          const geo = trackGeo(lampGeos[partIdx]!);
+          const lampInst = new THREE.InstancedMesh(geo, pbr.lampMetal, doubleLampPlacements.length);
+          lampInst.name = `H12_StreetLamp_Double_${partIdx}`;
+          lampInst.castShadow = true;
+          lampInst.receiveShadow = true;
+          for (let i = 0; i < doubleLampPlacements.length; i++) {
+            const lp = doubleLampPlacements[i]!;
+            instDummy.position.set(lp.x, lp.y - 0.05, lp.z);
+            instDummy.rotation.set(0, lp.rotY, 0);
+            instDummy.scale.setScalar(1);
+            instDummy.updateMatrix();
+            lampInst.setMatrixAt(i, instDummy.matrix);
+          }
+          lampInst.instanceMatrix.needsUpdate = true;
+          lampInst.computeBoundingBox();
+          lampInst.computeBoundingSphere();
+          root.add(lampInst);
+        }
 
-    const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, list.length);
-    crownInst.castShadow = true;
-    crownInst.receiveShadow = true;
-
-    const tint = new THREE.Color();
-    list.forEach((tr, i) => {
-      const y = sampleTerrainHeight(tr.x, tr.z) - 0.15;
-      dummy.position.set(tr.x, y, tr.z);
-      dummy.rotation.set(0, tr.rotationY, 0);
-      dummy.scale.setScalar(tr.scale);
-      dummy.updateMatrix();
-      trunkInst.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(tr.x, y + crownY * tr.scale, tr.z);
-      dummy.updateMatrix();
-      crownInst.setMatrixAt(i, dummy.matrix);
-
-      // Subtle botanical hue variation per tree
-      const v = 0.88 + ((i * 37) % 24) / 100;
-      tint.set(crownColor).multiplyScalar(v);
-      crownInst.setColorAt(i, tint);
-    });
-
-    trunkInst.instanceMatrix.needsUpdate = true;
-    crownInst.instanceMatrix.needsUpdate = true;
-    if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
-
-    root.add(trunkInst);
-    root.add(crownInst);
-    instancedTreeMeshes.push(
-      { mesh: trunkInst, totalCount: list.length },
-      { mesh: crownInst, totalCount: list.length }
-    );
-  };
-
-  const buildClusteredCanopy = (radius: number, spread: number): THREE.BufferGeometry => {
-    const parts = [
-      new THREE.IcosahedronGeometry(radius, 1),
-      new THREE.IcosahedronGeometry(radius * 0.78, 1).translate(spread, -radius * 0.25, spread * 0.4),
-      new THREE.IcosahedronGeometry(radius * 0.74, 1).translate(-spread * 0.9, -radius * 0.2, spread * 0.6),
-      new THREE.IcosahedronGeometry(radius * 0.72, 1).translate(spread * 0.3, -radius * 0.15, -spread * 0.95),
-      new THREE.IcosahedronGeometry(radius * 0.65, 1).translate(-spread * 0.4, radius * 0.52, -spread * 0.25),
-    ];
-    const merged = mergeGeometries(parts, false);
-    for (const p of parts) p.dispose();
-    return merged ?? new THREE.IcosahedronGeometry(radius, 1);
-  };
-
-  const buildTieredPine = (): THREE.BufferGeometry => {
-    const parts = [
-      new THREE.ConeGeometry(2.7, 3.8, 8).translate(0, -1.6, 0),
-      new THREE.ConeGeometry(2.15, 3.6, 8).translate(0, 0.4, 0),
-      new THREE.ConeGeometry(1.45, 3.2, 8).translate(0, 2.2, 0),
-    ];
-    const merged = mergeGeometries(parts, false);
-    for (const p of parts) p.dispose();
-    return merged ?? new THREE.ConeGeometry(2.5, 7.6, 8);
-  };
-
-  buildSpeciesInstances("chir_pine", 5.8, 0.26, buildTieredPine(), 6.8, "#4c724d", false);
-  buildSpeciesInstances("eucalyptus", 7.4, 0.22, buildClusteredCanopy(2.1, 1.4), 8.6, "#698f71", true);
-  buildSpeciesInstances("amaltas", 3.6, 0.24, buildClusteredCanopy(2.3, 1.7), 5.3, "#d9b44a", false);
-  buildSpeciesInstances("kachnar", 3.4, 0.22, buildClusteredCanopy(2.1, 1.5), 4.9, "#7d9663", false);
-  buildSpeciesInstances("olive_shade", 3.8, 0.28, buildClusteredCanopy(2.5, 1.8), 5.5, "#5a7c50", false);
-
-  // ---------------------------------------------------------------------------
-  // 8. Instanced Campus Street Lamps + Pooled Night PointLights
-  // ---------------------------------------------------------------------------
-  if (lampPositions.length > 0) {
-    const poleGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.12, 6.4, 6));
-    poleGeo.translate(0, 3.2, 0);
-    const bulbGeo = trackGeo(new THREE.BoxGeometry(0.75, 0.16, 0.32));
-
-    const poleInst = new THREE.InstancedMesh(poleGeo, pbr.lampMetal, lampPositions.length);
-    const bulbInst = new THREE.InstancedMesh(bulbGeo, pbr.lampBulb, lampPositions.length);
-
-    lampPositions.forEach((p, idx) => {
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      poleInst.setMatrixAt(idx, dummy.matrix);
-
-      dummy.position.set(p.x, p.y + 6.35, p.z);
-      dummy.updateMatrix();
-      bulbInst.setMatrixAt(idx, dummy.matrix);
-    });
-    poleInst.instanceMatrix.needsUpdate = true;
-    bulbInst.instanceMatrix.needsUpdate = true;
-    root.add(poleInst, bulbInst);
+        const fixtureGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.08, 0.54));
+        const fixtureInst = new THREE.InstancedMesh(
+          fixtureGeo,
+          pbr.lampBulb,
+          doubleLampPlacements.length * 2
+        );
+        fixtureInst.name = "H12_StreetLamp_DoubleFixtures";
+        let outIdx = 0;
+        for (const lp of doubleLampPlacements) {
+          for (const armSign of [-1, 1]) {
+            const tipX = lp.x + Math.sin(lp.rotY) * 1.71 * armSign;
+            const tipZ = lp.z + Math.cos(lp.rotY) * 1.71 * armSign;
+            instDummy.position.set(tipX, lp.y + 6.3, tipZ);
+            instDummy.rotation.set(0, lp.rotY, 0);
+            instDummy.scale.setScalar(1);
+            instDummy.updateMatrix();
+            fixtureInst.setMatrixAt(outIdx++, instDummy.matrix);
+          }
+        }
+        fixtureInst.instanceMatrix.needsUpdate = true;
+        fixtureInst.computeBoundingBox();
+        fixtureInst.computeBoundingSphere();
+        root.add(fixtureInst);
+      })
+      .catch(() => undefined);
   }
 
   const pooledLampLights: THREE.PointLight[] = [];
@@ -669,6 +1796,106 @@ export function buildH12World(
     scene.add(pt);
     pooledLampLights.push(pt);
   }
+
+  // ---------------------------------------------------------------------------
+  // 8b. GPU-Instanced Quaternius Timber Park Benches (14) & Street Signs
+  // ---------------------------------------------------------------------------
+  // bench_1.glb backrest sits on +Z -> seat faces local -Z -> yaw = atan2(-(tx - x), -(tz - z))
+  const benchSpecs: ReadonlyArray<{ x: number; z: number; faceX: number; faceZ: number }> = [
+    // Knowledge Commons Arrival Plaza (6)
+    { x: 213.5, z: 317.5, faceX: 220.0, faceZ: 311.0 },
+    { x: 210.5, z: 309.5, faceX: 222.0, faceZ: 310.0 },
+    { x: 211.5, z: 300.5, faceX: 220.0, faceZ: 308.0 },
+    { x: 231.5, z: 307.5, faceX: 220.0, faceZ: 311.0 },
+    { x: 235.5, z: 316.0, faceX: 220.0, faceZ: 313.0 },
+    { x: 222.5, z: 326.5, faceX: 218.0, faceZ: 314.0 },
+    // Civic Hall lawn & East Shopfront overlook (4)
+    { x: 244.0, z: 297.0, faceX: 252.0, faceZ: 296.0 },
+    { x: 247.0, z: 285.5, faceX: 232.0, faceZ: 292.0 },
+    { x: 245.5, z: 273.5, faceX: 256.0, faceZ: 276.0 },
+    { x: 208.0, z: 267.0, faceX: 218.0, faceZ: 262.0 },
+    // Scholar Avenue shaded median walkways (4)
+    { x: 80.0, z: 182.0, faceX: 88.0, faceZ: 196.0 },
+    { x: 12.0, z: 146.0, faceX: 20.0, faceZ: 160.0 },
+    { x: -85.0, z: 97.0, faceX: -77.0, faceZ: 111.0 },
+    { x: -185.0, z: 47.0, faceX: -177.0, faceZ: 61.0 },
+  ];
+
+  const benchPlacements: InstancePlacement[] = benchSpecs.map((b) => ({
+    x: b.x,
+    y: sampleTerrainHeight(b.x, b.z) - 0.02,
+    z: b.z,
+    rotY: Math.atan2(-(b.faceX - b.x), -(b.faceZ - b.z)),
+    scale: 1,
+  }));
+
+  spawnInstancedGlb(PROP_ASSET_PATHS.bench, 0.95, benchPlacements, {
+    namePrefix: "H12_ParkBench",
+    castShadow: true,
+    receiveShadow: true,
+  });
+
+  // Stop & No-Parking street signs at main Scholar Avenue, Indus Loop & Plaza junctions
+  // Both sign_stop.glb and sign_noparking.glb sign faces point along local +X -> yaw = atan2(-fz, fx)
+  const buildRoadsideSignPlacement = (
+    roadId: string,
+    fraction: number,
+    sideSign: 1 | -1
+  ): InstancePlacement | null => {
+    const road = roadById.get(roadId);
+    if (!road) return null;
+    const sample = sampleRoadPoint(road, fraction);
+    if (!sample) return null;
+    const offset = sample.width * 0.5 + 1.05;
+    const x = sample.x + sample.rightX * offset * sideSign;
+    const z = sample.z + sample.rightZ * offset * sideSign;
+    if (isInsideAnyBuilding(x, z, 0.8) || !isClearOfZones(x, z, protectedZones, 0.6)) return null;
+    // Face oncoming traffic along the carriageway
+    const faceX = sideSign > 0 ? -sample.dirX : sample.dirX;
+    const faceZ = sideSign > 0 ? -sample.dirZ : sample.dirZ;
+    return {
+      x,
+      y: sampleTerrainHeight(x, z) - 0.04,
+      z,
+      rotY: Math.atan2(-faceZ, faceX),
+      scale: 1,
+    };
+  };
+
+  const stopSignSpecs: ReadonlyArray<[string, number, 1 | -1]> = [
+    ["road_209668232", 0.03, 1], // Scholar Avenue East junction
+    ["road_209668233", 0.97, 1], // Scholar Avenue East junction (opposing)
+    ["road_209668232", 0.97, 1], // Scholar Avenue / Indus Loop West junction
+    ["road_209668233", 0.04, 1], // Scholar Avenue / Indus Loop West junction (opposing)
+    ["road_273360485", 0.445, 1], // Indus Loop East / Campus Avenue junction
+    ["road_1213442937", 0.45, -1], // Knowledge Commons Plaza south collector junction
+  ];
+  const stopSignPlacements = stopSignSpecs
+    .map(([id, frac, side]) => buildRoadsideSignPlacement(id, frac, side))
+    .filter((p): p is InstancePlacement => p !== null);
+
+  const noParkingSpecs: ReadonlyArray<[string, number, 1 | -1]> = [
+    ["road_1213442936", 0.16, -1], // Knowledge Commons Plaza north curb approach
+    ["road_1213442937", 0.24, 1], // Scholar Overlook east avenue
+    ["road_260070668", 0.66, 1], // Civic Hall west boulevard
+    ["road_209668232", 0.28, 1], // Scholar Avenue mid corridor
+    ["road_273360485", 0.485, 1], // Indus Loop Civic approach
+    ["road_208963487", 0.08, 1], // Campus Avenue / Indus Loop junction
+  ];
+  const noParkingPlacements = noParkingSpecs
+    .map(([id, frac, side]) => buildRoadsideSignPlacement(id, frac, side))
+    .filter((p): p is InstancePlacement => p !== null);
+
+  spawnInstancedGlb(PROP_ASSET_PATHS.signStop, 2.5, stopSignPlacements, {
+    namePrefix: "H12_Sign_Stop",
+    castShadow: true,
+    receiveShadow: true,
+  });
+  spawnInstancedGlb(PROP_ASSET_PATHS.signNoParking, 2.5, noParkingPlacements, {
+    namePrefix: "H12_Sign_NoParking",
+    castShadow: true,
+    receiveShadow: true,
+  });
 
   // ---------------------------------------------------------------------------
   // 9. Active Mission Objective Ring & Subtle Beacon
@@ -712,9 +1939,9 @@ export function buildH12World(
     pooledLampLights,
     waypointGroup,
     setVegetationDensity(density: number) {
-      const clamped = Math.max(0.2, Math.min(1, density));
-      for (const entry of instancedTreeMeshes) {
-        entry.mesh.count = Math.max(1, Math.floor(entry.totalCount * clamped));
+      currentVegetationDensity = Math.max(0.2, Math.min(1, density));
+      for (const entry of instancedVegetationMeshes) {
+        entry.mesh.count = Math.max(1, Math.floor(entry.totalCount * currentVegetationDensity));
       }
     },
     update(dt, focusPos, drawDistanceM, streetLightsOn, waypointPos) {
@@ -768,10 +1995,15 @@ export function buildH12World(
       return activeTiles;
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       scene.remove(root);
       for (const l of pooledLampLights) scene.remove(l);
       for (const g of disposableGeos) g.dispose();
       for (const m of disposableMats) m.dispose();
+      disposableGeos.length = 0;
+      disposableMats.length = 0;
+      instancedVegetationMeshes.length = 0;
     },
   };
 }
