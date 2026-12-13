@@ -15,22 +15,33 @@ import {
   type StoryNpc,
 } from "@h12/content";
 import {
+  ACTION_ARENA_ENTRY,
+  ActionArenaManager,
   createDefaultSettings,
   createSaveEnvelope,
   EcsWorld,
   EnvironmentSimulation,
   FixedStepClock,
+  getZoneKind,
+  isInActionArena,
   loadFromSlot,
   MissionManager,
+  NotificationQueue,
   parseAndVerifySave,
   PlayerProgression,
+  PlayerVitals,
   SAVE_SCHEMA_VERSION,
   saveToSlot,
+  type ArenaSnapshot,
   type AtmosphereState,
   type EconomyStateSnapshot,
   type MissionStatus,
+  type NotificationCategory,
+  type PlayerVitalsSnapshot,
   type SavePayload,
+  type TimedNotification,
   type WeatherPreset,
+  type ZoneKind,
 } from "@h12/gameplay";
 import { createProceduralPbrBundle, type PbrMaterialBundle } from "./materials/ProceduralPBR";
 import {
@@ -48,6 +59,7 @@ import {
   type VehicleVisualRig,
 } from "./entities/VehicleFactory";
 import { NpcAndTrafficSystem } from "./entities/NpcAndTrafficSystem";
+import { ActionArenaSystem } from "./arena/ActionArenaSystem";
 import { CameraController, type CameraMode } from "./camera/CameraController";
 import { InputManager } from "./input/InputManager";
 import { SpatialAudioEngine } from "./audio/SpatialAudioEngine";
@@ -60,12 +72,7 @@ export interface ActiveDialogueState {
   lineIndex: number;
 }
 
-export interface HudNotification {
-  id: number;
-  title: string;
-  body: string;
-  tone: "info" | "success" | "warning";
-}
+export type HudNotification = TimedNotification;
 
 export interface EngineHudSnapshot {
   lifecycle: EngineLifecycleState;
@@ -86,8 +93,11 @@ export interface EngineHudSnapshot {
   objectiveTimerRemaining: number | null;
   missions: Array<{ mission: MissionDef; status: MissionStatus }>;
   progression: EconomyStateSnapshot;
+  vitals: PlayerVitalsSnapshot;
+  zoneKind: ZoneKind;
+  arena: ArenaSnapshot;
   activeDialogue: ActiveDialogueState | null;
-  notifications: HudNotification[];
+  notifications: TimedNotification[];
   vehiclesMinimap: Array<{ id: string; name: string; x: number; z: number }>;
   trafficMinimap: Array<[number, number]>;
   settings: SavePayload["settings"];
@@ -112,6 +122,9 @@ export class H12Engine {
   private readonly env = new EnvironmentSimulation(17.1, "golden_hour", 0.08);
   private readonly missions = new MissionManager();
   private readonly progression = new PlayerProgression();
+  private readonly vitals = new PlayerVitals();
+  private readonly notifications = new NotificationQueue(4, 4.2);
+  private readonly arenaManager = new ActionArenaManager();
   private readonly perf = new PerformanceMonitor(180);
 
   private settings: SavePayload["settings"] = createDefaultSettings();
@@ -124,18 +137,18 @@ export class H12Engine {
   private avatar!: PlayerAvatar;
   private vehicleRigs = new Map<string, VehicleVisualRig>();
   private npcTraffic!: NpcAndTrafficSystem;
+  private arenaVisuals!: ActionArenaSystem;
   private cameraCtrl!: CameraController;
   private input!: InputManager;
   private audio!: SpatialAudioEngine;
 
   private activeVehicleId: string | null = null;
   private activeDialogue: ActiveDialogueState | null = null;
-  private notifications: HudNotification[] = [];
-  private nextNotifId = 1;
   private photoMode = false;
   private mapOpen = false;
   private telemetryOpen = false;
   private activeTiles = 0;
+  private dodgeInvulnSec = 0;
 
   private rafId: number | null = null;
   private lastFrameTs = 0;
@@ -143,7 +156,7 @@ export class H12Engine {
   private onHudUpdate: ((snapshot: EngineHudSnapshot) => void) | null = null;
   private playerEntityId = 0;
   private lastSpeedKmh = 0;
-  private nearestLandmarkName = "Knowledge Commons Plaza";
+  private nearestLandmarkName = "H-12 Knowledge Commons";
 
   public getLifecycleState(): EngineLifecycleState {
     return this.state;
@@ -184,13 +197,13 @@ export class H12Engine {
       height
     );
 
-    report("Generating Sector H-12 PBR material atlas", 0.32);
+    report("Loading Poly Haven 1K PBR materials and HDRI skies", 0.32);
     this.pbr = createProceduralPbrBundle(this.renderer.capabilities.maxAnisotropy);
 
     report("Booting Rapier3D WebAssembly physics world", 0.52);
     this.physics = await PhysicsWorld.create(this.worldData, VEHICLE_SPECS);
 
-    report("Constructing H-12 campus buildings, roads, and urban forest", 0.72);
+    report("Constructing H-12 campus district, foliage, and South Ring Arena", 0.72);
     this.atmosphere = new AtmosphereSystem(this.scene, this.settings.graphics);
     this.world = buildH12World(this.scene, this.worldData, this.pbr);
     this.world.setVegetationDensity(this.settings.graphics.vegetationDensity);
@@ -203,13 +216,14 @@ export class H12Engine {
       this.vehicleRigs.set(spec.id, rig);
     }
 
-    report("Initializing campus pedestrians, traffic, and spatial audio", 0.88);
+    report("Spawning rigged pedestrians, active traffic, rivals, and audio", 0.88);
     this.npcTraffic = new NpcAndTrafficSystem(
       this.scene,
       this.worldData,
       this.settings.graphics.pedestrianCount,
       this.settings.graphics.trafficCount
     );
+    this.arenaVisuals = new ActionArenaSystem(this.scene);
 
     this.cameraCtrl = new CameraController(width / height);
     this.input = new InputManager(this.settings.keyBindings as unknown as KeyBindings);
@@ -238,9 +252,11 @@ export class H12Engine {
     this.wireEvents();
     this.missions.startMission("m01_orientation");
     this.pushNotification(
+      "system",
       "Welcome to PROJECT H-12",
-      "Explore Sector H-12 on foot or press F near any parked vehicle to drive.",
-      "info"
+      "Explore Sector H-12 on foot, press F near parked vehicles to drive, or visit South Ring Arena.",
+      "info",
+      5.5
     );
 
     // Sync initial visual frame before loop starts
@@ -259,32 +275,58 @@ export class H12Engine {
         if (ev.rewardUnlockId) this.progression.unlockOutfit(ev.rewardUnlockId);
         this.audio.playCue("mission_complete");
         this.pushNotification(
+          "mission",
           `Mission Complete: ${ev.missionTitle}`,
-          `Earned +${ev.rewardCredits ?? 0} Campus Credits${ev.rewardUnlockId ? " and a new wardrobe outfit!" : "."}`,
-          "success"
+          `Earned +${ev.rewardCredits ?? 0} Campus Credits${ev.rewardUnlockId ? " and a new outfit!" : "."}`,
+          "success",
+          5.0
         );
       } else if (ev.type === "objective_completed") {
         this.audio.playCue("interact");
-        this.pushNotification("Objective Updated", ev.objectiveTitle ?? ev.missionTitle, "info");
+        this.pushNotification("mission", "Objective Updated", ev.objectiveTitle ?? ev.missionTitle, "info", 4.0);
       } else if (ev.type === "mission_failed") {
         this.pushNotification(
+          "mission",
           `Mission Ended: ${ev.missionTitle}`,
           ev.reason ?? "Try again anytime.",
-          "warning"
+          "warning",
+          4.5
         );
+      }
+      this.emitHudSnapshot();
+    });
+
+    this.arenaManager.subscribe((ev) => {
+      if (ev.type === "wave_cleared" || ev.type === "pursuit_completed") {
+        this.audio.playCue("mission_complete");
+        this.pushNotification("combat", "South Ring Arena", ev.message, "success", 4.5);
+      } else if (ev.type === "entered_arena") {
+        this.pushNotification("combat", "South Ring Arena", ev.message, "info", 4.0);
+      } else if (ev.type === "exited_arena") {
+        this.notifications.clearCategory("combat");
+        this.pushNotification("system", "Peaceful Campus", ev.message, "info", 3.2);
+      } else if (ev.type === "pursuit_failed") {
+        this.pushNotification("combat", "Pursuit Timed Out", ev.message, "warning", 4.0);
+      } else if (ev.type === "rival_knocked_out" || ev.type === "pursuit_checkpoint_cleared") {
+        this.audio.playCue("interact");
+        this.pushNotification("combat", "Arena Update", ev.message, "success", 2.8);
       }
       this.emitHudSnapshot();
     });
 
     this.input.onAction("interact", () => this.handleInteract());
     this.input.onAction("vehicle", () => this.handleVehicleToggle());
+    this.input.onAction("strike", () => this.triggerArenaStrike());
+    this.input.onAction("dodge", () => this.triggerArenaDodge());
     this.input.onAction("camera", () => {
       if (this.photoMode) return;
       const mode = this.cameraCtrl.cycleOnFootMode();
       this.pushNotification(
+        "system",
         "Camera View",
         mode === "first_person" ? "First-Person Exploration" : "Third-Person Follow",
-        "info"
+        "info",
+        2.5
       );
       this.emitHudSnapshot();
     });
@@ -385,6 +427,11 @@ export class H12Engine {
     const rawDt = Math.max(0.001, (now - this.lastFrameTs) / 1000);
     this.lastFrameTs = now;
 
+    this.notifications.tick(rawDt);
+    if (this.dodgeInvulnSec > 0) {
+      this.dodgeInvulnSec = Math.max(0, this.dodgeInvulnSec - rawDt);
+    }
+
     const inputState = this.input.sampleAndConsumeLook();
     if (!this.mapOpen && !this.activeDialogue) {
       this.cameraCtrl.applyLookDelta(inputState.lookDeltaX, inputState.lookDeltaY);
@@ -397,6 +444,10 @@ export class H12Engine {
 
     if (!this.photoMode && !this.activeDialogue) {
       this.clock.advance(rawDt, (dt) => {
+        const allowSprint = inputState.sprint && this.vitals.canSprint();
+        const isMovingInput =
+          Math.abs(inputState.moveForward) > 0.05 || Math.abs(inputState.moveRight) > 0.05;
+
         if (this.activeVehicleId) {
           this.physics.stepVehicles(
             dt,
@@ -412,7 +463,7 @@ export class H12Engine {
             inputState.moveForward,
             inputState.moveRight,
             this.cameraCtrl.getYaw(),
-            inputState.sprint,
+            allowSprint,
             inputState.jump,
             inputState.crouch
           );
@@ -422,6 +473,41 @@ export class H12Engine {
         }
         this.physics.stepSimulation(dt);
         this.ecs.step(dt);
+
+        const posNow = this.activeVehicleId
+          ? this.physics.getVehicleState(this.activeVehicleId)?.position ??
+            this.physics.getPlayerPosition()
+          : this.physics.getPlayerPosition();
+        const inArena = isInActionArena(posNow.x, posNow.z);
+        this.vitals.step(dt, allowSprint, isMovingInput, inArena);
+
+        const arenaStep = this.arenaManager.tick(
+          dt,
+          [posNow.x, posNow.y, posNow.z],
+          Boolean(this.activeVehicleId)
+        );
+        if (arenaStep.rewardCredits > 0) {
+          this.progression.awardCredits(arenaStep.rewardCredits);
+        }
+        if (arenaStep.damageToPlayer > 0 && this.dodgeInvulnSec <= 0 && inArena) {
+          const dmg = this.vitals.applyArenaDamage(arenaStep.damageToPlayer, true);
+          if (dmg.knockedOut) {
+            this.arenaManager.stopActivity();
+            this.vitals.recoverFromKnockout();
+            this.activeVehicleId = null;
+            this.vitals.setOccupancy("on_foot", null);
+            this.notifications.clearCategory("vehicle");
+            this.cameraCtrl.setMode("third_person");
+            this.physics.teleportPlayer(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2]);
+            this.pushNotification(
+              "combat",
+              "Sparring Bout Ended",
+              "Recovered at the South Ring Arena entrance with full health.",
+              "warning",
+              4.5
+            );
+          }
+        }
       });
     }
     const physMs = performance.now() - physStart;
@@ -467,17 +553,18 @@ export class H12Engine {
       this.lastSpeedKmh = Math.round(playerSpeedMs * 3.6);
     }
 
-    // Update player avatar
+    // Update rigged player avatar
     this.avatar.update(
       dt,
       focusPos,
       focusYaw,
       playerSpeedMs,
       crouching,
-      !this.activeVehicleId && this.cameraCtrl.getMode() !== "first_person"
+      !this.activeVehicleId && this.cameraCtrl.getMode() !== "first_person",
+      grounded
     );
 
-    // Sync all vehicle meshes
+    // Sync all sculpted GLB vehicle meshes
     for (const [id, phys] of this.physics.getVehicleStates()) {
       const rig = this.vehicleRigs.get(id);
       if (rig) {
@@ -485,7 +572,7 @@ export class H12Engine {
       }
     }
 
-    // Update sky, weather, PBR wetness & emissive night windows, animated pond water
+    // Update HDRI sky, weather, PBR wetness & emissive night windows, animated pond water
     this.atmosphere.update(dt, atm, focusPos);
     this.pbr.setWetness(atm.wetness);
     this.pbr.setNightFactor(atm.streetLightsOn ? Math.max(0.45, 1 - atm.daylightFactor) : 0);
@@ -501,8 +588,11 @@ export class H12Engine {
       activeObj ? activeObj.targetPosition : null
     );
 
-    // Update NPC pedestrians & autonomous road traffic
+    // Update rigged pedestrians & active sculpted road traffic
     this.npcTraffic.update(dt, focusPos, atm.daylightFactor);
+
+    // Update isolated South Ring Fictional Action Arena visuals & rivals
+    this.arenaVisuals.update(dt, this.arenaManager.getSnapshot(), focusPos, atm.streetLightsOn);
 
     // Advance mission objectives & landmark discovery
     const posTuple: [number, number, number] = [focusPos.x, focusPos.y, focusPos.z];
@@ -533,6 +623,11 @@ export class H12Engine {
   }
 
   private checkLandmarks(pos: THREE.Vector3): void {
+    if (isInActionArena(pos.x, pos.z)) {
+      this.nearestLandmarkName = "South Ring Quarry Arena (Fictional)";
+      return;
+    }
+
     let nearestName = this.nearestLandmarkName;
     let bestD2 = Infinity;
     for (const lm of this.worldData.landmarks) {
@@ -546,7 +641,13 @@ export class H12Engine {
       if (d2 < 36 * 36) {
         if (this.progression.discoverLandmark(lm.id)) {
           this.audio.playCue("interact");
-          this.pushNotification("Landmark Discovered", `${lm.name} (+25 Campus Credits)`, "success");
+          this.pushNotification(
+            "discovery",
+            "Landmark Discovered",
+            `${lm.name} (+25 Campus Credits)`,
+            "success",
+            4.0
+          );
         }
       }
     }
@@ -594,6 +695,7 @@ export class H12Engine {
     if (!npc) return;
 
     this.audio.playCue("interact");
+    this.avatar.triggerAction("wave", 1.2);
     this.input.exitPointerLock();
     this.missions.notifyNpcInteraction(npc.id);
     if (npc.missionId && !this.missions.getActiveMission()) {
@@ -626,7 +728,6 @@ export class H12Engine {
     if (this.activeVehicleId) {
       const veh = this.physics.getVehicleState(this.activeVehicleId);
       if (veh) {
-        // Test left, right, and rear exit offsets to guarantee player never exits inside a wall
         const right = new THREE.Vector3(1, 0, 0).applyQuaternion(veh.quaternion);
         const back = new THREE.Vector3(0, 0, 1).applyQuaternion(veh.quaternion);
         const candidates = [
@@ -636,12 +737,21 @@ export class H12Engine {
         ];
         const safe = candidates.find((c) => this.physics.isPositionClearForExit(c.x, c.z));
         if (!safe) {
-          this.pushNotification("Exit Obstructed", "Move slightly clear of walls to exit.", "warning");
+          this.pushNotification(
+            "vehicle",
+            "Exit Obstructed",
+            "Move slightly clear of walls to exit.",
+            "warning",
+            3.0
+          );
           return;
         }
         this.physics.teleportPlayer(safe.x, safe.z);
       }
       this.activeVehicleId = null;
+      this.vitals.setOccupancy("on_foot", null);
+      // BUG-01 fix: immediately evict any "Vehicle Boarded" toast upon exiting
+      this.notifications.clearCategory("vehicle");
       this.cameraCtrl.setMode("third_person");
       this.audio.playCue("interact");
       this.emitHudSnapshot();
@@ -651,10 +761,114 @@ export class H12Engine {
     const nearId = this.findNearestVehicle(this.physics.getPlayerPosition(), 6.0);
     if (!nearId) return;
     this.activeVehicleId = nearId;
+    this.vitals.setOccupancy("driving", nearId);
     this.cameraCtrl.setMode("vehicle_chase");
     this.audio.playCue("interact");
     const spec = VEHICLE_SPECS.find((v) => v.id === nearId);
-    this.pushNotification("Vehicle Boarded", `Driving ${spec?.name ?? nearId}`, "info");
+    this.pushNotification("vehicle", "Vehicle Boarded", `Driving ${spec?.name ?? nearId}`, "info", 3.5);
+    this.emitHudSnapshot();
+  }
+
+  public triggerArenaStrike(): void {
+    if (this.activeVehicleId || this.photoMode || this.mapOpen || this.activeDialogue) return;
+    const pos = this.physics.getPlayerPosition();
+    if (!isInActionArena(pos.x, pos.z)) {
+      return;
+    }
+    if (!this.vitals.consumeStamina(12)) {
+      this.pushNotification("combat", "Low Stamina", "Catch your breath before striking again.", "warning", 2.0);
+      this.emitHudSnapshot();
+      return;
+    }
+    this.avatar.triggerAction("punch", 0.42);
+    const res = this.arenaManager.playerMeleeStrike(pos.x, pos.z, this.physics.getPlayerYaw());
+    if (res.hit) {
+      this.audio.playCue("interact");
+      if (res.rewardCredits > 0) this.progression.awardCredits(res.rewardCredits);
+    }
+    this.emitHudSnapshot();
+  }
+
+  public triggerArenaDodge(): void {
+    if (this.activeVehicleId || this.photoMode || this.mapOpen || this.activeDialogue) return;
+    const pos = this.physics.getPlayerPosition();
+    if (!isInActionArena(pos.x, pos.z)) return;
+    if (!this.vitals.consumeStamina(16)) return;
+    this.dodgeInvulnSec = 0.55;
+    this.avatar.triggerAction("dodge", 0.45);
+    this.audio.playCue("interact");
+    this.emitHudSnapshot();
+  }
+
+  public startArenaSparring(): void {
+    const pos = this.physics.getPlayerPosition();
+    if (this.activeVehicleId) {
+      this.activeVehicleId = null;
+      this.vitals.setOccupancy("on_foot", null);
+      this.notifications.clearCategory("vehicle");
+      this.cameraCtrl.setMode("third_person");
+    }
+    const res = this.arenaManager.startSparring(pos.x, pos.z);
+    if (!res.ok) {
+      this.pushNotification(
+        "combat",
+        "Peaceful Campus Core",
+        "Travel to South Ring Quarry Arena to start sparring.",
+        "warning",
+        3.5
+      );
+    } else {
+      this.pushNotification("combat", "Sparring Started", "Use J or Click to strike and K to dodge.", "info", 4.0);
+    }
+    this.emitHudSnapshot();
+  }
+
+  public startArenaPursuit(): void {
+    const pos = this.activeVehicleId
+      ? this.physics.getVehicleState(this.activeVehicleId)?.position ?? this.physics.getPlayerPosition()
+      : this.physics.getPlayerPosition();
+    const res = this.arenaManager.startPursuit(pos.x, pos.z);
+    if (!res.ok) {
+      this.pushNotification(
+        "combat",
+        "Peaceful Campus Core",
+        "Travel to South Ring Quarry Arena to start Stunt Pursuit.",
+        "warning",
+        3.5
+      );
+    } else {
+      this.pushNotification(
+        "combat",
+        "South Ring Pursuit Active",
+        "Hit all 5 glowing amber checkpoints around the quarry ring!",
+        "info",
+        4.5
+      );
+    }
+    this.emitHudSnapshot();
+  }
+
+  public stopArenaActivity(): void {
+    this.arenaManager.stopActivity();
+    this.notifications.clearCategory("combat");
+    this.emitHudSnapshot();
+  }
+
+  public teleportToActionArena(): void {
+    this.activeVehicleId = null;
+    this.vitals.setOccupancy("on_foot", null);
+    this.notifications.clearCategory("vehicle");
+    this.cameraCtrl.setMode("third_person");
+    this.physics.teleportPlayer(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2], 0);
+    this.cameraCtrl.setYaw(Math.PI);
+    this.mapOpen = false;
+    this.pushNotification(
+      "combat",
+      "South Ring Quarry Arena",
+      "Entered the fictional off-campus proving grounds. Start Sparring or Stunt Pursuit!",
+      "info",
+      4.5
+    );
     this.emitHudSnapshot();
   }
 
@@ -678,11 +892,13 @@ export class H12Engine {
     const pos = this.physics.getPlayerPosition();
     const matchedMission = this.missions.notifyPhotoCaptured([pos.x, pos.y, pos.z]);
     this.pushNotification(
+      "system",
       "Photo Captured",
       matchedMission
         ? "Objective viewpoint recorded!"
         : `Saved Sector H-12 frame #${this.progression.exportSnapshot().photosTaken}.`,
-      "success"
+      "success",
+      3.8
     );
     this.emitHudSnapshot();
     try {
@@ -706,18 +922,24 @@ export class H12Engine {
       const [sx, , sz] = this.worldData.spawnPoint;
       this.physics.teleportPlayer(sx, sz);
     }
-    this.pushNotification("Position Recovered", "Restored cleanly to safe campus ground.", "info");
+    this.pushNotification("system", "Position Recovered", "Restored cleanly to safe campus ground.", "info", 3.2);
     this.emitHudSnapshot();
   }
 
   public fastTravelToLandmark(x: number, z: number, label: string): void {
+    if (isInActionArena(x, z)) {
+      this.teleportToActionArena();
+      return;
+    }
     if (this.activeVehicleId) {
       this.activeVehicleId = null;
+      this.vitals.setOccupancy("on_foot", null);
+      this.notifications.clearCategory("vehicle");
       this.cameraCtrl.setMode("third_person");
     }
     this.physics.teleportPlayer(x + 14, z + 14);
     this.mapOpen = false;
-    this.pushNotification("Fast Travel", `Arrived near ${label}.`, "info");
+    this.pushNotification("system", "Fast Travel", `Arrived near ${label}.`, "info", 3.5);
     this.emitHudSnapshot();
   }
 
@@ -725,7 +947,7 @@ export class H12Engine {
     const ok = this.missions.startMission(id);
     if (ok) {
       const m = this.missions.getMission(id);
-      this.pushNotification("Mission Active", m?.title ?? id, "info");
+      this.pushNotification("mission", "Mission Active", m?.title ?? id, "info", 4.0);
     }
     this.emitHudSnapshot();
     return ok;
@@ -782,9 +1004,9 @@ export class H12Engine {
     if (res.ok) {
       this.avatar.applyOutfit(outfitId);
       this.audio.playCue("interact");
-      this.pushNotification("Wardrobe Updated", "Equipped new Sector H-12 outfit.", "success");
+      this.pushNotification("system", "Wardrobe Updated", "Equipped new rigged H-12 outfit.", "success", 3.5);
     } else if (res.reason) {
-      this.pushNotification("Wardrobe", res.reason, "warning");
+      this.pushNotification("system", "Wardrobe", res.reason, "warning", 3.5);
     }
     this.emitHudSnapshot();
     return res;
@@ -825,7 +1047,7 @@ export class H12Engine {
   public async saveGame(slotId = "autosave"): Promise<string> {
     const payload = this.buildSavePayload();
     const env = await saveToSlot(slotId, payload);
-    this.pushNotification("Progress Saved", `Stored locally in slot "${slotId}".`, "success");
+    this.pushNotification("system", "Progress Saved", `Stored locally in slot "${slotId}".`, "success", 3.5);
     this.emitHudSnapshot();
     return JSON.stringify(env, null, 2);
   }
@@ -838,7 +1060,7 @@ export class H12Engine {
     const payload = await loadFromSlot(slotId);
     if (!payload) return false;
     this.applySavePayload(payload);
-    this.pushNotification("Progress Loaded", `Restored save slot "${slotId}".`, "success");
+    this.pushNotification("system", "Progress Loaded", `Restored save slot "${slotId}".`, "success", 3.5);
     this.emitHudSnapshot();
     return true;
   }
@@ -847,13 +1069,15 @@ export class H12Engine {
     const parsed = parseAndVerifySave(raw);
     if (!parsed.ok) return { ok: false, error: parsed.error };
     this.applySavePayload(parsed.payload);
-    this.pushNotification("Save Imported", "Verified and restored imported progress.", "success");
+    this.pushNotification("system", "Save Imported", "Verified and restored imported progress.", "success", 3.8);
     this.emitHudSnapshot();
     return { ok: true };
   }
 
   private applySavePayload(payload: SavePayload): void {
     this.activeVehicleId = null;
+    this.vitals.setOccupancy("on_foot", null);
+    this.notifications.clearCategory("vehicle");
     this.cameraCtrl.setMode("third_person");
     this.physics.teleportPlayer(
       payload.player.position[0],
@@ -872,12 +1096,13 @@ export class H12Engine {
   }
 
   private pushNotification(
+    category: NotificationCategory,
     title: string,
     body: string,
-    tone: HudNotification["tone"]
+    tone: TimedNotification["tone"],
+    ttlSec = 4.2
   ): void {
-    const item: HudNotification = { id: this.nextNotifId++, title, body, tone };
-    this.notifications = [item, ...this.notifications].slice(0, 4);
+    this.notifications.push(category, title, body, tone, ttlSec);
   }
 
   public getHudSnapshot(): EngineHudSnapshot {
@@ -922,8 +1147,11 @@ export class H12Engine {
       objectiveTimerRemaining: this.missions.getTimerRemaining(),
       missions: this.missions.listMissions(),
       progression: this.progression.exportSnapshot(),
+      vitals: this.vitals.getSnapshot(),
+      zoneKind: getZoneKind(pos.x, pos.z),
+      arena: this.arenaManager.getSnapshot(),
       activeDialogue: this.activeDialogue,
-      notifications: this.notifications,
+      notifications: this.notifications.list(),
       vehiclesMinimap,
       trafficMinimap: this.npcTraffic.getTrafficPositions(),
       settings: this.settings,
@@ -959,6 +1187,7 @@ export class H12Engine {
     for (const rig of this.vehicleRigs.values()) rig.dispose(this.scene);
     this.vehicleRigs.clear();
     this.npcTraffic?.dispose(this.scene);
+    this.arenaVisuals?.dispose(this.scene);
     this.world?.dispose();
     this.atmosphere?.dispose();
     this.pbr?.dispose();

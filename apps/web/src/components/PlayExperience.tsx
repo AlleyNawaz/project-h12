@@ -342,6 +342,9 @@ export function PlayExperience() {
             objectiveDistanceM={hud.objectiveDistanceM}
             objectiveTimerRemaining={hud.objectiveTimerRemaining}
             progression={hud.progression}
+            vitals={hud.vitals}
+            zoneKind={hud.zoneKind}
+            arena={hud.arena}
             activeDialogue={hud.activeDialogue}
             notifications={hud.notifications}
             vehiclesMinimap={hud.vehiclesMinimap}
@@ -362,6 +365,9 @@ export function PlayExperience() {
             onAdvanceDialogue={() => engine.advanceDialogue()}
             onCloseDialogue={() => engine.closeDialogue()}
             onFastTravel={(x, z, name) => engine.fastTravelToLandmark(x, z, name)}
+            onStartSparring={() => engine.startArenaSparring()}
+            onStartPursuit={() => engine.startArenaPursuit()}
+            onStopArenaMode={() => engine.stopArenaActivity()}
             lastPhotoDataUrl={lastPhotoUrl}
           />
 
@@ -381,6 +387,10 @@ export function PlayExperience() {
             onImportSave={(raw) => engine.importSaveJson(raw)}
             onRecover={() => {
               engine.recoverPlayer();
+              engine.resume();
+            }}
+            onTeleportToArena={() => {
+              engine.teleportToActionArena();
               engine.resume();
             }}
             onToggleFullscreen={toggleFullscreen}

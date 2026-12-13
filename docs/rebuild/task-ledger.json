@@ -82,7 +82,8 @@
       "title": "Isolated fictional South Ring Quarry Arena (stunt ramps, sparring rivals, non-lethal arcade melee & pursuit)",
       "owner": "delegate-worktree",
       "branch": "feat/h12-w3a-fictional-action-arena",
-      "status": "planned",
+      "pushedSha": "f9c600292ecf48d2276511654971339879c3eb82",
+      "status": "verified",
       "dependencies": ["W1-A", "W1-C"],
       "writablePaths": ["packages/engine/src/arena/ActionArenaSystem.ts"]
     },

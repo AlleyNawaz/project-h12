@@ -19,7 +19,9 @@ export type OneShotAction =
   | "photo"
   | "pause"
   | "recover"
-  | "telemetry";
+  | "telemetry"
+  | "strike"
+  | "dodge";
 
 export class InputManager {
   private keysDown = new Set<string>();
@@ -199,6 +201,8 @@ export class InputManager {
     else if (code === b.map) this.emitAction("map");
     else if (code === b.photo) this.emitAction("photo");
     else if (code === b.recover) this.emitAction("recover");
+    else if (code === "KeyJ") this.emitAction("strike");
+    else if (code === "KeyK") this.emitAction("dodge");
     else if (code === "Escape") this.emitAction("pause");
     else if (code === "F3") {
       e.preventDefault();
@@ -218,6 +222,9 @@ export class InputManager {
   private onMouseDown = (e: MouseEvent): void => {
     if (e.button === 0) {
       this.dragging = true;
+      if (this.pointerLocked) {
+        this.emitAction("strike");
+      }
     }
   };
 
