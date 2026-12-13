@@ -114,7 +114,45 @@ async function main() {
     await page.getByRole("button", { name: "Resume Campus" }).click();
     await page.waitForTimeout(900);
 
-    // 3. Test Sprint & Stamina drain + Locomotion
+    // 3. Test BUG-01 Regression & Grounded Driving Physics while within 6.0m of parked Potohar Touring Sedan:
+    // board -> drive -> assert car moves on top of road (Y > -5) -> exit -> assert ZERO stale "Vehicle Boarded" toast!
+    const beforeDrive = await readPerf();
+    await page.keyboard.press("KeyF");
+    await page.waitForTimeout(500);
+    await page.getByText(/Potohar Touring Sedan/).first().waitFor({ state: "visible", timeout: 5000 });
+    await page.keyboard.down("KeyW");
+    await page.waitForTimeout(1400);
+    await page.keyboard.up("KeyW");
+    await page.waitForTimeout(200);
+    telemetry.driving = await readPerf();
+    await page.screenshot({ path: path.join(OUT_DIR, "rebuild-driving.png") });
+    const xyzMatch = /XYZ \[([-\d.]+),\s*([-\d.]+),\s*([-\d.]+)\]/.exec(telemetry.driving.posLine);
+    if (!xyzMatch) {
+      throw new Error(`Could not parse driving XYZ telemetry: ${telemetry.driving.posLine}`);
+    }
+    const driveY = Number(xyzMatch[2]);
+    if (!Number.isFinite(driveY) || driveY < -5) {
+      throw new Error(`VEHICLE PHYSICS REGRESSION: vehicle fell below terrain while driving (Y=${driveY})!`);
+    }
+    const callsMatch = /Calls (\d+)/.exec(telemetry.driving.drawLine);
+    if (callsMatch && Number(callsMatch[1]) > 2200) {
+      throw new Error(`TELEMETRY REGRESSION: draw calls exceeded per-frame budget (${callsMatch[1]})!`);
+    }
+    if (telemetry.driving.posLine === beforeDrive.posLine) {
+      throw new Error(`VEHICLE PHYSICS REGRESSION: sedan did not move while accelerating: ${telemetry.driving.posLine}`);
+    }
+    await page.keyboard.press("KeyF");
+    await page.waitForTimeout(500);
+    await page.getByText(/On Foot \(3rd Person\)/).waitFor({ state: "visible", timeout: 5000 });
+    const staleBoarded = await page.getByText(/Vehicle Boarded/i).isVisible().catch(() => false);
+    if (staleBoarded) {
+      throw new Error("BUG-01 REGRESSION: 'Vehicle Boarded' toast remained visible after exiting vehicle!");
+    }
+    log.push(
+      `BUG-01 & driving physics PASSED: ${beforeDrive.posLine} -> ${telemetry.driving.posLine} (${telemetry.driving.fpsLine} | ${telemetry.driving.drawLine})`
+    );
+
+    // 4. Test Sprint & Stamina drain + Locomotion
     const beforeMove = await readPerf();
     await page.keyboard.down("KeyW");
     await page.keyboard.down("ShiftLeft");
@@ -127,27 +165,6 @@ async function main() {
       throw new Error(`Player did not move during sprint: ${beforeMove.posLine}`);
     }
     log.push(`Sprint locomotion verified: ${beforeMove.posLine} -> ${afterMove.posLine}`);
-
-    // 4. Test BUG-01 Regression: board nearby vehicle -> drive -> exit -> assert NO stale "Vehicle Boarded" toast while On Foot
-    // Walk slightly left toward parked sedan or board if within range
-    await page.keyboard.press("KeyF");
-    await page.waitForTimeout(500);
-    const drivingText = await page.getByText(/Potohar Touring Sedan|Margalla Touring Motorcycle/).isVisible().catch(() => false);
-    if (drivingText) {
-      await page.keyboard.down("KeyW");
-      await page.waitForTimeout(1100);
-      await page.keyboard.up("KeyW");
-      await page.screenshot({ path: path.join(OUT_DIR, "rebuild-driving.png") });
-      await page.keyboard.press("KeyF");
-      await page.waitForTimeout(450);
-      const staleBoarded = await page.getByText(/Vehicle Boarded/i).isVisible().catch(() => false);
-      if (staleBoarded) {
-        throw new Error("BUG-01 REGRESSION: 'Vehicle Boarded' toast remained visible after exiting vehicle!");
-      }
-      log.push("BUG-01 regression PASSED: vehicle boarded, driven, exited cleanly with zero stale toast");
-    } else {
-      log.push("Vehicle not in immediate 6m reach after sprint; testing via South Ring Arena next");
-    }
 
     // 5. Travel to isolated Fictional South Ring Quarry Arena & verify sparring + pursuit
     await page.keyboard.press("Escape");
