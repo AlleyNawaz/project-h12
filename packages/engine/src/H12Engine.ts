@@ -108,11 +108,12 @@ export interface EngineDebugInspector {
   getHudSnapshot: () => EngineHudSnapshot;
   getVehicleIds: () => string[];
   getVehiclePosition: (vehicleId: string) => [number, number, number] | null;
-  setCameraOrbit: (yaw: number, pitch: number) => void;
-  cycleCamera: () => CameraMode;
-  teleportPlayerForQa: (x: number, z: number, yaw?: number) => void;
-  equipOutfit: (outfitId: string) => { ok: boolean; reason?: string };
-  swapRiderModelForQa: (modelUrl: string) => void;
+  getVehicleYaw: (vehicleId: string) => number | null;
+  setCameraOrbit?: (yaw: number, pitch: number) => void;
+  cycleCamera?: () => CameraMode;
+  teleportPlayerForQa?: (x: number, z: number, yaw?: number) => void;
+  equipOutfit?: (outfitId: string) => { ok: boolean; reason?: string };
+  swapRiderModelForQa?: (modelUrl: string) => void;
 }
 
 export interface EngineHudSnapshot {
@@ -192,6 +193,8 @@ export class H12Engine {
   private telemetryOpen = false;
   private activeTiles = 0;
   private dodgeInvulnSec = 0;
+  private unsubscribeMissions: (() => void) | null = null;
+  private unsubscribeArena: (() => void) | null = null;
   private unsubscribeOccupancy: (() => void) | null = null;
   private unsubscribeFocusLoss: (() => void) | null = null;
 
@@ -273,19 +276,16 @@ export class H12Engine {
     );
     this.arenaVisuals = new ActionArenaSystem(this.scene);
 
-    // Register physical stunt ramp surfaces in Rapier so motorcycles/cars climb and launch cleanly
+    // Register solid triangular-prism stunt ramp wedges matching ActionArenaSystem geometry exactly
     for (const ramp of this.arenaVisuals.getStuntRamps()) {
-      const halfThick = 0.25;
-      this.physics.addStaticBoxObstacle(
+      this.physics.addStaticRampWedge(
         ramp.position[0],
-        ramp.position[1] + ramp.heightM * 0.5 - halfThick,
+        ramp.position[1],
         ramp.position[2],
-        ramp.widthM * 0.5,
-        halfThick,
-        ramp.lengthM * 0.5,
-        ramp.yawRad,
-        -ramp.slopeAngleRad,
-        "ramp"
+        ramp.widthM,
+        ramp.lengthM,
+        ramp.heightM,
+        ramp.yawRad
       );
     }
 
@@ -340,6 +340,12 @@ export class H12Engine {
 
   private installDebugInspector(): void {
     if (typeof window === "undefined") return;
+    const isLocalHost =
+      window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+    const allowQaMutators =
+      process.env.NODE_ENV !== "production" ||
+      (isLocalHost && window.location.search.includes("h12qa=1"));
+
     const inspector: EngineDebugInspector = {
       getOccupancy: () => this.occupancy.getSnapshot(),
       getRiderDiagnostics: () => this.avatar.getDiagnostics(),
@@ -351,30 +357,51 @@ export class H12Engine {
         const v = this.physics.getVehicleState(vehicleId);
         return v ? [v.position.x, v.position.y, v.position.z] : null;
       },
-      setCameraOrbit: (yaw: number, pitch: number) => {
-        this.cameraCtrl.setOrbitAngles(yaw, pitch);
-      },
-      cycleCamera: () => {
-        const mode = this.cameraCtrl.cycleCameraMode(Boolean(this.getActiveVehicleId()));
-        this.emitHudSnapshot();
-        return mode;
-      },
-      teleportPlayerForQa: (x: number, z: number, yaw?: number) => {
-        this.forceRecoverToOnFoot("qa_reposition", x, z, yaw);
-        this.emitHudSnapshot();
-      },
-      equipOutfit: (outfitId: string) => this.equipOrBuyOutfit(outfitId),
-      swapRiderModelForQa: (modelUrl: string) => {
-        this.avatar.swapModel(modelUrl);
-        this.emitHudSnapshot();
+      getVehicleYaw: (vehicleId: string) => {
+        const v = this.physics.getVehicleState(vehicleId);
+        if (!v) return null;
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(v.quaternion);
+        return Math.atan2(fwd.x, fwd.z);
       },
     };
+
+    if (allowQaMutators) {
+      inspector.setCameraOrbit = (yaw: number, pitch: number) => {
+        this.cameraCtrl.setOrbitAngles(yaw, pitch);
+      };
+      inspector.cycleCamera = () => {
+        const activeId = this.getActiveVehicleId();
+        const mode = this.cameraCtrl.cycleCameraMode(Boolean(activeId));
+        if (mode === "first_person" && activeId) {
+          const v = this.physics.getVehicleState(activeId);
+          if (v) {
+            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(v.quaternion);
+            this.cameraCtrl.setOrbitAngles(Math.atan2(fwd.x, fwd.z) + Math.PI, 0.04);
+          }
+        }
+        this.emitHudSnapshot();
+        return mode;
+      };
+      inspector.teleportPlayerForQa = (x: number, z: number, yaw?: number) => {
+        this.forceRecoverToOnFoot("qa_reposition", x, z, yaw);
+        this.emitHudSnapshot();
+      };
+      inspector.equipOutfit = (outfitId: string) => this.equipOrBuyOutfit(outfitId);
+      inspector.swapRiderModelForQa = (modelUrl: string) => {
+        if (!modelUrl.startsWith("/assets/models/characters/")) {
+          return;
+        }
+        this.avatar.swapModel(modelUrl);
+        this.emitHudSnapshot();
+      };
+    }
+
     (window as unknown as { __H12_DIAGNOSTICS__?: EngineDebugInspector }).__H12_DIAGNOSTICS__ =
       inspector;
   }
 
   private wireEvents(): void {
-    this.missions.subscribe((ev) => {
+    this.unsubscribeMissions = this.missions.subscribe((ev) => {
       if (ev.type === "mission_completed") {
         if (ev.rewardCredits) this.progression.awardCredits(ev.rewardCredits);
         if (ev.rewardUnlockId) this.progression.unlockOutfit(ev.rewardUnlockId);
@@ -401,7 +428,7 @@ export class H12Engine {
       this.emitHudSnapshot();
     });
 
-    this.arenaManager.subscribe((ev) => {
+    this.unsubscribeArena = this.arenaManager.subscribe((ev) => {
       if (ev.type === "wave_cleared" || ev.type === "pursuit_completed") {
         this.audio.playCue("mission_complete");
         this.pushNotification("combat", "South Ring Arena", ev.message, "success", 4.5);
@@ -422,6 +449,23 @@ export class H12Engine {
     this.unsubscribeOccupancy = this.occupancy.subscribe((snap, prev) => {
       const seatedOrEntering = snap.phase === "Seated" || snap.phase === "Entering";
       this.vitals.setOccupancy(seatedOrEntering ? "driving" : "on_foot", snap.vehicleId);
+
+      // If an Exiting/Entering transition timed out while playerBody was parked inside the vehicle,
+      // relocate player safely clear of the vehicle before re-enabling the player collider.
+      if (
+        snap.phase === "OnFoot" &&
+        snap.lastRejectionReason === "transition_timeout" &&
+        prev.vehicleId
+      ) {
+        const safeExit = this.physics.findSafeExitPosition(prev.vehicleId);
+        if (safeExit.ok) {
+          this.physics.teleportPlayer(safeExit.position.x, safeExit.position.z, undefined, safeExit.position.y);
+        } else {
+          const [sx, , sz] = this.worldData.spawnPoint;
+          this.physics.teleportPlayer(sx, sz);
+        }
+      }
+
       this.physics.setPlayerDrivingCollisionPolicy(snap.collisionPolicy);
 
       if (snap.phase === "OnFoot" && prev.phase !== "OnFoot") {
@@ -430,10 +474,16 @@ export class H12Engine {
           this.cameraCtrl.setMode("third_person");
         }
         if (snap.lastRejectionReason === "transition_timeout") {
+          const title =
+            prev.phase === "Exiting"
+              ? "Exit Timed Out"
+              : prev.phase === "Recovering"
+                ? "Recovery Timed Out"
+                : "Boarding Timed Out";
           this.pushNotification(
-            "vehicle",
-            "Boarding Timed Out",
-            "Restored cleanly on foot because the vehicle rider rig did not finish loading in time.",
+            "system",
+            title,
+            "Restored cleanly on foot after a vehicle transition timeout.",
             "warning",
             3.8
           );
@@ -451,14 +501,34 @@ export class H12Engine {
       this.lastFrameTs = performance.now();
     });
 
-    this.input.onAction("interact", () => this.handleInteract());
-    this.input.onAction("vehicle", () => this.handleVehicleToggle());
-    this.input.onAction("strike", () => this.triggerArenaStrike());
-    this.input.onAction("dodge", () => this.triggerArenaDodge());
+    this.input.onAction("interact", () => {
+      if (this.state !== "running") return;
+      this.handleInteract();
+    });
+    this.input.onAction("vehicle", () => {
+      if (this.state !== "running") return;
+      this.handleVehicleToggle();
+    });
+    this.input.onAction("strike", () => {
+      if (this.state !== "running") return;
+      this.triggerArenaStrike();
+    });
+    this.input.onAction("dodge", () => {
+      if (this.state !== "running") return;
+      this.triggerArenaDodge();
+    });
     this.input.onAction("camera", () => {
-      if (this.photoMode) return;
-      const isDriving = Boolean(this.getActiveVehicleId());
+      if (this.state !== "running" || this.photoMode) return;
+      const activeId = this.getActiveVehicleId();
+      const isDriving = Boolean(activeId);
       const mode = this.cameraCtrl.cycleCameraMode(isDriving);
+      if (mode === "first_person" && activeId) {
+        const v = this.physics.getVehicleState(activeId);
+        if (v) {
+          const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(v.quaternion);
+          this.cameraCtrl.setOrbitAngles(Math.atan2(fwd.x, fwd.z) + Math.PI, 0.04);
+        }
+      }
       this.pushNotification(
         "system",
         "Camera View",
@@ -475,12 +545,19 @@ export class H12Engine {
       this.emitHudSnapshot();
     });
     this.input.onAction("map", () => {
+      if (this.state !== "running") return;
       this.mapOpen = !this.mapOpen;
       if (this.mapOpen) this.input.exitPointerLock();
       this.emitHudSnapshot();
     });
-    this.input.onAction("photo", () => this.togglePhotoMode());
-    this.input.onAction("recover", () => this.recoverPlayer());
+    this.input.onAction("photo", () => {
+      if (this.state !== "running") return;
+      this.togglePhotoMode();
+    });
+    this.input.onAction("recover", () => {
+      if (this.state !== "running") return;
+      this.recoverPlayer();
+    });
     this.input.onAction("pause", () => {
       if (this.activeDialogue) {
         this.activeDialogue = null;
@@ -701,7 +778,7 @@ export class H12Engine {
     for (const [id, phys] of this.physics.getVehicleStates()) {
       const rig = this.vehicleRigs.get(id);
       if (rig) {
-        syncVehicleRig(rig, phys, atm.streetLightsOn, id === activeVehicleId);
+        syncVehicleRig(rig, phys, atm.streetLightsOn, id === activeVehicleId, dt);
       }
     }
 
@@ -799,6 +876,19 @@ export class H12Engine {
       this.checkLandmarks(focusPos);
     }
 
+    // Compute exact seated rider eye position in world space for first-person view over handlebars/windshield
+    let firstPersonEyePos: THREE.Vector3 | undefined;
+    if (effectiveCamView === "first_person" && activeVeh && activeRig?.seatSocket.ready) {
+      const seatWorld = new THREE.Vector3();
+      activeRig.seatSocket.seatAnchor.updateWorldMatrix(true, false);
+      activeRig.seatSocket.seatAnchor.getWorldPosition(seatWorld);
+      const vehUp = new THREE.Vector3(0, 1, 0).applyQuaternion(activeVeh.quaternion);
+      const vehFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(activeVeh.quaternion);
+      firstPersonEyePos = seatWorld
+        .addScaledVector(vehUp, activeRig.seatSocket.spec.openCabin ? 0.75 : 0.64)
+        .addScaledVector(vehFwd, activeRig.seatSocket.spec.openCabin ? 0.3 : 0.24);
+    }
+
     // Update camera with Rapier obstacle collision avoidance
     this.cameraCtrl.update(
       dt,
@@ -806,7 +896,8 @@ export class H12Engine {
       focusYaw,
       Boolean(activeVehicleId),
       vehSpeedMs,
-      (origin, dir, maxDist) => this.physics.raycastCameraObstacle(origin, dir, maxDist)
+      (origin, dir, maxDist) => this.physics.raycastCameraObstacle(origin, dir, maxDist),
+      firstPersonEyePos
     );
 
     // Update spatial audio layers
@@ -887,6 +978,7 @@ export class H12Engine {
   }
 
   public handleInteract(): void {
+    if (this.state !== "running") return;
     this.audio.unlock();
     if (this.activeDialogue) {
       this.advanceDialogue();
@@ -926,7 +1018,13 @@ export class H12Engine {
     this.emitHudSnapshot();
   }
 
-  private forceRecoverToOnFoot(reason: string, targetX: number, targetZ: number, targetYaw?: number): void {
+  private forceRecoverToOnFoot(
+    reason: string,
+    targetX: number,
+    targetZ: number,
+    targetYaw?: number,
+    overrideGroundY?: number
+  ): void {
     const prevVehId = this.getActiveVehicleId();
     const simSec = this.clock.getSimulationTime();
     if (prevVehId) {
@@ -941,7 +1039,7 @@ export class H12Engine {
       ? req.next.transitionGeneration
       : this.occupancy.getSnapshot().transitionGeneration;
 
-    this.physics.teleportPlayer(targetX, targetZ, targetYaw);
+    this.physics.teleportPlayer(targetX, targetZ, targetYaw, overrideGroundY);
     this.physics.setPlayerDrivingCollisionPolicy("on_foot_default");
 
     if (this.occupancy.getSnapshot().phase === "Recovering") {
@@ -959,6 +1057,7 @@ export class H12Engine {
   }
 
   public handleVehicleToggle(): void {
+    if (this.state !== "running") return;
     this.audio.unlock();
     if (this.photoMode || this.mapOpen || this.activeDialogue) return;
 
@@ -988,15 +1087,24 @@ export class H12Engine {
       }
 
       if (safeExit.ok) {
-        this.physics.teleportPlayer(safeExit.position.x, safeExit.position.z);
+        this.physics.teleportPlayer(
+          safeExit.position.x,
+          safeExit.position.z,
+          undefined,
+          safeExit.position.y
+        );
       }
       this.physics.setPlayerDrivingCollisionPolicy("on_foot_default");
-      this.occupancy.dispatch({
+      const completeExit = this.occupancy.dispatch({
         type: "COMPLETE_EXIT",
         transitionGeneration: exitReq.next.transitionGeneration,
         playerColliderRestored: this.physics.isPlayerColliderEnabled(),
         simTimeSec: simSec,
       });
+      if (!completeExit.accepted) {
+        const [sx, , sz] = this.worldData.spawnPoint;
+        this.forceRecoverToOnFoot("exit_completion_fallback", sx, sz);
+      }
       this.audio.playCue("interact");
       this.emitHudSnapshot();
       return;
@@ -1054,7 +1162,7 @@ export class H12Engine {
           simTimeSec: this.clock.getSimulationTime(),
         });
         this.pushNotification(
-          "vehicle",
+          "system",
           "Could Not Mount Vehicle",
           "Rider model or seat socket was not ready. Try again.",
           "warning",
@@ -1088,7 +1196,7 @@ export class H12Engine {
   }
 
   public triggerArenaStrike(): void {
-    if (this.getActiveVehicleId() || this.photoMode || this.mapOpen || this.activeDialogue) return;
+    if (this.state !== "running" || this.getActiveVehicleId() || this.photoMode || this.mapOpen || this.activeDialogue) return;
     const pos = this.physics.getPlayerPosition();
     if (!isInActionArena(pos.x, pos.z)) {
       return;
@@ -1108,7 +1216,7 @@ export class H12Engine {
   }
 
   public triggerArenaDodge(): void {
-    if (this.getActiveVehicleId() || this.photoMode || this.mapOpen || this.activeDialogue) return;
+    if (this.state !== "running" || this.getActiveVehicleId() || this.photoMode || this.mapOpen || this.activeDialogue) return;
     const pos = this.physics.getPlayerPosition();
     if (!isInActionArena(pos.x, pos.z)) return;
     if (!this.vitals.consumeStamina(16)) return;
@@ -1127,7 +1235,8 @@ export class H12Engine {
       const safe = this.physics.findSafeExitPosition(activeVehId);
       const tx = safe.ok ? safe.position.x : ACTION_ARENA_ENTRY[0];
       const tz = safe.ok ? safe.position.z : ACTION_ARENA_ENTRY[2];
-      this.forceRecoverToOnFoot("start_arena_sparring", tx, tz);
+      const ty = safe.ok ? safe.position.y : undefined;
+      this.forceRecoverToOnFoot("start_arena_sparring", tx, tz, undefined, ty);
     }
     const pos = this.physics.getPlayerPosition();
     const res = this.arenaManager.startSparring(pos.x || refPos.x, pos.z || refPos.z);
@@ -1192,6 +1301,7 @@ export class H12Engine {
   }
 
   public togglePhotoMode(): void {
+    if (this.state !== "running" && !this.photoMode) return;
     this.photoMode = !this.photoMode;
     if (this.photoMode) {
       this.input.exitPointerLock();
@@ -1228,12 +1338,12 @@ export class H12Engine {
   }
 
   public recoverPlayer(): void {
-    const activeVehId = this.getActiveVehicleId();
-    if (activeVehId) {
-      const veh = this.physics.getVehicleState(activeVehId);
+    const occ = this.occupancy.getSnapshot();
+    if (occ.phase === "Seated" && occ.vehicleId) {
+      const veh = this.physics.getVehicleState(occ.vehicleId);
       if (veh) {
         const y = sampleTerrainHeight(veh.position.x, veh.position.z) + 1.25;
-        this.physics.resetVehicleControlState(activeVehId, {
+        this.physics.resetVehicleControlState(occ.vehicleId, {
           x: veh.position.x,
           y,
           z: veh.position.z,
@@ -1417,15 +1527,22 @@ export class H12Engine {
 
   private applySavePayload(payload: SavePayload): void {
     // ST-13 documented restore policy (safe_on_foot_near_vehicle_v2):
-    // Reposition the saved vehicle if present and restore the player safely on foot beside it.
+    // Reposition the saved vehicle if present and restore the player safely on foot beside it,
+    // or fall back to campus spawnPoint if obstructed or vehicle missing (never inside chassis).
     let targetX = payload.player.position[0];
     let targetZ = payload.player.position[2];
+    let targetGroundY: number | undefined;
 
     if (payload.player.inVehicleId) {
       const savedVeh = this.physics.getVehicleState(payload.player.inVehicleId);
+      let placedBesideVehicle = false;
       if (savedVeh && payload.player.savedVehiclePosition) {
         const [vx, , vz] = payload.player.savedVehiclePosition;
-        const groundY = sampleTerrainHeight(vx, vz) + savedVeh.spec.heightM * 0.5 + savedVeh.spec.suspensionRestM + 0.1;
+        const groundY =
+          sampleTerrainHeight(vx, vz) +
+          savedVeh.spec.heightM * 0.5 +
+          savedVeh.spec.suspensionRestM +
+          0.1;
         this.physics.resetVehicleControlState(payload.player.inVehicleId, {
           x: vx,
           y: groundY,
@@ -1436,18 +1553,33 @@ export class H12Engine {
         if (safeBeside.ok) {
           targetX = safeBeside.position.x;
           targetZ = safeBeside.position.z;
+          targetGroundY = safeBeside.position.y;
+          placedBesideVehicle = true;
         }
+      }
+      if (!placedBesideVehicle) {
+        targetX = this.worldData.spawnPoint[0];
+        targetZ = this.worldData.spawnPoint[2];
+        targetGroundY = undefined;
       }
       this.pushNotification(
         "system",
-        "Vehicle Restored Nearby",
-        `Policy ${OCCUPANCY_RESTORE_POLICY}: placed safely on foot beside your parked vehicle.`,
+        placedBesideVehicle ? "Vehicle Restored Nearby" : "Restored at Campus Spawn",
+        placedBesideVehicle
+          ? `Policy ${OCCUPANCY_RESTORE_POLICY}: placed safely on foot beside your parked vehicle.`
+          : `Policy ${OCCUPANCY_RESTORE_POLICY}: saved vehicle area was unavailable, so you were restored safely at campus spawn.`,
         "info",
         4.2
       );
     }
 
-    this.forceRecoverToOnFoot("save_restore", targetX, targetZ, payload.player.yawRad);
+    this.forceRecoverToOnFoot(
+      "save_restore",
+      targetX,
+      targetZ,
+      payload.player.yawRad,
+      targetGroundY
+    );
     this.progression.restoreSnapshot(payload.progression);
     this.avatar.applyOutfit(this.progression.getActiveOutfitId());
     this.missions.restoreSnapshot(payload.missions);
@@ -1572,6 +1704,10 @@ export class H12Engine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.unsubscribeMissions?.();
+    this.unsubscribeMissions = null;
+    this.unsubscribeArena?.();
+    this.unsubscribeArena = null;
     this.unsubscribeOccupancy?.();
     this.unsubscribeOccupancy = null;
     this.unsubscribeFocusLoss?.();

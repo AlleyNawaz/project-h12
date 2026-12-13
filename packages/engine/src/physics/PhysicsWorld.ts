@@ -412,6 +412,52 @@ export class PhysicsWorld {
     return col.handle;
   }
 
+  /**
+   * Registers a solid triangular-prism ramp wedge collider matching ActionArenaSystem's
+   * exact 6-vertex wedge geometry (entry lip y=0.04 at -length/2, launch lip y=heightM at +length/2,
+   * solid vertical skirt down to y=-0.6) so there is zero deck misalignment or hollow underside gap.
+   */
+  public addStaticRampWedge(
+    x: number,
+    groundY: number,
+    z: number,
+    widthM: number,
+    lengthM: number,
+    heightM: number,
+    yawRad: number
+  ): number {
+    const hw = widthM * 0.5;
+    const hl = lengthM * 0.5;
+    const lipY = 0.04;
+    const skirtY = -0.6;
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed()
+        .setTranslation(x, groundY, z)
+        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+    );
+    const verts = new Float32Array([
+      -hw, skirtY, -hl,
+      hw, skirtY, -hl,
+      -hw, lipY, -hl,
+      hw, lipY, -hl,
+      -hw, skirtY, hl,
+      hw, skirtY, hl,
+      -hw, heightM, hl,
+      hw, heightM, hl,
+    ]);
+    const colDesc = (
+      RAPIER.ColliderDesc.convexHull(verts) ??
+      RAPIER.ColliderDesc.cuboid(hw, heightM * 0.5, hl)
+    )
+      .setFriction(0.95)
+      .setRestitution(0.0);
+    const col = this.world.createCollider(colDesc, body);
+    this.staticObstacleTags.set(col.handle, "ramp");
+    this.syncQueryPipeline();
+    return col.handle;
+  }
+
   public resetVehicleControlState(
     vehicleId: string,
     safePos?: { x: number; y: number; z: number; yawRad?: number }
@@ -434,6 +480,7 @@ export class PhysicsWorld {
         );
         v.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
       }
+      this.syncQueryPipeline();
     }
 
     v.body.wakeUp();
@@ -487,7 +534,7 @@ export class PhysicsWorld {
     };
   }
 
-  public teleportPlayer(x: number, z: number, yaw?: number): void {
+  public teleportPlayer(x: number, z: number, yaw?: number, overrideGroundY?: number): void {
     if (this.playerDrivingPolicy !== "recovering_suspended") {
       this.playerDrivingPolicy = "on_foot_default";
       if (!this.playerColliderEnabled) {
@@ -495,7 +542,11 @@ export class PhysicsWorld {
         this.playerColliderEnabled = true;
       }
     }
-    const y = sampleTerrainHeight(x, z) + 1.05;
+    const baseY =
+      overrideGroundY !== undefined && Number.isFinite(overrideGroundY)
+        ? overrideGroundY
+        : sampleTerrainHeight(x, z);
+    const y = baseY + 1.05;
     this.playerBody.setNextKinematicTranslation({ x, y, z });
     this.playerBody.setTranslation({ x, y, z }, true);
     this.playerVelX = 0;
@@ -754,13 +805,18 @@ export class PhysicsWorld {
         let hitNormal: THREE.Vector3 | null = null;
 
         if (up.y > 0.25) {
+          // Lift ray origin +0.15 m along chassis +up so heavy compression on ramps/curbs never starts inside the collider
+          const rayLiftM = 0.15;
+          const rayOriginX = worldOrigin.x + up.x * rayLiftM;
+          const rayOriginY = worldOrigin.y + up.y * rayLiftM;
+          const rayOriginZ = worldOrigin.z + up.z * rayLiftM;
           const ray = new RAPIER.Ray(
-            { x: worldOrigin.x, y: worldOrigin.y, z: worldOrigin.z },
+            { x: rayOriginX, y: rayOriginY, z: rayOriginZ },
             { x: -up.x, y: -up.y, z: -up.z }
           );
           const hit = this.world.castRayAndGetNormal(
             ray,
-            rayMaxLen,
+            rayMaxLen + rayLiftM,
             true,
             RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
             undefined,
@@ -782,7 +838,7 @@ export class PhysicsWorld {
           );
 
           if (hit && hit.timeOfImpact > 1e-4 && hit.normal.y >= 0.45) {
-            hitDist = hit.timeOfImpact;
+            hitDist = Math.max(0.01, hit.timeOfImpact - rayLiftM);
             hitNormal = new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z).normalize();
           } else {
             // Analytical terrain fallback ONLY when outside heightfield bounds or if ray missed below tolerance (`PH-05`)

@@ -50,8 +50,18 @@ async function main() {
     });
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    // 1. Launch /play and wait for full GLB/PBR/HDRI/Physics readiness
+    // 0. Production hygiene check: plain /play without ?h12qa=1 must NOT expose QA mutators
     await page.goto(`${BASE_URL}/play`, { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "New Exploration" }).click();
+    await page.getByText("KM/H").waitFor({ state: "visible", timeout: 30000 });
+    const prodMutatorsExposed = await page.evaluate(() => {
+      const d = window.__H12_DIAGNOSTICS__;
+      return Boolean(d && (d.teleportPlayerForQa || d.swapRiderModelForQa || d.setCameraOrbit));
+    });
+    assert(!prodMutatorsExposed, "Production /play without ?h12qa=1 must NOT expose QA mutators!");
+
+    // 1. Launch /play?h12qa=1 on localhost and wait for full GLB/PBR/HDRI/Physics readiness
+    await page.goto(`${BASE_URL}/play?h12qa=1`, { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "New Exploration" }).click();
     await page.getByText("KM/H").waitFor({ state: "visible", timeout: 30000 });
     await page.waitForFunction(
@@ -75,13 +85,15 @@ async function main() {
     });
     await page.waitForTimeout(400);
 
-    // 2. A07: Mount Margalla Touring Motorcycle + rapid F spam check
+    // 2. A07: Real rapid F hold/spam check + legal mount onto Margalla Touring Motorcycle
     const beforeMountOcc = await page.evaluate(() => window.__H12_DIAGNOSTICS__.getOccupancy());
     assert(beforeMountOcc.phase === "OnFoot", `Expected OnFoot before mount, got ${beforeMountOcc.phase}`);
 
-    // Press F once to board cleanly
-    await page.keyboard.press("KeyF");
-    await page.waitForTimeout(450);
+    // Hold F down for 650ms (triggers keydown repeats; must emit ONE mount only!)
+    await page.keyboard.down("KeyF");
+    await page.waitForTimeout(650);
+    await page.keyboard.up("KeyF");
+    await page.waitForTimeout(250);
 
     const seatedOcc = await page.evaluate(() => window.__H12_DIAGNOSTICS__.getOccupancy());
     const seatedDiag = await page.evaluate(() => window.__H12_DIAGNOSTICS__.getRiderDiagnostics());
@@ -112,35 +124,37 @@ async function main() {
     );
     results.seatedIdle = { seatedOcc, seatedDiag };
 
-    // 3. A03 / A16: Capture Rear, Side, Front, First-Person, and Photo views of visible seated rider
-    const bikeYaw = await page.evaluate(() => {
-      const snap = window.__H12_DIAGNOSTICS__.getHudSnapshot();
-      return snap.playerYaw;
-    });
+    // 3. A03 / A16: Capture true vehicle-aligned Rear, Side, Front, First-Person, and Photo views
+    const bikeFwdYaw = await page.evaluate(() => window.__H12_DIAGNOSTICS__.getVehicleYaw("h12-scooter"));
+    assert(typeof bikeFwdYaw === "number" && Number.isFinite(bikeFwdYaw), "getVehicleYaw must return finite yaw");
 
-    // Rear chase view
-    await page.evaluate((yaw) => window.__H12_DIAGNOSTICS__.setCameraOrbit(yaw, 0.22), bikeYaw);
-    await page.waitForTimeout(450);
+    // True rear chase view (camera behind bike: yaw = bikeFwdYaw + PI)
+    await page.evaluate((yaw) => window.__H12_DIAGNOSTICS__.setCameraOrbit(yaw + Math.PI, 0.22), bikeFwdYaw);
+    await page.waitForTimeout(550);
     await page.screenshot({ path: path.join(OUT_DIR, "p0-moto-rear.png") });
 
-    // Side profile view (90 deg left of bike)
-    await page.evaluate((yaw) => window.__H12_DIAGNOSTICS__.setCameraOrbit(yaw + Math.PI * 0.5, 0.14), bikeYaw);
+    // True left side profile view (camera perpendicular left of bike)
+    await page.evaluate((yaw) => window.__H12_DIAGNOSTICS__.setCameraOrbit(yaw + Math.PI * 0.5, 0.14), bikeFwdYaw);
     await page.waitForTimeout(550);
     await page.screenshot({ path: path.join(OUT_DIR, "p0-moto-side.png") });
 
-    // Front 3/4 view (looking back at rider face/hands/windshield)
-    await page.evaluate((yaw) => window.__H12_DIAGNOSTICS__.setCameraOrbit(yaw + Math.PI * 0.85, 0.18), bikeYaw);
+    // True front 3/4 view (camera ahead of bike looking back at rider face/hands/windshield)
+    await page.evaluate((yaw) => window.__H12_DIAGNOSTICS__.setCameraOrbit(yaw + 0.28, 0.16), bikeFwdYaw);
     await page.waitForTimeout(550);
     await page.screenshot({ path: path.join(OUT_DIR, "p0-moto-front.png") });
 
-    // First-person view (V) -> verify head culled while hands remain visible on open motorcycle, then back to 3rd person
+    // First-person view (V) -> aligns forward at rider eye height over handlebars/windshield, head culled
     await page.keyboard.press("KeyV");
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(450);
     await page.screenshot({ path: path.join(OUT_DIR, "p0-moto-first-person.png") });
     await page.keyboard.press("KeyV");
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(450);
     const restored3pDiag = await page.evaluate(() => window.__H12_DIAGNOSTICS__.getRiderDiagnostics());
     assert(restored3pDiag.visibleAncestry && restored3pDiag.visibleMeshCount > 0, "Rider must remain visible after 1st->3rd toggle");
+
+    // Restore rear chase camera before driving
+    await page.evaluate((yaw) => window.__H12_DIAGNOSTICS__.setCameraOrbit(yaw + Math.PI, 0.22), bikeFwdYaw);
+    await page.waitForTimeout(350);
 
     // Photo Mode (P) -> verify seated rider stays visible in photo orbit view
     await page.keyboard.press("KeyP");

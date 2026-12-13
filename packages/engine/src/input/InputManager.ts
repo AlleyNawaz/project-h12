@@ -452,6 +452,10 @@ export class InputManager {
 
     if (e.button === 0) {
       this.dragging = true;
+      if (this.awaitingFreshInput) {
+        this.awaitingFreshInput = false;
+        this.bumpRevision();
+      }
       if (this.pointerLocked) {
         this.emitAction("strike");
       }
@@ -475,6 +479,10 @@ export class InputManager {
       this.canvas && typeof document !== "undefined" && document.pointerLockElement === this.canvas
     );
     if (this.pointerLocked) {
+      if (this.awaitingFreshInput) {
+        this.awaitingFreshInput = false;
+        this.bumpRevision();
+      }
       const activeEl =
         typeof document !== "undefined" ? ((document.activeElement as Element | null) ?? null) : null;
       const activeButton = this.getFocusedButton(activeEl);

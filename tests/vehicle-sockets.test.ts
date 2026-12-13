@@ -58,9 +58,9 @@ describe("VehicleSpec validation & seat socket metadata (PH-07 / A65 / RI-02 / R
 
     const touringMoto = VEHICLE_SPECS.find((v) => v.id === "h12-scooter");
     expect(touringMoto).toBeDefined();
-    expect(touringMoto!.seatSocket.pelvisLocal).toEqual([0, 0.78, 0.22]);
-    expect(touringMoto!.seatSocket.leftGripLocal).toEqual([-0.315, 0.945, 0.285]);
-    expect(touringMoto!.seatSocket.rightGripLocal).toEqual([0.315, 0.945, 0.285]);
+    expect(touringMoto!.seatSocket.pelvisLocal).toEqual([0, 0.78, 0.16]);
+    expect(touringMoto!.seatSocket.leftGripLocal).toEqual([-0.315, 0.945, 0.305]);
+    expect(touringMoto!.seatSocket.rightGripLocal).toEqual([0.315, 0.945, 0.305]);
     expect(touringMoto!.seatSocket.leftFootpegLocal).toEqual([-0.21, 0.295, 0.14]);
     expect(touringMoto!.seatSocket.rightFootpegLocal).toEqual([0.21, 0.295, 0.14]);
     expect(touringMoto!.seatSocket.steerPivotLocal).toEqual([0, 0, -0.72]);

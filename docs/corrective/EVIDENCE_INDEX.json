@@ -47,7 +47,7 @@
       "remoteRef": "origin/fix/h12-f02-visible-rider",
       "command": "pnpm test tests/rider-contract.test.ts",
       "exitCode": 0,
-      "summary": "8/8 real-GLB seated rider IK & swap-resilience tests passed across 5 adult rigs (saddle 0.000-0.048m, wrist 0.000-0.016m, foot 0.000m)."
+      "summary": "8/8 real-GLB seated rider IK & swap-resilience tests passed across 5 adult rigs."
     },
     {
       "featureId": "H12-F03,H12-F04",
@@ -67,7 +67,7 @@
       "remoteRef": "origin/fix/h12-f05-input-focus",
       "command": "pnpm test tests/input-focus.test.ts",
       "exitCode": 0,
-      "summary": "8/8 input focus-loss clearing, edge-triggered repeat blocking, and leak-free cleanup tests passed."
+      "summary": "9/9 input focus-loss clearing, post-blur pointer-lock recovery, edge-triggered repeat blocking, and leak-free cleanup tests passed."
     },
     {
       "featureId": "H12-F06-SAVE",
@@ -83,7 +83,7 @@
       "featureId": "H12-F08-GATE-A",
       "caseId": "A03,A06,A07,A08,A09,A10,A16,A18,A21,A23,A60,A63",
       "status": "PASS",
-      "testedSha": "feat/h12-corrective-p0-gate-a (pre-commit verified)",
+      "testedSha": "feat/h12-corrective-p0-gate-a (post-review-fixes)",
       "command": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:gis && pnpm build && node tests/e2e/verify-motorcycle-p0.mjs && node tests/e2e/verify-rebuild.mjs",
       "exitCode": 0,
       "artifacts": [
@@ -98,7 +98,7 @@
         ".qa-artifacts/p0-motorcycle-qa-report.json",
         ".qa-artifacts/rebuild-qa-report.json"
       ],
-      "summary": "76/76 Vitest, 4/4 GIS, 5/5 typecheck, 0 lint warnings, Next.js build, and both real-browser WebGPU QA suites PASS (77-91 FPS WebGPU, 0 console/HTTP/page errors, visible seated rider on both motorcycles, 68.83m driving, 92.4 km/h peak, Guard 0, Freeze none)."
+      "summary": "77/77 Vitest, 4/4 GIS, 5/5 typecheck, 0 lint warnings, Next.js build (11/11 routes), and both real-browser WebGPU QA suites PASS (79-90 FPS WebGPU, 0 console/HTTP/page errors, production QA-mutator gating verified, held-F repeat suppression verified, visible seated rider on both motorcycles with 0.000m saddle/wrist/foot IK error, unobstructed rear/side/front/1st-person/photo shots, 65.91m driving, 92.4 km/h peak, Guard 0, Freeze none)."
     },
     {
       "featureId": "H12-F08-SOAK",

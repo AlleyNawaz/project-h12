@@ -85,7 +85,8 @@ export class CameraController {
     targetYaw: number,
     isDriving: boolean,
     vehicleSpeedMs: number,
-    raycastObstacle: RaycastDistanceFn
+    raycastObstacle: RaycastDistanceFn,
+    firstPersonEyePos?: THREE.Vector3
   ): void {
     const effectiveMode: CameraMode =
       this.mode === "photo_orbit"
@@ -105,15 +106,20 @@ export class CameraController {
       this.yaw += diff * Math.min(1, dt * 2.4);
     }
 
-    const pivot = targetPos.clone();
-    pivot.y +=
-      effectiveMode === "first_person"
-        ? isDriving
-          ? 1.25
-          : 1.62
-        : effectiveMode === "vehicle_chase"
-          ? 1.55
-          : 1.55;
+    const pivot =
+      effectiveMode === "first_person" && firstPersonEyePos
+        ? firstPersonEyePos.clone()
+        : targetPos.clone();
+    if (!(effectiveMode === "first_person" && firstPersonEyePos)) {
+      pivot.y +=
+        effectiveMode === "first_person"
+          ? isDriving
+            ? 0.62
+            : 1.62
+          : effectiveMode === "vehicle_chase"
+            ? 1.55
+            : 1.55;
+    }
 
     const desiredPos = new THREE.Vector3();
     const desiredLook = pivot.clone();

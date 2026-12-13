@@ -1585,7 +1585,8 @@ export function syncVehicleRig(
   rig: VehicleVisualRig,
   phys: VehiclePhysicsState,
   lightsOn: boolean,
-  isDriven: boolean
+  isDriven: boolean,
+  dt = 1 / 60
 ): void {
   rig.group.position.copy(phys.position);
   rig.group.quaternion.copy(phys.quaternion);
@@ -1638,7 +1639,9 @@ export function syncVehicleRig(
     } else if (absSpeed < 0.25) {
       targetLean = 0.075;
     }
-    meta.currentLeanRad += (targetLean - meta.currentLeanRad) * 0.16;
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 1 / 60;
+    const leanAlpha = 1 - Math.exp(-10.5 * safeDt);
+    meta.currentLeanRad += (targetLean - meta.currentLeanRad) * leanAlpha;
     if (Math.abs(targetLean) < 1e-4 && Math.abs(meta.currentLeanRad) < 1e-4) {
       meta.currentLeanRad = 0;
     }

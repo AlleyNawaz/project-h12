@@ -961,7 +961,12 @@ export class RiggedCharacter {
       this.root.remove(this.modelWrapper);
       this.modelWrapper = null;
     }
-    // Dispose ONLY per-instance cloned materials; geometries & textures remain owned by the shared template cache
+    // Dispose per-instance SkinnedMesh GPU boneTextures and cloned materials; shared geometries/textures remain cached
+    for (const mesh of this.allMeshes) {
+      if (mesh instanceof THREE.SkinnedMesh) {
+        mesh.skeleton?.dispose();
+      }
+    }
     for (const mat of this.instanceMaterials) {
       mat.dispose();
     }

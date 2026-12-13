@@ -589,4 +589,29 @@ describe("InputManager focus recovery, edge-triggered actions, and listener life
 
     input.dispose();
   });
+
+  it("resumes pointer-locked mouse look immediately after blur and re-lock without requiring a keypress (ST-08)", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    // Trigger focus loss while pointer-locked
+    mockDocument.pointerLockElement = mockCanvas;
+    mockDocument.dispatch("pointerlockchange");
+    mockWindow.dispatch("blur");
+    expect(input.isAwaitingFreshInput()).toBe(true);
+
+    // Re-acquire pointer lock by clicking canvas without pressing any keyboard key
+    mockDocument.pointerLockElement = mockCanvas;
+    mockDocument.dispatch("pointerlockchange");
+    expect(input.isAwaitingFreshInput()).toBe(false);
+
+    mockWindow.dispatch("mousemove", { movementX: 25, movementY: -10 });
+    const state = input.sampleAndConsumeLook();
+    expect(state.lookDeltaX).toBeGreaterThan(0);
+    expect(state.lookDeltaY).toBeLessThan(0);
+    // Held keys remain cleanly cleared until fresh keydown
+    expect(state.moveForward).toBe(0);
+
+    input.dispose();
+  });
 });

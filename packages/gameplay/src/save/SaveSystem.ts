@@ -440,6 +440,7 @@ export function migrateSavePayload(raw: unknown): SaveMigrationResult {
     ...data,
     player: {
       ...data.player,
+      inVehicleId: hasVehicle ? data.player.inVehicleId : null,
       seatId: normalizedSeatId,
       occupancyRestorePolicy: data.player.occupancyRestorePolicy ?? OCCUPANCY_RESTORE_POLICY,
     },

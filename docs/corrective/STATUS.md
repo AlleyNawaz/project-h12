@@ -8,7 +8,7 @@
 - **Delegation Capabilities:** T3 Code MCP `delegate_task` (`isolation: "worktree"`, `appOwnedSubagents: true`), provider `antigravity` (`gemini-4-neon`, `thought_level: xhigh`).
 
 ## Release Gate Status
-- **Gate A (P0 Motorcycle Repair & Visible Seated Rider):** `PENDING_INDEPENDENT_REVIEW` — All 6 Wave 1 branches `PUSH_VERIFIED`, integrated cleanly with 0 conflicts, `76/76` Vitest + `4/4` GIS + `5/5` typecheck + `0` lint + Next.js build + `verify-motorcycle-p0.mjs` PASS + `verify-rebuild.mjs` PASS (`77–91 FPS` WebGPU, `0` console/HTTP/page errors). Remaining honest scope note: seated animation uses labeled `provisional_procedural_ik` (subject to P1/P2 realistic character/clip review) and full 10-min/30-min wall-clock soak (`A24`) is `NOT_RUN` yet.
+- **Gate A (P0 Motorcycle Repair & Visible Seated Rider):** `READY_FOR_MERGE_RECHECK` — All 6 Wave 1 branches `PUSH_VERIFIED`, integrated cleanly with 0 conflicts, independent reviewer #1 (`APPROVE_AFTER_FIXES`) completed, and all 6 High/Blocker + 4 Medium + 2 Low findings fixed and re-verified: `77/77` Vitest + `4/4` GIS + `5/5` typecheck + `0` lint + Next.js build (`11/11` routes) + `verify-motorcycle-p0.mjs` PASS (`Sad 0.000m`, `Wr 0.000m`, `Ft 0.000m`, `65.91 m`, `92.4 km/h`, `Guard 0`, `Freeze none`) + `verify-rebuild.mjs` PASS (`79–90 FPS` WebGPU, `0` console/HTTP/page errors). Remaining honest disclosures: seated rider animation uses labeled `provisional_procedural_ik` (subject to P1/P2 realistic character/clip review) and full 10-min/30-min wall-clock soak (`A24`) is `NOT_RUN`.
 - **Gate B (P1 Believable Playable Slice & Realistic Adult Students):** `READY_AFTER_GATE_A_MERGE`
 - **Gate C (P2 Complete Original Game Loop & 6 Mission Briefs):** `SPECIFIED`
 - **Gate D (P3 Device Performance, Memory & Release Candidate):** `SPECIFIED`
@@ -22,5 +22,5 @@
 | `physics-worker` | `H12-F03`, `H12-F04` | `fix/h12-f03-f04-motorcycle-physics` | `worktree` | `packages/engine/src/physics/PhysicsWorld.ts`, `packages/engine/src/physics/VehicleTelemetry.ts`, `tests/physics-regression.test.ts`, `tests/motorcycle.test.ts` | `PUSH_VERIFIED (c842357)` |
 | `input-focus-worker` | `H12-F05` (input) | `fix/h12-f05-input-focus` | `worktree` | `packages/engine/src/input/InputManager.ts`, `tests/input-focus.test.ts` | `PUSH_VERIFIED (81225f2)` |
 | `save-migration-worker` | `H12-F06` (save) | `fix/h12-f06-save-migration` | `worktree` | `packages/gameplay/src/save/SaveSystem.ts`, `tests/save-migration.test.ts` | `PUSH_VERIFIED (84a6fb1)` |
-| `lead` | `H12-F05`, `H12-F06`, `H12-F08` | `feat/h12-corrective-p0-gate-a` | parent | `H12Engine.ts`, `CameraController.ts`, `GameHud.tsx`, `PlayExperience.tsx`, barrels, E2E, `docs/corrective/**` | `LOCALLY_VERIFIED` |
-| `gate-a-reviewer` | Independent Review | `feat/h12-corrective-p0-gate-a` | read-only review | none (audit diff & evidence) | `PENDING_LAUNCH` |
+| `lead` | `H12-F05`, `H12-F06`, `H12-F08` | `feat/h12-corrective-p0-gate-a` | parent | `H12Engine.ts`, `CameraController.ts`, `GameHud.tsx`, `PlayExperience.tsx`, barrels, E2E, `docs/corrective/**` | `PUSH_VERIFIED (pending re-check)` |
+| `gate-a-reviewer` | Independent Review #1 | `feat/h12-corrective-p0-gate-a` | read-only review | none (audit diff & evidence) | `COMPLETED (APPROVE_AFTER_FIXES; all 12 items fixed)` |
