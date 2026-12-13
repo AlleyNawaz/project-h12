@@ -21,5 +21,5 @@
 | `w2-traffic-sim` | `H12-F16` | `feat/h12-w2-traffic-sim` | `410522b38ddf674c73499a0895449ea19666a83d` | `PUSH_VERIFIED` |
 | `w2-wardrobe-poses` | `H12-F09`, `H12-F10`, `H12-F14` | `feat/h12-w2-wardrobe-poses` | `7b77bd46ba5a449697e8386b71a0c2e34bb135de` | `PUSH_VERIFIED` |
 | `w2-audio-ui-ux` | `H12-F21`, `H12-F22` | `feat/h12-w2-audio-ui-ux` | `bd2422aa0aa7e942cb3d93813c5b04fd8a001b67` | `PUSH_VERIFIED` |
-| `lead` | `H12-F13`, `H12-F20`, Integration | `feat/h12-corrective-p1-p2` | pending push | `LOCALLY_VERIFIED` |
-| `wave2-reviewer` | Independent Review | `feat/h12-corrective-p1-p2` | read-only review | `PENDING_LAUNCH` |
+| `lead` | `H12-F13`, `H12-F20`, Integration | `feat/h12-corrective-p1-p2` | `d5dc86117dff7c62845eac61b74d74f6889192f9` | `PUSH_VERIFIED` |
+| `wave2-reviewer` | Independent Review #1 & Re-Check #2 | `feat/h12-corrective-p1-p2` | read-only review | `RECHECK_LAUNCHING` |

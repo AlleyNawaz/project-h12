@@ -84,7 +84,8 @@
       "featureId": "WAVE-2-INTEGRATION-QA",
       "caseId": "AR-01,AR-11,AR-14,NP-11,NP-13,WO-04,WO-05,UX-04,UX-08",
       "status": "PASS",
-      "testedSha": "feat/h12-corrective-p1-p2 (pre-push verified)",
+      "testedSha": "d5dc86117dff7c62845eac61b74d74f6889192f9",
+      "remoteRef": "origin/feat/h12-corrective-p1-p2",
       "command": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:gis && pnpm build && node tests/e2e/verify-p1-p2-overhaul.mjs && node tests/e2e/verify-motorcycle-p0.mjs && node tests/e2e/verify-rebuild.mjs",
       "exitCode": 0,
       "artifacts": [
