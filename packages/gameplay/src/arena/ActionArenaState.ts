@@ -5,20 +5,64 @@ export interface ArenaBounds {
   readonly maxZ: number;
 }
 
+export interface ArenaStuntRampSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly x: number;
+  readonly z: number;
+  readonly yawRad: number;
+  readonly widthM: number;
+  readonly lengthM: number;
+  readonly heightM: number;
+}
+
 /**
- * Spatially isolated fictional off-campus district: South Ring Quarry Arena.
+ * Sector H-12 peaceful campus coordinate bounds (`X: [-520..520], Z: [-520..520]`).
+ * The disconnected fictional arcade district must never intersect these bounds.
+ */
+export const CAMPUS_SAFE_BOUNDS: ArenaBounds = {
+  minX: -520,
+  maxX: 520,
+  minZ: -520,
+  maxZ: 520,
+};
+
+export const ACTION_ARENA_NAME = "Margalla Proving Grounds - Fictional Arcade District";
+
+/**
+ * Disconnected fictional arcade district: Margalla Proving Grounds.
+ * Placed at completely disconnected scene coordinates centered at [4950, 4950]
+ * (> 4,400 m away from every H-12 campus coordinate in [-520..520]) with zero
+ * shared geographic coordinates or road routes with campus.
  * All non-lethal arcade sparring, stunt jumps, and pursuit challenges execute
  * strictly inside these bounds so the H-12 campus core remains 100% peaceful.
  */
 export const ACTION_ARENA_BOUNDS: ArenaBounds = {
-  minX: -390,
-  maxX: -250,
-  minZ: 350,
-  maxZ: 470,
+  minX: 4860,
+  maxX: 5040,
+  minZ: 4860,
+  maxZ: 5040,
 };
 
-export const ACTION_ARENA_ENTRY: [number, number, number] = [-318, 0, 358];
-export const ACTION_ARENA_CENTER: [number, number, number] = [-320, 0, 412];
+/** 3D [x, y, z] entry spawn inside the disconnected Margalla Proving Grounds. */
+export const ACTION_ARENA_ENTRY: readonly [number, number, number] = [4950, 0, 4888] as const;
+/** 2D [x, z] entry coordinate inside the disconnected Margalla Proving Grounds. */
+export const ACTION_ARENA_ENTRY_2D: readonly [number, number] = [4950, 4888] as const;
+/** 3D [x, y, z] geometric center of the disconnected Margalla Proving Grounds. */
+export const ACTION_ARENA_CENTER: readonly [number, number, number] = [4950, 0, 4950] as const;
+/** 2D [x, z] padded sparring ring center inside the disconnected arcade district. */
+export const ACTION_ARENA_SPARRING_CENTER: readonly [number, number] = [4950, 4945] as const;
+/** 3D [x, y, z] padded sparring ring center inside the disconnected arcade district. */
+export const ACTION_ARENA_SPARRING_CENTER_3D: readonly [number, number, number] = [
+  4950, 0, 4945,
+] as const;
+
+/** Safe peaceful H-12 campus return point [x, z] used when exiting the disconnected arcade. */
+export const CAMPUS_RETURN_POINT: readonly [number, number] = [224.43, 311.2] as const;
+/** Safe peaceful H-12 campus return position [x, y, z]. */
+export const CAMPUS_RETURN_POSITION: readonly [number, number, number] = [
+  224.43, 0, 311.2,
+] as const;
 
 export type ZoneKind = "campus_peaceful" | "fictional_action_arena";
 export type ArenaMode = "free" | "sparring" | "pursuit";
@@ -54,6 +98,7 @@ export interface PursuitCheckpoint {
 
 export interface ArenaSnapshot {
   inArena: boolean;
+  zoneKind: ZoneKind;
   mode: ArenaMode;
   score: number;
   combo: number;
@@ -119,26 +164,73 @@ export interface ArenaTickResult {
   events: ArenaEvent[];
 }
 
+export interface ArenaExitResult {
+  returnPoint: readonly [number, number];
+  zoneKind: "campus_peaceful";
+  wasInArena: boolean;
+  cancelledMode: ArenaMode;
+  snapshot: ArenaSnapshot;
+  events: ArenaEvent[];
+}
+
 export const MELEE_STRIKE_RANGE_M = 2.6;
 export const MELEE_STRIKE_DAMAGE = 30;
 export const MELEE_STRIKE_COOLDOWN_SEC = 0.32;
 export const RIVAL_ATTACK_RANGE_M = 2.45;
 export const RIVAL_ATTACK_DAMAGE = 12;
-export const PURSUIT_CIRCUIT_NAME = "South Ring Stunt & Pursuit";
+export const PURSUIT_CIRCUIT_NAME = "Margalla Proving Grounds Stunt & Pursuit";
 export const PURSUIT_DURATION_SEC = 75;
 export const PURSUIT_COMPLETION_CREDITS = 300;
 export const WAVE_CLEAR_BASE_CREDITS = 150;
 export const WAVE_CLEAR_STEP_CREDITS = 50;
 
 /**
- * 5-checkpoint stunt & pursuit circuit located strictly inside [-385..-255, 355..465].
+ * 5-checkpoint stunt & pursuit circuit located strictly inside [4875..5025, 4875..5025]
+ * within the disconnected Margalla Proving Grounds arcade district.
  */
 export const PURSUIT_CHECKPOINTS: readonly PursuitCheckpoint[] = [
-  { id: "cp_north_gate", label: "North Quarry Gate", x: -320, z: 365, radiusM: 10 },
-  { id: "cp_east_ramp", label: "East Stunt Ramp", x: -268, z: 392, radiusM: 10 },
-  { id: "cp_south_hairpin", label: "South Rim Hairpin", x: -275, z: 452, radiusM: 10 },
-  { id: "cp_west_chicane", label: "West Quarry Chicane", x: -372, z: 448, radiusM: 10 },
-  { id: "cp_apex_arch", label: "Apex Finish Arch", x: -368, z: 382, radiusM: 10 },
+  { id: "cp_north_gate", label: "North Proving Gate", x: 4950, z: 4894, radiusM: 10 },
+  { id: "cp_east_ramp", label: "East Stunt Ramp", x: 5006, z: 4928, radiusM: 10 },
+  { id: "cp_south_hairpin", label: "South Rim Hairpin", x: 4998, z: 5002, radiusM: 10 },
+  { id: "cp_west_chicane", label: "West Proving Chicane", x: 4894, z: 4998, radiusM: 10 },
+  { id: "cp_apex_arch", label: "Apex Finish Arch", x: 4898, z: 4915, radiusM: 10 },
+];
+
+/**
+ * Relocated stunt ramp layout located strictly inside [4875..5025, 4875..5025]
+ * for the disconnected Margalla Proving Grounds circuit.
+ */
+export const ACTION_ARENA_STUNT_RAMPS: readonly ArenaStuntRampSpec[] = [
+  {
+    id: "ramp_east_launch",
+    label: "East Proving Launch",
+    x: 5006,
+    z: 4948,
+    yawRad: 0,
+    widthM: 7.5,
+    lengthM: 14.0,
+    heightM: 2.35,
+  },
+  {
+    id: "ramp_south_straight",
+    label: "South Rim Table-Launch",
+    x: 4948,
+    z: 5006,
+    yawRad: -Math.PI * 0.5,
+    widthM: 7.5,
+    lengthM: 14.0,
+    heightM: 2.25,
+  },
+  {
+    id: "ramp_west_circuit",
+    label: "West Apex Kicker",
+    x: 4896,
+    z: 4952,
+    yawRad: Math.PI,
+    widthM: 7.5,
+    lengthM: 14.0,
+    heightM: 2.35,
+  },
 ];
 
 interface RivalTemplate {
@@ -229,18 +321,35 @@ export function isInActionArena(x: number, z: number): boolean {
   );
 }
 
+export function isInsideActionArena(x: number, z: number): boolean {
+  return isInActionArena(x, z);
+}
+
+export function isPositionInDisconnectedArcade(x: number, z: number): boolean {
+  return isInActionArena(x, z);
+}
+
+export function isBoundsDisjointFromCampus(bounds: ArenaBounds = ACTION_ARENA_BOUNDS): boolean {
+  const xDisjoint =
+    bounds.maxX < CAMPUS_SAFE_BOUNDS.minX || bounds.minX > CAMPUS_SAFE_BOUNDS.maxX;
+  const zDisjoint =
+    bounds.maxZ < CAMPUS_SAFE_BOUNDS.minZ || bounds.minZ > CAMPUS_SAFE_BOUNDS.maxZ;
+  return xDisjoint || zDisjoint;
+}
+
 export function getZoneKind(x: number, z: number): ZoneKind {
   return isInActionArena(x, z) ? "fictional_action_arena" : "campus_peaceful";
 }
 
 /**
- * Deterministic state manager for the isolated fictional South Ring Quarry Arena.
- * Enforces peaceful campus isolation by strictly rejecting sparring, strikes,
- * and pursuit events whenever the player is outside ACTION_ARENA_BOUNDS.
+ * Deterministic state manager for the disconnected fictional Margalla Proving Grounds
+ * arcade district. Enforces strict scene isolation (M34-T01, M34-T04): combat state
+ * cannot activate outside ACTION_ARENA_BOUNDS, and exiting to campus or moving outside
+ * bounds immediately terminates active sparring/pursuit and clears all combat state.
  */
 export class ActionArenaManager {
-  private lastPlayerX = 224;
-  private lastPlayerZ = 311;
+  private lastPlayerX: number = CAMPUS_RETURN_POINT[0];
+  private lastPlayerZ: number = CAMPUS_RETURN_POINT[1];
   private inArena = false;
   private mode: ArenaMode = "free";
   private score = 0;
@@ -276,6 +385,21 @@ export class ActionArenaManager {
     return PURSUIT_CHECKPOINTS;
   }
 
+  public getStuntRamps(): readonly ArenaStuntRampSpec[] {
+    return ACTION_ARENA_STUNT_RAMPS;
+  }
+
+  private clearCombatState(): void {
+    this.mode = "free";
+    this.rivals = [];
+    this.combo = 0;
+    this.comboDecayTimer = 0;
+    this.meleeCooldownSec = 0;
+    this.pursuitHeat = 0;
+    this.pursuitTimerSec = 0;
+    this.pursuitCheckpointsCleared = 0;
+  }
+
   private updatePosition(playerX?: number, playerZ?: number): boolean {
     if (playerX !== undefined || playerZ !== undefined) {
       if (
@@ -301,6 +425,7 @@ export class ActionArenaManager {
   public startSparring(playerX?: number, playerZ?: number): ArenaActionResult {
     const inside = this.updatePosition(playerX, playerZ);
     if (!inside) {
+      this.clearCombatState();
       return { ok: false, reason: "campus_peaceful_zone" };
     }
 
@@ -344,7 +469,7 @@ export class ActionArenaManager {
 
     this.emit({
       type: "sparring_started",
-      message: `South Ring Quarry Sparring Wave ${nextWave} started against Apex Crew.`,
+      message: `Margalla Proving Grounds Sparring Wave ${nextWave} started against Apex Crew.`,
       wave: nextWave,
     });
 
@@ -362,6 +487,7 @@ export class ActionArenaManager {
   ): MeleeStrikeResult {
     const inside = this.updatePosition(playerX, playerZ);
     if (!inside) {
+      this.clearCombatState();
       return {
         ok: false,
         hit: false,
@@ -371,7 +497,7 @@ export class ActionArenaManager {
         waveCleared: false,
         rewardCredits: 0,
         scoreAwarded: 0,
-        combo: this.combo,
+        combo: 0,
       };
     }
 
@@ -529,12 +655,13 @@ export class ActionArenaManager {
   }
 
   /**
-   * Starts the fictional "South Ring Stunt & Pursuit" 5-checkpoint driving circuit.
+   * Starts the fictional "Margalla Proving Grounds Stunt & Pursuit" 5-checkpoint driving circuit.
    * Strictly blocked outside ACTION_ARENA_BOUNDS.
    */
   public startPursuit(playerX?: number, playerZ?: number): ArenaActionResult {
     const inside = this.updatePosition(playerX, playerZ);
     if (!inside) {
+      this.clearCombatState();
       return { ok: false, reason: "campus_peaceful_zone" };
     }
 
@@ -548,7 +675,7 @@ export class ActionArenaManager {
 
     this.emit({
       type: "pursuit_started",
-      message: `${PURSUIT_CIRCUIT_NAME} active — clear all ${PURSUIT_CHECKPOINTS.length} quarry checkpoints!`,
+      message: `${PURSUIT_CIRCUIT_NAME} active: clear all ${PURSUIT_CHECKPOINTS.length} proving-ground checkpoints!`,
       heat: this.pursuitHeat,
     });
 
@@ -565,6 +692,7 @@ export class ActionArenaManager {
     this.meleeCooldownSec = 0;
     this.pursuitHeat = 0;
     this.pursuitTimerSec = 0;
+    this.pursuitCheckpointsCleared = 0;
     for (const rival of this.rivals) {
       if (!rival.knockedOut) {
         rival.state = "idle";
@@ -573,11 +701,57 @@ export class ActionArenaManager {
   }
 
   /**
+   * Immediately exits the disconnected fictional arcade district back to the
+   * peaceful H-12 campus return point, terminating any active sparring or pursuit
+   * match and clearing all combat state (M34-T04).
+   */
+  public exitArcadeToCampus(): ArenaExitResult {
+    const events: ArenaEvent[] = [];
+    const wasInArena = this.inArena;
+    const cancelledMode = this.mode;
+
+    this.lastPlayerX = CAMPUS_RETURN_POINT[0];
+    this.lastPlayerZ = CAMPUS_RETURN_POINT[1];
+    this.inArena = false;
+
+    if (cancelledMode === "pursuit") {
+      this.emit(
+        {
+          type: "pursuit_failed",
+          message: `${PURSUIT_CIRCUIT_NAME} cancelled upon returning to peaceful campus.`,
+        },
+        events
+      );
+    }
+
+    this.clearCombatState();
+
+    if (wasInArena || cancelledMode !== "free") {
+      this.emit(
+        {
+          type: "exited_arena",
+          message: "Returned to peaceful Sector H-12 campus core.",
+        },
+        events
+      );
+    }
+
+    return {
+      returnPoint: CAMPUS_RETURN_POINT,
+      zoneKind: "campus_peaceful",
+      wasInArena,
+      cancelledMode,
+      snapshot: this.getSnapshot(),
+      events,
+    };
+  }
+
+  /**
    * Advances arena zone presence, sparring rival AI, combo decay, and pursuit circuit logic.
    */
   public tick(
     dt: number,
-    playerPos: [number, number, number],
+    playerPos: readonly [number, number, number],
     _isDriving = false
   ): ArenaTickResult {
     const events: ArenaEvent[] = [];
@@ -587,32 +761,28 @@ export class ActionArenaManager {
     const px = playerPos[0];
     const pz = playerPos[2];
     const wasInArena = this.inArena;
+    const prevMode = this.mode;
     const nowInArena = this.updatePosition(px, pz);
 
     if (!wasInArena && nowInArena) {
       this.emit(
         {
           type: "entered_arena",
-          message: "Entered South Ring Quarry Arena (Fictional Proving Grounds).",
+          message: `Entered ${ACTION_ARENA_NAME}.`,
         },
         events
       );
     } else if (wasInArena && !nowInArena) {
-      if (this.mode === "pursuit") {
-        this.pursuitHeat = 0;
-        this.pursuitTimerSec = 0;
-        this.pursuitCheckpointsCleared = 0;
+      if (prevMode === "pursuit") {
         this.emit(
           {
             type: "pursuit_failed",
-            message: `${PURSUIT_CIRCUIT_NAME} cancelled after leaving the quarry perimeter.`,
+            message: `${PURSUIT_CIRCUIT_NAME} cancelled after leaving the proving grounds perimeter.`,
           },
           events
         );
       }
-      if (this.mode !== "free") {
-        this.stopActivity();
-      }
+      this.clearCombatState();
       this.emit(
         {
           type: "exited_arena",
@@ -620,6 +790,11 @@ export class ActionArenaManager {
         },
         events
       );
+    } else if (!nowInArena) {
+      // Defensive M34-T04 invariant: combat state can never linger outside ACTION_ARENA_BOUNDS
+      if (this.mode !== "free" || this.rivals.length > 0 || this.combo > 0 || this.pursuitHeat > 0) {
+        this.clearCombatState();
+      }
     }
 
     if (!Number.isFinite(dt) || dt <= 0) {
@@ -840,13 +1015,13 @@ export class ActionArenaManager {
       return PURSUIT_COMPLETION_CREDITS;
     }
 
-    // Escalate abstract quarry heat cleanly within 1..3 as checkpoints are cleared
+    // Escalate abstract proving-ground heat cleanly within 1..3 as checkpoints are cleared
     this.pursuitHeat = this.pursuitCheckpointsCleared >= 4 ? 3 : this.pursuitCheckpointsCleared >= 2 ? 2 : 1;
 
     this.emit(
       {
         type: "pursuit_checkpoint_cleared",
-        message: `Cleared ${activeCp.label} (${this.pursuitCheckpointsCleared}/${PURSUIT_CHECKPOINTS.length}) — Heat ${this.pursuitHeat}.`,
+        message: `Cleared ${activeCp.label} (${this.pursuitCheckpointsCleared}/${PURSUIT_CHECKPOINTS.length}) - Heat ${this.pursuitHeat}.`,
         score: cpScore,
         heat: this.pursuitHeat,
       },
@@ -864,6 +1039,7 @@ export class ActionArenaManager {
 
     return {
       inArena: this.inArena,
+      zoneKind: this.inArena ? "fictional_action_arena" : "campus_peaceful",
       mode: this.mode,
       score: this.score,
       combo: this.combo,

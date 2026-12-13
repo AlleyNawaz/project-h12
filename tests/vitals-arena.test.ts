@@ -16,9 +16,18 @@ import {
   ACTION_ARENA_BOUNDS,
   ACTION_ARENA_CENTER,
   ACTION_ARENA_ENTRY,
+  ACTION_ARENA_ENTRY_2D,
+  ACTION_ARENA_SPARRING_CENTER,
+  ACTION_ARENA_SPARRING_CENTER_3D,
+  ACTION_ARENA_STUNT_RAMPS,
   ActionArenaManager,
+  CAMPUS_RETURN_POINT,
+  CAMPUS_SAFE_BOUNDS,
   getZoneKind,
+  isBoundsDisjointFromCampus,
   isInActionArena,
+  isInsideActionArena,
+  isPositionInDisconnectedArcade,
   MELEE_STRIKE_COOLDOWN_SEC,
   MELEE_STRIKE_RANGE_M,
   PURSUIT_CHECKPOINTS,
@@ -231,51 +240,124 @@ describe("NotificationQueue (BUG-01 regression & TTL)", () => {
   });
 });
 
-describe("ActionArenaState & ActionArenaManager", () => {
-  it("enforces spatial isolation between peaceful H-12 campus and South Ring Quarry Arena", () => {
-    // Campus core coordinates must always be peaceful
-    expect(isInActionArena(224, 311)).toBe(false);
-    expect(getZoneKind(224, 311)).toBe("campus_peaceful");
-    expect(isInActionArena(0, 0)).toBe(false);
-    expect(isInActionArena(-12, -162)).toBe(false);
+describe("ActionArenaState & ActionArenaManager (M34-T01, M34-T04)", () => {
+  it("enforces complete coordinate disjointness from [-520..520] campus bounds and strict scene isolation (M34-T01, M34-T04)", () => {
+    // Relocated disconnected arcade bounds centered at [4950, 4950], > 4,400 m from campus
+    expect(ACTION_ARENA_BOUNDS).toEqual({
+      minX: 4860,
+      maxX: 5040,
+      minZ: 4860,
+      maxZ: 5040,
+    });
+    expect(ACTION_ARENA_BOUNDS.minX).toBeGreaterThan(1000);
+    expect(ACTION_ARENA_BOUNDS.minZ).toBeGreaterThan(1000);
+    expect(isBoundsDisjointFromCampus(ACTION_ARENA_BOUNDS)).toBe(true);
 
-    // Just outside arena boundaries
-    expect(isInActionArena(ACTION_ARENA_BOUNDS.minX - 0.1, 412)).toBe(false);
-    expect(isInActionArena(ACTION_ARENA_BOUNDS.maxX + 0.1, 412)).toBe(false);
-    expect(isInActionArena(-320, ACTION_ARENA_BOUNDS.minZ - 0.1)).toBe(false);
-    expect(isInActionArena(-320, ACTION_ARENA_BOUNDS.maxZ + 0.1)).toBe(false);
+    const minSeparationM = Math.hypot(
+      ACTION_ARENA_BOUNDS.minX - CAMPUS_SAFE_BOUNDS.maxX,
+      ACTION_ARENA_BOUNDS.minZ - CAMPUS_SAFE_BOUNDS.maxZ
+    );
+    expect(minSeparationM).toBeGreaterThan(4400);
 
-    // Entry, center, and exact bounds corners are inside fictional action arena
+    // Key relocated coordinates and campus return point
+    expect(ACTION_ARENA_ENTRY).toEqual([4950, 0, 4888]);
+    expect(ACTION_ARENA_ENTRY_2D).toEqual([4950, 4888]);
+    expect(ACTION_ARENA_CENTER).toEqual([4950, 0, 4950]);
+    expect(ACTION_ARENA_SPARRING_CENTER).toEqual([4950, 4945]);
+    expect(ACTION_ARENA_SPARRING_CENTER_3D).toEqual([4950, 0, 4945]);
+    expect(CAMPUS_RETURN_POINT).toEqual([224.43, 311.2]);
+
+    // Every campus coordinate and legacy quarry coordinate inside [-520..520] is strictly peaceful
+    const campusSamples: ReadonlyArray<readonly [number, number]> = [
+      CAMPUS_RETURN_POINT,
+      [0, 0],
+      [-12, -162],
+      [-24.9, 286.2],
+      [178.7, 311.2],
+      [251.4, -8.9],
+      [-21.8, -189.0],
+      [-520, -520],
+      [520, 520],
+      [-320, 412], // legacy quarry center must now be peaceful campus
+      [-318, 358], // legacy quarry entry must now be peaceful campus
+      [-390, 350],
+      [-250, 470],
+    ];
+    for (const [cx, cz] of campusSamples) {
+      expect(isInActionArena(cx, cz)).toBe(false);
+      expect(isInsideActionArena(cx, cz)).toBe(false);
+      expect(isPositionInDisconnectedArcade(cx, cz)).toBe(false);
+      expect(getZoneKind(cx, cz)).toBe("campus_peaceful");
+    }
+
+    // Just outside disconnected arcade boundaries and non-finite inputs
+    expect(isPositionInDisconnectedArcade(ACTION_ARENA_BOUNDS.minX - 0.1, 4950)).toBe(false);
+    expect(isPositionInDisconnectedArcade(ACTION_ARENA_BOUNDS.maxX + 0.1, 4950)).toBe(false);
+    expect(isPositionInDisconnectedArcade(4950, ACTION_ARENA_BOUNDS.minZ - 0.1)).toBe(false);
+    expect(isPositionInDisconnectedArcade(4950, ACTION_ARENA_BOUNDS.maxZ + 0.1)).toBe(false);
+    expect(isPositionInDisconnectedArcade(Number.NaN, 4950)).toBe(false);
+    expect(isPositionInDisconnectedArcade(4950, Number.POSITIVE_INFINITY)).toBe(false);
+
+    // Entry, center, sparring center, and exact bounds corners are inside disconnected arcade
     expect(isInActionArena(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2])).toBe(true);
+    expect(isInsideActionArena(ACTION_ARENA_ENTRY_2D[0], ACTION_ARENA_ENTRY_2D[1])).toBe(true);
+    expect(isPositionInDisconnectedArcade(ACTION_ARENA_ENTRY_2D[0], ACTION_ARENA_ENTRY_2D[1])).toBe(
+      true
+    );
     expect(getZoneKind(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2])).toBe(
       "fictional_action_arena"
     );
-    expect(isInActionArena(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2])).toBe(true);
-    expect(isInActionArena(ACTION_ARENA_BOUNDS.minX, ACTION_ARENA_BOUNDS.minZ)).toBe(true);
-    expect(isInActionArena(ACTION_ARENA_BOUNDS.maxX, ACTION_ARENA_BOUNDS.maxZ)).toBe(true);
+    expect(isPositionInDisconnectedArcade(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2])).toBe(
+      true
+    );
+    expect(
+      isPositionInDisconnectedArcade(
+        ACTION_ARENA_SPARRING_CENTER[0],
+        ACTION_ARENA_SPARRING_CENTER[1]
+      )
+    ).toBe(true);
+    expect(isPositionInDisconnectedArcade(ACTION_ARENA_BOUNDS.minX, ACTION_ARENA_BOUNDS.minZ)).toBe(
+      true
+    );
+    expect(isPositionInDisconnectedArcade(ACTION_ARENA_BOUNDS.maxX, ACTION_ARENA_BOUNDS.maxZ)).toBe(
+      true
+    );
 
-    // Campus core strictly blocks sparring, strikes, and pursuit
+    // All relocated stunt ramps sit strictly inside [4875..5025, 4875..5025]
+    expect(ACTION_ARENA_STUNT_RAMPS).toHaveLength(3);
+    for (const ramp of ACTION_ARENA_STUNT_RAMPS) {
+      expect(ramp.x).toBeGreaterThanOrEqual(4875);
+      expect(ramp.x).toBeLessThanOrEqual(5025);
+      expect(ramp.z).toBeGreaterThanOrEqual(4875);
+      expect(ramp.z).toBeLessThanOrEqual(5025);
+      expect(isPositionInDisconnectedArcade(ramp.x, ramp.z)).toBe(true);
+    }
+
+    // Campus core strictly blocks sparring, strikes, and pursuit (M34-T04)
     const arena = new ActionArenaManager();
-    arena.tick(0.016, [224, 0, 311], false);
+    arena.tick(0.016, [CAMPUS_RETURN_POINT[0], 0, CAMPUS_RETURN_POINT[1]], false);
     expect(arena.startSparring()).toEqual({ ok: false, reason: "campus_peaceful_zone" });
+    expect(arena.startSparring(-320, 412)).toEqual({ ok: false, reason: "campus_peaceful_zone" });
     expect(arena.startPursuit()).toEqual({ ok: false, reason: "campus_peaceful_zone" });
-    const strike = arena.playerMeleeStrike(224, 311);
+    const strike = arena.playerMeleeStrike(CAMPUS_RETURN_POINT[0], CAMPUS_RETURN_POINT[1]);
     expect(strike.ok).toBe(false);
     expect(strike.hit).toBe(false);
     expect(strike.reason).toBe("campus_peaceful_zone");
     expect(arena.getSnapshot().mode).toBe("free");
+    expect(arena.getSnapshot().zoneKind).toBe("campus_peaceful");
     expect(arena.getSnapshot().rivals).toHaveLength(0);
   });
 
-  it("runs a complete non-lethal sparring wave inside the fictional arena with rival AI and rewards", () => {
+  it("runs a complete non-lethal sparring wave inside the disconnected arcade and resets combat cleanly on exit", () => {
     const arena = new ActionArenaManager();
     const vitals = new PlayerVitals();
     const events: ArenaEvent[] = [];
     arena.subscribe((ev) => events.push(ev));
 
-    // Enter arena center and start Wave 1
-    const enterTick = arena.tick(0.016, ACTION_ARENA_CENTER, false);
+    // Enter disconnected arcade sparring center and start Wave 1
+    const enterTick = arena.tick(0.016, ACTION_ARENA_SPARRING_CENTER_3D, false);
     expect(enterTick.snapshot.inArena).toBe(true);
+    expect(enterTick.snapshot.zoneKind).toBe("fictional_action_arena");
     expect(enterTick.events.some((e) => e.type === "entered_arena")).toBe(true);
 
     const started = arena.startSparring();
@@ -291,11 +373,14 @@ describe("ActionArenaState & ActionArenaManager", () => {
       "Nadia-V (Ring Sparrer)",
     ]);
     for (const rival of wave1.rivals) {
-      expect(isInActionArena(rival.x, rival.z)).toBe(true);
+      expect(isPositionInDisconnectedArcade(rival.x, rival.z)).toBe(true);
     }
 
     // Strike from center before rivals close distance (> 2.6 m) misses cleanly
-    const whiff = arena.playerMeleeStrike(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2]);
+    const whiff = arena.playerMeleeStrike(
+      ACTION_ARENA_SPARRING_CENTER[0],
+      ACTION_ARENA_SPARRING_CENTER[1]
+    );
     expect(whiff.ok).toBe(true);
     expect(whiff.hit).toBe(false);
     expect(whiff.reason).toBe("no_target_in_range");
@@ -304,7 +389,7 @@ describe("ActionArenaState & ActionArenaManager", () => {
     let sawTelegraph = false;
     let totalDamageReceived = 0;
     for (let i = 0; i < 60; i += 1) {
-      const res = arena.tick(0.05, ACTION_ARENA_CENTER, false);
+      const res = arena.tick(0.05, ACTION_ARENA_SPARRING_CENTER_3D, false);
       if (res.snapshot.rivals.some((r) => r.state === "telegraph")) {
         sawTelegraph = true;
       }
@@ -351,23 +436,52 @@ describe("ActionArenaState & ActionArenaManager", () => {
     expect(waveClearedCredits).toBe(WAVE_CLEAR_BASE_CREDITS);
     expect(events.some((e) => e.type === "wave_cleared")).toBe(true);
 
-    // Leaving arena mid-wave immediately cancels active sparring
-    expect(arena.startSparring(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2]).ok).toBe(true);
+    // Leaving arcade bounds via tick mid-wave immediately clears combat state & rivals (M34-T04)
+    expect(
+      arena.startSparring(ACTION_ARENA_SPARRING_CENTER[0], ACTION_ARENA_SPARRING_CENTER[1]).ok
+    ).toBe(true);
     expect(arena.getSnapshot().wave).toBe(2);
-    const exitRes = arena.tick(0.016, [224, 0, 311], false);
+    expect(arena.getSnapshot().rivals).toHaveLength(3);
+    const exitRes = arena.tick(
+      0.016,
+      [CAMPUS_RETURN_POINT[0], 0, CAMPUS_RETURN_POINT[1]],
+      false
+    );
     expect(exitRes.snapshot.inArena).toBe(false);
+    expect(exitRes.snapshot.zoneKind).toBe("campus_peaceful");
     expect(exitRes.snapshot.mode).toBe("free");
+    expect(exitRes.snapshot.rivals).toHaveLength(0);
+    expect(exitRes.snapshot.combo).toBe(0);
     expect(exitRes.damageToPlayer).toBe(0);
     expect(exitRes.events.some((e) => e.type === "exited_arena")).toBe(true);
+
+    // Calling exitArcadeToCampus() mid-sparring immediately terminates combat and returns CAMPUS_RETURN_POINT (M34-T04)
+    expect(arena.startSparring(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2]).ok).toBe(true);
+    expect(arena.getSnapshot().mode).toBe("sparring");
+    const explicitExit = arena.exitArcadeToCampus();
+    expect(explicitExit.returnPoint).toEqual(CAMPUS_RETURN_POINT);
+    expect(explicitExit.zoneKind).toBe("campus_peaceful");
+    expect(explicitExit.wasInArena).toBe(true);
+    expect(explicitExit.cancelledMode).toBe("sparring");
+    expect(explicitExit.snapshot.inArena).toBe(false);
+    expect(explicitExit.snapshot.zoneKind).toBe("campus_peaceful");
+    expect(explicitExit.snapshot.mode).toBe("free");
+    expect(explicitExit.snapshot.rivals).toHaveLength(0);
+    expect(explicitExit.events.some((e) => e.type === "exited_arena")).toBe(true);
+
+    // Subsequent combat attempts after exitArcadeToCampus() remain blocked on campus
+    expect(arena.playerMeleeStrike().reason).toBe("campus_peaceful_zone");
+    expect(arena.startSparring().reason).toBe("campus_peaceful_zone");
   });
 
-  it("runs the fictional 5-checkpoint South Ring Stunt & Pursuit circuit with heat 1..3 and completion reward", () => {
+  it("runs the relocated 5-checkpoint Stunt & Pursuit circuit inside [4875..5025] with heat 1..3 and exit cleanup", () => {
     expect(PURSUIT_CHECKPOINTS).toHaveLength(5);
     for (const cp of PURSUIT_CHECKPOINTS) {
-      expect(cp.x).toBeGreaterThanOrEqual(-385);
-      expect(cp.x).toBeLessThanOrEqual(-255);
-      expect(cp.z).toBeGreaterThanOrEqual(355);
-      expect(cp.z).toBeLessThanOrEqual(465);
+      expect(cp.x).toBeGreaterThanOrEqual(4875);
+      expect(cp.x).toBeLessThanOrEqual(5025);
+      expect(cp.z).toBeGreaterThanOrEqual(4875);
+      expect(cp.z).toBeLessThanOrEqual(5025);
+      expect(isPositionInDisconnectedArcade(cp.x, cp.z)).toBe(true);
     }
 
     const arena = new ActionArenaManager();
@@ -418,7 +532,22 @@ describe("ActionArenaState & ActionArenaManager", () => {
     expect(arena.startPursuit(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2]).ok).toBe(true);
     const leaveRes = arena.tick(0.5, [0, 0, 0], true);
     expect(leaveRes.snapshot.mode).toBe("free");
+    expect(leaveRes.snapshot.inArena).toBe(false);
+    expect(leaveRes.snapshot.zoneKind).toBe("campus_peaceful");
     expect(leaveRes.snapshot.pursuitHeat).toBe(0);
+    expect(leaveRes.snapshot.pursuitTimerSec).toBe(0);
     expect(leaveRes.events.some((e) => e.type === "pursuit_failed")).toBe(true);
+    expect(leaveRes.events.some((e) => e.type === "exited_arena")).toBe(true);
+
+    // exitArcadeToCampus() mid-pursuit also cancels pursuit and restores campus status cleanly
+    expect(arena.startPursuit(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2]).ok).toBe(true);
+    const exitPursuit = arena.exitArcadeToCampus();
+    expect(exitPursuit.returnPoint).toEqual(CAMPUS_RETURN_POINT);
+    expect(exitPursuit.cancelledMode).toBe("pursuit");
+    expect(exitPursuit.snapshot.mode).toBe("free");
+    expect(exitPursuit.snapshot.pursuitHeat).toBe(0);
+    expect(exitPursuit.snapshot.inArena).toBe(false);
+    expect(exitPursuit.events.some((e) => e.type === "pursuit_failed")).toBe(true);
+    expect(exitPursuit.events.some((e) => e.type === "exited_arena")).toBe(true);
   });
 });
