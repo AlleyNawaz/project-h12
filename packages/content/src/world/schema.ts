@@ -9,6 +9,12 @@ export const ConfidenceClassSchema = z.enum([
 ]);
 export type ConfidenceClass = z.infer<typeof ConfidenceClassSchema>;
 
+export const AuthoringStatusSchema = z.enum([
+  "osm_inspired_footprint",
+  "authored_game_placement",
+]);
+export type AuthoringStatus = z.infer<typeof AuthoringStatusSchema>;
+
 export const BBox2DSchema = z.object({
   minX: z.number(),
   maxX: z.number(),
@@ -32,6 +38,7 @@ export type BuildingStyle = z.infer<typeof BuildingStyleSchema>;
 export const WorldBuildingSchema = z.object({
   id: z.string(),
   name: z.string(),
+  acronym: z.string().optional(),
   style: BuildingStyleSchema,
   role: z.string(),
   height: z.number().positive(),
@@ -41,6 +48,8 @@ export const WorldBuildingSchema = z.object({
   footprint: z.array(z.tuple([z.number(), z.number()])).min(3),
   bbox: BBox2DSchema,
   confidence: ConfidenceClassSchema,
+  authoringStatus: AuthoringStatusSchema.optional(),
+  sourceUrl: z.string().url().optional(),
 });
 export type WorldBuilding = z.infer<typeof WorldBuildingSchema>;
 
@@ -110,9 +119,13 @@ export const WorldLandmarkSchema = z.object({
   id: z.string(),
   buildingId: z.string(),
   name: z.string(),
+  shortName: z.string().optional(),
+  acronym: z.string().optional(),
   role: z.string(),
   position: z.tuple([z.number(), z.number(), z.number()]),
   confidence: ConfidenceClassSchema,
+  authoringStatus: AuthoringStatusSchema.optional(),
+  sourceUrl: z.string().url().optional(),
 });
 export type WorldLandmark = z.infer<typeof WorldLandmarkSchema>;
 
