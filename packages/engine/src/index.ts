@@ -8,5 +8,8 @@ export * from "./entities/RiggedCharacter";
 export * from "./entities/NpcAndTrafficSystem";
 export * from "./entities/population/PopulationDirector";
 export * from "./entities/rider/RiderSeatContract";
+export * from "./entities/VehicleFactory";
+export * from "./input/InputManager";
+export * from "./audio/SpatialAudioEngine";
 export * from "./physics/VehicleTelemetry";
 export * from "./arena/ActionArenaSystem";

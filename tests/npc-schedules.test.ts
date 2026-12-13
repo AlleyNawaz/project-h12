@@ -1043,12 +1043,12 @@ describe("DistrictPolicy, WeatherGrip & DistrictStreamingGuard", () => {
     expect(resolveDistrictAt(224, 311).policy).toBe("campus_peaceful");
     expect(isActionAllowedAt(224, 311)).toBe(false);
 
-    // Isolated fictional South Ring Quarry Arena (X: [-390..-250], Z: [350..470])
-    expect(resolveDistrictAt(-320, 410).id).toBe("south_ring_quarry");
-    expect(resolveDistrictAt(-320, 410).policy).toBe("action_arena");
-    expect(isActionAllowedAt(-320, 410)).toBe(true);
-    expect(isActionAllowedAt(-250, 350)).toBe(true);
-    expect(isActionAllowedAt(-249.5, 350)).toBe(false);
+    // Disconnected fictional arcade district (X: [4860..5040], Z: [4860..5040])
+    expect(resolveDistrictAt(4950, 4950).id).toBe("south_ring_quarry");
+    expect(resolveDistrictAt(4950, 4950).policy).toBe("action_arena");
+    expect(isActionAllowedAt(4950, 4950)).toBe(true);
+    expect(isActionAllowedAt(5040, 4860)).toBe(true);
+    expect(isActionAllowedAt(5040.5, 4860)).toBe(false);
 
     // Fictional Mehr Bazaar hub (X: [-120..40], Z: [220..320])
     expect(resolveDistrictAt(-16, 268).id).toBe("mehr_bazaar");
@@ -1110,9 +1110,9 @@ describe("DistrictPolicy, WeatherGrip & DistrictStreamingGuard", () => {
     expect(insideCampus.holdBoundary).toBe(false);
     expect(insideCampus.feedbackMessage).toBeNull();
 
-    // Fast motorcycle (24 m/s) approaching unloaded South Ring Quarry Arena from east boundary (-242, 400 -> west)
+    // Fast motorcycle (24 m/s) approaching unloaded disconnected arcade district from east boundary (5048, 4950 -> west)
     const approachingUnloaded = guard.evaluateApproach({
-      position: [-242, 400],
+      position: [5048, 4950],
       velocity: [-24, 0],
     });
     expect(approachingUnloaded.canProceed).toBe(false);
@@ -1127,7 +1127,7 @@ describe("DistrictPolicy, WeatherGrip & DistrictStreamingGuard", () => {
     // Once streaming loader marks district ready, bike proceeds smoothly
     guard.markDistrictReady("south_ring_quarry");
     const afterReady = guard.evaluateApproach({
-      position: [-242, 400],
+      position: [5048, 4950],
       velocity: [-24, 0],
     });
     expect(afterReady.canProceed).toBe(true);

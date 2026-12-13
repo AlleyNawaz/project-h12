@@ -102,12 +102,12 @@ function completeM04(missions: MissionManager, interruptBreak = false): void {
 
 function completeM05(missions: MissionManager, declineSparring: boolean): void {
   expect(missions.startMission("m05_south_ring_invitation")).toBe(true);
-  missions.tick(0.016, [-318, 0, 358], "h12-hatch", { inActionArena: true });
+  missions.tick(0.016, [4950, 0, 4888], "h12-hatch", { inActionArena: true });
   expect(missions.notifyNpcInteraction("npc_faraz")).toBe(true);
   // Three closed-course driving gates in order
-  missions.tick(0.016, [-268, 0, 392], "h12-hatch", { inActionArena: true });
-  missions.tick(0.016, [-275, 0, 452], "h12-hatch", { inActionArena: true });
-  missions.tick(0.016, [-368, 0, 382], "h12-hatch", { inActionArena: true });
+  missions.tick(0.016, [5002, 0, 4932], "h12-hatch", { inActionArena: true });
+  missions.tick(0.016, [4995, 0, 4992], "h12-hatch", { inActionArena: true });
+  missions.tick(0.016, [4902, 0, 4922], "h12-hatch", { inActionArena: true });
   expect(missions.getActiveObjective()?.id).toBe("m05_optional_sparring");
 
   if (declineSparring) {
@@ -931,11 +931,11 @@ describe("Mission graph invariants & 6-mission lifecycle regression matrix (GAME
     // Campus position must NEVER advance M05 action_arena objectives
     missions.tick(0.016, [224, 0, 311], "h12-hatch");
     expect(missions.getActiveObjective()?.id).toBe("m05_travel_quarry");
-    // Explicit inActionArena: false also blocks even if coordinates are inside quarry
-    missions.tick(0.016, [-318, 0, 358], "h12-hatch", { inActionArena: false });
+    // Explicit inActionArena: false also blocks even if coordinates are inside disconnected arcade
+    missions.tick(0.016, [4950, 0, 4888], "h12-hatch", { inActionArena: false });
     expect(missions.getActiveObjective()?.id).toBe("m05_travel_quarry");
-    // Inside South Ring Quarry Arena advances cleanly
-    missions.tick(0.016, [-318, 0, 358], "h12-hatch");
+    // Inside disconnected arcade advances cleanly
+    missions.tick(0.016, [4950, 0, 4888], "h12-hatch");
     expect(missions.getActiveObjective()?.id).toBe("m05_faraz_briefing");
     // Briefing blocked if caller explicitly reports outside arena
     expect(missions.notifyNpcInteraction("npc_faraz", { inActionArena: false })).toBe(false);
@@ -943,23 +943,23 @@ describe("Mission graph invariants & 6-mission lifecycle regression matrix (GAME
     expect(missions.getActiveObjective()?.id).toBe("m05_gate_east_ramp");
 
     // Out-of-order crossing of Gate 2 or Gate 3 while Gate 1 is active must NOT advance
-    missions.tick(0.016, [-275, 0, 452], "h12-hatch", { inActionArena: true });
-    missions.tick(0.016, [-368, 0, 382], "h12-hatch", { inActionArena: true });
+    missions.tick(0.016, [4995, 0, 4992], "h12-hatch", { inActionArena: true });
+    missions.tick(0.016, [4902, 0, 4922], "h12-hatch", { inActionArena: true });
     expect(missions.getActiveObjective()?.id).toBe("m05_gate_east_ramp");
 
     // Fast single-tick swept crossings across Gate 1 -> Gate 2 -> Gate 3 advance strictly in order
-    missions.tick(0.05, [-256, 0, 392], "h12-hatch", {
-      prevPlayerPos: [-282, 0, 392],
+    missions.tick(0.05, [5014, 0, 4932], "h12-hatch", {
+      prevPlayerPos: [4988, 0, 4932],
       inActionArena: true,
     });
     expect(missions.getActiveObjective()?.id).toBe("m05_gate_south_hairpin");
-    missions.tick(0.05, [-275, 0, 464], "h12-hatch", {
-      prevPlayerPos: [-275, 0, 438],
+    missions.tick(0.05, [4995, 0, 5004], "h12-hatch", {
+      prevPlayerPos: [4995, 0, 4978],
       inActionArena: true,
     });
     expect(missions.getActiveObjective()?.id).toBe("m05_gate_west_finish");
-    missions.tick(0.05, [-368, 0, 368], "h12-hatch", {
-      prevPlayerPos: [-368, 0, 396],
+    missions.tick(0.05, [4902, 0, 4908], "h12-hatch", {
+      prevPlayerPos: [4902, 0, 4936],
       inActionArena: true,
     });
     expect(missions.getActiveObjective()?.id).toBe("m05_optional_sparring");
@@ -971,7 +971,7 @@ describe("Mission graph invariants & 6-mission lifecycle regression matrix (GAME
     expect(
       missions.notifyArenaEvent("sparring_completed", {
         inActionArena: true,
-        playerPos: [-320, 0, 412],
+        playerPos: [4950, 0, 4945],
       })
     ).toBe(true);
     expect(missions.isCompleted("m05_south_ring_invitation")).toBe(true);

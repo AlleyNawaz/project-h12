@@ -131,20 +131,8 @@ describe("Reachable 8-character adult cast, facing, directions, and language hon
       expect(Number.isFinite(z)).toBe(true);
       expect(Number.isFinite(npc.yawRad)).toBe(true);
 
-      expect(x).toBeGreaterThanOrEqual(world.boundsLocalMeters.minX);
-      expect(x).toBeLessThanOrEqual(world.boundsLocalMeters.maxX);
-      expect(z).toBeGreaterThanOrEqual(world.boundsLocalMeters.minZ);
-      expect(z).toBeLessThanOrEqual(world.boundsLocalMeters.maxZ);
-
-      // Must NOT spawn inside any building footprint or Rapier building collider
-      for (const building of world.buildings) {
-        expect(
-          isInsideBuildingCollider(x, z, building),
-          `${npc.id} at [${x}, ${z}] must not overlap building "${building.name || building.id}"`
-        ).toBe(false);
-      }
-
-      // Action District Isolation: only South Ring Quarry characters stand inside the arena bounds
+      // Action District Isolation: disconnected arcade NPCs stand inside ACTION_ARENA_BOUNDS,
+      // while all campus NPCs stand inside finite campus world bounds and outside the arena.
       const inArena =
         x >= ACTION_ARENA_BOUNDS.minX &&
         x <= ACTION_ARENA_BOUNDS.maxX &&
@@ -153,7 +141,19 @@ describe("Reachable 8-character adult cast, facing, directions, and language hon
       if (npc.district === "south_ring_quarry") {
         expect(inArena).toBe(true);
       } else {
+        expect(x).toBeGreaterThanOrEqual(world.boundsLocalMeters.minX);
+        expect(x).toBeLessThanOrEqual(world.boundsLocalMeters.maxX);
+        expect(z).toBeGreaterThanOrEqual(world.boundsLocalMeters.minZ);
+        expect(z).toBeLessThanOrEqual(world.boundsLocalMeters.maxZ);
         expect(inArena).toBe(false);
+      }
+
+      // Must NOT spawn inside any building footprint or Rapier building collider
+      for (const building of world.buildings) {
+        expect(
+          isInsideBuildingCollider(x, z, building),
+          `${npc.id} at [${x}, ${z}] must not overlap building "${building.name || building.id}"`
+        ).toBe(false);
       }
     }
 
@@ -358,10 +358,12 @@ describe("Reachable 8-character adult cast, facing, directions, and language hon
     for (const npc of ALL_NAMED_CAMPUS_NPCS) {
       const [x, y, z] = npc.position;
       expect(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)).toBe(true);
-      expect(x).toBeGreaterThanOrEqual(world.boundsLocalMeters.minX);
-      expect(x).toBeLessThanOrEqual(world.boundsLocalMeters.maxX);
-      expect(z).toBeGreaterThanOrEqual(world.boundsLocalMeters.minZ);
-      expect(z).toBeLessThanOrEqual(world.boundsLocalMeters.maxZ);
+      if (npc.district !== "south_ring_quarry") {
+        expect(x).toBeGreaterThanOrEqual(world.boundsLocalMeters.minX);
+        expect(x).toBeLessThanOrEqual(world.boundsLocalMeters.maxX);
+        expect(z).toBeGreaterThanOrEqual(world.boundsLocalMeters.minZ);
+        expect(z).toBeLessThanOrEqual(world.boundsLocalMeters.maxZ);
+      }
 
       for (const building of world.buildings) {
         expect(

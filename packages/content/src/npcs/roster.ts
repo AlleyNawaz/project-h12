@@ -499,7 +499,7 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     age: 27,
     hometown: "Lahore",
     district: "south_ring_quarry",
-    position: [-314.0, 0.0, 362.0],
+    position: [4950.0, 0.0, 4892.0],
     yawRad: 0.25,
     shirtColor: "#9c4e2e",
     pantsColor: "#23272c",

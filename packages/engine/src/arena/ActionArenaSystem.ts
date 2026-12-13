@@ -4,6 +4,7 @@ import {
   ACTION_ARENA_BOUNDS,
   ACTION_ARENA_CENTER,
   ACTION_ARENA_ENTRY,
+  ACTION_ARENA_STUNT_RAMPS,
   type ArenaRival,
   type ArenaRivalState,
   type ArenaSnapshot,
@@ -79,8 +80,8 @@ const ENTRY_GATE_HALF_WIDTH_M = 9.0; // 18 m clear drive-in gate centered on ARE
 const SPARRING_RING_RADIUS_M = 7.0; // 14 m diameter octagonal fighting mat
 const SPARRING_RING_TOP_OFFSET_M = 0.16;
 
-const CHASER_PARK_X = -300;
-const CHASER_PARK_Z = 369;
+const CHASER_PARK_X = ARENA_CENTER_X + 20;
+const CHASER_PARK_Z = ARENA_CENTER_Z - 43;
 const CHASER_PARK_YAW = -Math.PI * 0.25;
 const CHASER_VEHICLE_URL = "/assets/models/vehicles/sedan_sports.glb";
 const CHASER_CLAMP_MARGIN_M = 10;
@@ -114,38 +115,16 @@ interface RawRampLayout {
   readonly heightM: number;
 }
 
-const RAW_STUNT_RAMPS: readonly RawRampLayout[] = [
-  {
-    id: "ramp_east_launch",
-    label: "East Quarry Launch",
-    x: -268,
-    z: 408,
-    yawRad: 0, // Launches South (+Z) along East straightaway
-    widthM: 7.5,
-    lengthM: 14.0,
-    heightM: 2.35,
-  },
-  {
-    id: "ramp_south_straight",
-    label: "South Rim Table-Launch",
-    x: -322,
-    z: 454,
-    yawRad: -Math.PI * 0.5, // Launches West (-X) along South rim
-    widthM: 7.5,
-    lengthM: 14.0,
-    heightM: 2.25,
-  },
-  {
-    id: "ramp_west_circuit",
-    label: "West Apex Kicker",
-    x: -370,
-    z: 412,
-    yawRad: Math.PI, // Launches North (-Z) along West straightaway
-    widthM: 7.5,
-    lengthM: 14.0,
-    heightM: 2.35,
-  },
-];
+const RAW_STUNT_RAMPS: readonly RawRampLayout[] = ACTION_ARENA_STUNT_RAMPS.map((ramp) => ({
+  id: ramp.id,
+  label: ramp.label,
+  x: ramp.x,
+  z: ramp.z,
+  yawRad: ramp.yawRad,
+  widthM: ramp.widthM,
+  lengthM: ramp.lengthM,
+  heightM: ramp.heightM,
+}));
 
 // Pre-allocated scratch math objects (zero per-frame heap allocations)
 const scratchColor = new THREE.Color();
