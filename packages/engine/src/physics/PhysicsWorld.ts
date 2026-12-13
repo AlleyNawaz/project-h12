@@ -2,9 +2,46 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
   sampleTerrainHeight,
+  sampleTerrainNormal,
   type H12WorldData,
   type VehicleSpec,
 } from "@h12/content";
+import {
+  DEFAULT_TELEMETRY_RING_CAPACITY,
+  SuspectedFreezeDetector,
+  VehicleTelemetryRing,
+  type FreezeClassification,
+  type FreezeDetectionStatus,
+  type VehicleTelemetrySample,
+} from "./VehicleTelemetry";
+
+export {
+  DEFAULT_TELEMETRY_RING_CAPACITY,
+  SuspectedFreezeDetector,
+  VehicleTelemetryRing,
+  type FreezeClassification,
+  type FreezeDetectionStatus,
+  type VehicleTelemetrySample,
+};
+
+export type PlayerDrivingCollisionPolicy =
+  | "on_foot_default"
+  | "mounted_ignore_own_vehicle"
+  | "recovering_suspended";
+
+export type StaticObstacleTag = "curb" | "ramp" | "wall" | "pole";
+
+export type SafeExitResult =
+  | { ok: true; position: THREE.Vector3; side: string }
+  | { ok: false; reason: string };
+
+export interface VehicleTelemetrySnapshot {
+  ring: readonly VehicleTelemetrySample[];
+  freeze: FreezeDetectionStatus;
+  floorGuardCount: number;
+  boundaryCorrectionCount: number;
+  terrainFallbackCount: number;
+}
 
 export interface PlayerPhysicsOutput {
   position: THREE.Vector3;
@@ -29,14 +66,60 @@ export interface VehiclePhysicsState {
   throttle: number;
 }
 
+interface VehicleRuntime {
+  state: VehiclePhysicsState;
+  isTwoWheeler: boolean;
+  reverseEngaged: boolean;
+  readyForImmediateReverse: boolean;
+  brakeHoldSec: number;
+  parkedIdleSec: number;
+  lastDriveForce: number;
+  lastGroundedWheels: number;
+  lastWheelContactFraction: number;
+  lastThrottleInput: number;
+  lastSteerInput: number;
+  lastHandbrake: boolean;
+  lastChassisContactCount: number;
+  lastChassisContactNormalY: number;
+  terrainFallbackCount: number;
+  floorGuardCount: number;
+  boundaryCorrectionCount: number;
+  telemetryRing: VehicleTelemetryRing;
+  freezeDetector: SuspectedFreezeDetector;
+  lastFreezeStatus: FreezeDetectionStatus;
+}
+
+const HEIGHTFIELD_HALF_EXTENT = 640;
+const REVERSE_SPEED_THRESHOLD_MS = 0.35;
+const REVERSE_HOLD_DELAY_SEC = 0.18;
+const EXIT_MAX_SLOPE_COS = Math.cos((42 * Math.PI) / 180);
+const PLAYER_CAPSULE_HALF_HEIGHT = 0.52;
+const PLAYER_CAPSULE_RADIUS = 0.36;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function isTwoWheelerSpec(spec: VehicleSpec): boolean {
+  return spec.vehicleClass === "motorcycle" || spec.vehicleClass === "scooter";
+}
+
+function computeEquilibriumRideHeight(spec: VehicleSpec): number {
+  const eqComp = Math.min(0.95, 9.81 / (1.12 * spec.suspensionStiffness));
+  return spec.heightM * 0.25 + (1 - eqComp) * spec.suspensionRestM + spec.wheelRadiusM + 0.14;
+}
+
 export class PhysicsWorld {
   public readonly rapier = RAPIER;
   public readonly world: RAPIER.World;
   private readonly charController: RAPIER.KinematicCharacterController;
   private readonly playerBody: RAPIER.RigidBody;
   private readonly playerCollider: RAPIER.Collider;
+  private readonly groundColliderHandle: number;
   private readonly vehicles = new Map<string, VehiclePhysicsState>();
+  private readonly vehicleRuntimes = new Map<string, VehicleRuntime>();
   private readonly buildingColliderHandles = new Set<number>();
+  private readonly staticObstacleTags = new Map<number, StaticObstacleTag>();
 
   private playerVelX = 0;
   private playerVelY = 0;
@@ -45,17 +128,27 @@ export class PhysicsWorld {
   private playerGrounded = true;
   private playerCrouching = false;
   private playerColliderEnabled = true;
+  private playerDrivingPolicy: PlayerDrivingCollisionPolicy = "on_foot_default";
+  private explicitPlayerCollisionPolicy = false;
+
+  private activeVehicleId: string | null = null;
+  private simulationTick = 0;
+  private simulationTimeSec = 0;
+  private lastPublishedTick = -1;
+  private simulationPaused = false;
 
   private constructor(
     world: RAPIER.World,
     charController: RAPIER.KinematicCharacterController,
     playerBody: RAPIER.RigidBody,
-    playerCollider: RAPIER.Collider
+    playerCollider: RAPIER.Collider,
+    groundColliderHandle: number
   ) {
     this.world = world;
     this.charController = charController;
     this.playerBody = playerBody;
     this.playerCollider = playerCollider;
+    this.groundColliderHandle = groundColliderHandle;
   }
 
   public static async create(
@@ -64,10 +157,11 @@ export class PhysicsWorld {
   ): Promise<PhysicsWorld> {
     await RAPIER.init();
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    world.maxCcdSubsteps = 2;
 
     // 1. Static terrain heightfield covering 1280m x 1280m around Sector H-12
     const gridN = 128;
-    const extent = 1280;
+    const extent = HEIGHTFIELD_HALF_EXTENT * 2;
     const heights = new Float32Array((gridN + 1) * (gridN + 1));
     for (let r = 0; r <= gridN; r++) {
       for (let c = 0; c <= gridN; c++) {
@@ -79,14 +173,20 @@ export class PhysicsWorld {
       }
     }
     const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-    const hfDesc = RAPIER.ColliderDesc.heightfield(gridN, gridN, heights, {
-      x: extent,
-      y: 1.0,
-      z: extent,
-    })
+    const hfDesc = RAPIER.ColliderDesc.heightfield(
+      gridN,
+      gridN,
+      heights,
+      {
+        x: extent,
+        y: 1.0,
+        z: extent,
+      },
+      RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES
+    )
       .setFriction(1.0)
       .setRestitution(0.0);
-    world.createCollider(hfDesc, groundBody);
+    const groundCollider = world.createCollider(hfDesc, groundBody);
 
     // 2. Player kinematic capsule at safe campus plaza spawn
     const [sx, , sz] = worldData.spawnPoint;
@@ -95,7 +195,9 @@ export class PhysicsWorld {
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(sx, sy, sz)
     );
     const playerCollider = world.createCollider(
-      RAPIER.ColliderDesc.capsule(0.52, 0.36).setFriction(0.2),
+      RAPIER.ColliderDesc.capsule(PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS).setFriction(
+        0.2
+      ),
       playerBody
     );
 
@@ -106,7 +208,13 @@ export class PhysicsWorld {
     charController.setMinSlopeSlideAngle((52 * Math.PI) / 180);
     charController.setApplyImpulsesToDynamicBodies(true);
 
-    const instance = new PhysicsWorld(world, charController, playerBody, playerCollider);
+    const instance = new PhysicsWorld(
+      world,
+      charController,
+      playerBody,
+      playerCollider,
+      groundCollider.handle
+    );
 
     // 3. Building static colliders from OSM footprints
     instance.buildBuildingColliders(worldData);
@@ -116,7 +224,21 @@ export class PhysicsWorld {
       instance.spawnVehicle(spec);
     }
 
+    // Index all initial colliders into Rapier's broad-phase immediately for pre-step queries
+    instance.syncQueryPipeline();
+
     return instance;
+  }
+
+  /**
+   * Synchronizes newly added static/dynamic colliders into Rapier's broad-phase BVH
+   * with a zero-delta step so spatial queries immediately observe them without advancing physics.
+   */
+  private syncQueryPipeline(): void {
+    const prevTimestep = this.world.timestep;
+    this.world.timestep = 0;
+    this.world.step();
+    this.world.timestep = prevTimestep;
   }
 
   private buildBuildingColliders(worldData: H12WorldData): void {
@@ -144,36 +266,51 @@ export class PhysicsWorld {
       if (!colliderDesc) {
         colliderDesc = RAPIER.ColliderDesc.cuboid(halfW, halfH, halfD);
       }
-      colliderDesc.setFriction(0.6).setRestitution(0.05);
+      colliderDesc.setFriction(0.45).setRestitution(0.05);
       const col = this.world.createCollider(colliderDesc, body);
       this.buildingColliderHandles.add(col.handle);
     }
   }
 
   private spawnVehicle(spec: VehicleSpec): void {
+    const isTwoWheeler = isTwoWheelerSpec(spec);
     const [vx, , vz] = spec.spawnPosition;
-    const vy = sampleTerrainHeight(vx, vz) + spec.heightM * 0.5 + spec.suspensionRestM + 0.15;
+    const vy = sampleTerrainHeight(vx, vz) + computeEquilibriumRideHeight(spec) + 0.04;
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spec.spawnYawRad);
 
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(vx, vy, vz)
       .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-      .setLinearDamping(0.28)
-      .setAngularDamping(2.4)
-      .setCanSleep(false);
+      .setLinearDamping(isTwoWheeler ? 0.18 : 0.24)
+      .setAngularDamping(isTwoWheeler ? 1.8 : 2.2)
+      .setCanSleep(true)
+      .setCcdEnabled(true);
 
     const body = this.world.createRigidBody(bodyDesc);
-    const colDesc = RAPIER.ColliderDesc.cuboid(
-      spec.widthM * 0.48,
-      spec.heightM * 0.36,
-      spec.lengthM * 0.48
+
+    // Smooth beveled chassis collider slightly raised relative to wheel contact line so
+    // 0.05-0.10m curbs and ramp entries clear cleanly without snagging while walls/poles block solidly.
+    const borderRadius = isTwoWheeler ? 0.08 : 0.1;
+    const outerHalfX = spec.widthM * 0.48;
+    const outerHalfY = spec.heightM * 0.36;
+    const outerHalfZ = spec.lengthM * 0.48;
+    const innerHalfX = Math.max(0.05, outerHalfX - borderRadius);
+    const innerHalfY = Math.max(0.05, outerHalfY - borderRadius);
+    const innerHalfZ = Math.max(0.05, outerHalfZ - borderRadius);
+
+    const colDesc = RAPIER.ColliderDesc.roundCuboid(
+      innerHalfX,
+      innerHalfY,
+      innerHalfZ,
+      borderRadius
     )
-      .setDensity(spec.massKg / (spec.widthM * spec.heightM * spec.lengthM))
-      .setFriction(0.4)
-      .setRestitution(0.08);
+      .setTranslation(0, 0.08, 0)
+      .setMass(spec.massKg)
+      .setFriction(0.18)
+      .setRestitution(0.05);
     const collider = this.world.createCollider(colDesc, body);
 
-    this.vehicles.set(spec.id, {
+    const state: VehiclePhysicsState = {
       spec,
       body,
       collider,
@@ -182,9 +319,36 @@ export class PhysicsWorld {
       speedMs: 0,
       steerAngle: 0,
       wheelSpinRad: 0,
-      wheelCompressions: [0.5, 0.5, 0.5, 0.5],
+      wheelCompressions: [0.36, 0.36, 0.36, 0.36],
       braking: false,
       throttle: 0,
+    };
+
+    const freezeDetector = new SuspectedFreezeDetector();
+    const wheelCount = isTwoWheeler ? 2 : 4;
+
+    this.vehicles.set(spec.id, state);
+    this.vehicleRuntimes.set(spec.id, {
+      state,
+      isTwoWheeler,
+      reverseEngaged: false,
+      readyForImmediateReverse: true,
+      brakeHoldSec: 0,
+      parkedIdleSec: 0,
+      lastDriveForce: 0,
+      lastGroundedWheels: wheelCount,
+      lastWheelContactFraction: 1,
+      lastThrottleInput: 0,
+      lastSteerInput: 0,
+      lastHandbrake: false,
+      lastChassisContactCount: 0,
+      lastChassisContactNormalY: 0,
+      terrainFallbackCount: 0,
+      floorGuardCount: 0,
+      boundaryCorrectionCount: 0,
+      telemetryRing: new VehicleTelemetryRing(DEFAULT_TELEMETRY_RING_CAPACITY),
+      freezeDetector,
+      lastFreezeStatus: freezeDetector.getStatus(),
     });
   }
 
@@ -196,10 +360,140 @@ export class PhysicsWorld {
     return this.vehicles.get(id);
   }
 
+  public getSimulationTick(): number {
+    return this.simulationTick;
+  }
+
+  public setSimulationPaused(paused: boolean): void {
+    this.simulationPaused = paused;
+  }
+
+  public setPlayerDrivingCollisionPolicy(policy: PlayerDrivingCollisionPolicy): void {
+    this.playerDrivingPolicy = policy;
+    this.explicitPlayerCollisionPolicy = true;
+    const shouldEnable = policy === "on_foot_default";
+    if (this.playerColliderEnabled !== shouldEnable) {
+      this.playerCollider.setEnabled(shouldEnable);
+      this.playerColliderEnabled = shouldEnable;
+    }
+  }
+
+  public isPlayerColliderEnabled(): boolean {
+    return this.playerColliderEnabled;
+  }
+
+  public addStaticBoxObstacle(
+    x: number,
+    y: number,
+    z: number,
+    halfX: number,
+    halfY: number,
+    halfZ: number,
+    yawRad = 0,
+    pitchRad = 0,
+    tag: StaticObstacleTag = "wall"
+  ): number {
+    const euler = new THREE.Euler(pitchRad, yawRad, 0, "YXZ");
+    const q = new THREE.Quaternion().setFromEuler(euler);
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed()
+        .setTranslation(x, y, z)
+        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+    );
+
+    const friction = tag === "ramp" ? 0.85 : tag === "curb" ? 0.65 : 0.35;
+    const restitution = tag === "wall" || tag === "pole" ? 0.05 : 0.0;
+    const colDesc = RAPIER.ColliderDesc.cuboid(halfX, halfY, halfZ)
+      .setFriction(friction)
+      .setRestitution(restitution);
+    const col = this.world.createCollider(colDesc, body);
+    this.staticObstacleTags.set(col.handle, tag);
+    this.syncQueryPipeline();
+    return col.handle;
+  }
+
+  public resetVehicleControlState(
+    vehicleId: string,
+    safePos?: { x: number; y: number; z: number; yawRad?: number }
+  ): void {
+    const rt = this.vehicleRuntimes.get(vehicleId);
+    if (!rt) return;
+
+    const v = rt.state;
+    v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    v.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    v.body.resetForces(true);
+    v.body.resetTorques(true);
+
+    if (safePos) {
+      v.body.setTranslation({ x: safePos.x, y: safePos.y, z: safePos.z }, true);
+      if (safePos.yawRad !== undefined) {
+        const q = new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(0, 1, 0),
+          safePos.yawRad
+        );
+        v.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+      }
+    }
+
+    v.body.wakeUp();
+
+    v.steerAngle = 0;
+    v.throttle = 0;
+    v.braking = false;
+    v.speedMs = 0;
+
+    rt.reverseEngaged = false;
+    rt.readyForImmediateReverse = true;
+    rt.brakeHoldSec = 0;
+    rt.parkedIdleSec = 0;
+    rt.lastDriveForce = 0;
+    rt.lastThrottleInput = 0;
+    rt.lastSteerInput = 0;
+    rt.lastHandbrake = false;
+    rt.freezeDetector.reset();
+    rt.lastFreezeStatus = rt.freezeDetector.getStatus();
+
+    const t = v.body.translation();
+    const r = v.body.rotation();
+    v.position.set(t.x, t.y, t.z);
+    v.quaternion.set(r.x, r.y, r.z, r.w);
+  }
+
+  public getVehicleTelemetry(vehicleId: string): VehicleTelemetrySnapshot {
+    const rt = this.vehicleRuntimes.get(vehicleId);
+    if (!rt) {
+      return {
+        ring: [],
+        freeze: {
+          suspectedFreeze: false,
+          classification: "none",
+          sustainedThrottleSec: 0,
+          displacementM: 0,
+          speedMs: 0,
+        },
+        floorGuardCount: 0,
+        boundaryCorrectionCount: 0,
+        terrainFallbackCount: 0,
+      };
+    }
+
+    return {
+      ring: rt.telemetryRing.getSamples(),
+      freeze: rt.lastFreezeStatus,
+      floorGuardCount: rt.floorGuardCount,
+      boundaryCorrectionCount: rt.boundaryCorrectionCount,
+      terrainFallbackCount: rt.terrainFallbackCount,
+    };
+  }
+
   public teleportPlayer(x: number, z: number, yaw?: number): void {
-    if (!this.playerColliderEnabled) {
-      this.playerCollider.setEnabled(true);
-      this.playerColliderEnabled = true;
+    if (this.playerDrivingPolicy !== "recovering_suspended") {
+      this.playerDrivingPolicy = "on_foot_default";
+      if (!this.playerColliderEnabled) {
+        this.playerCollider.setEnabled(true);
+        this.playerColliderEnabled = true;
+      }
     }
     const y = sampleTerrainHeight(x, z) + 1.05;
     this.playerBody.setNextKinematicTranslation({ x, y, z });
@@ -305,6 +599,41 @@ export class PhysicsWorld {
     };
   }
 
+  private queryChassisContacts(v: VehiclePhysicsState): { count: number; normalY: number } {
+    let count = 0;
+    let normalYSum = 0;
+
+    this.world.contactPairsWith(v.collider, (other) => {
+      if (other.handle === this.playerCollider.handle || other.isSensor()) {
+        return;
+      }
+      this.world.contactPair(v.collider, other, (manifold, flipped) => {
+        const nContacts = manifold.numContacts();
+        let touching = false;
+        for (let i = 0; i < nContacts; i++) {
+          if (manifold.contactDist(i) <= 0.03) {
+            touching = true;
+            break;
+          }
+        }
+        if (!touching && manifold.numSolverContacts() > 0) {
+          touching = true;
+        }
+        if (!touching) return;
+
+        const n = manifold.normal();
+        const nyOnVehicle = flipped ? n.y : -n.y;
+        count += 1;
+        normalYSum += nyOnVehicle;
+      });
+    });
+
+    return {
+      count,
+      normalY: count > 0 ? normalYSum / count : 0,
+    };
+  }
+
   public stepVehicles(
     dt: number,
     activeVehicleId: string | null,
@@ -312,19 +641,58 @@ export class PhysicsWorld {
     steerInput: number,
     handbrake: boolean
   ): void {
-    // Disable kinematic player capsule collider while driving so it never collides with
-    // or forces the dynamic vehicle chassis beneath the terrain heightfield.
-    const shouldEnablePlayerCollider = activeVehicleId === null;
-    if (this.playerColliderEnabled !== shouldEnablePlayerCollider) {
-      this.playerCollider.setEnabled(shouldEnablePlayerCollider);
-      this.playerColliderEnabled = shouldEnablePlayerCollider;
+    this.activeVehicleId = activeVehicleId;
+
+    // Manage kinematic player capsule collider policy so it never collides with own vehicle while driving.
+    if (activeVehicleId !== null) {
+      if (!this.explicitPlayerCollisionPolicy) {
+        this.playerDrivingPolicy = "mounted_ignore_own_vehicle";
+      }
+      if (this.playerColliderEnabled) {
+        this.playerCollider.setEnabled(false);
+        this.playerColliderEnabled = false;
+      }
+    } else if (!this.explicitPlayerCollisionPolicy) {
+      this.playerDrivingPolicy = "on_foot_default";
+      if (!this.playerColliderEnabled) {
+        this.playerCollider.setEnabled(true);
+        this.playerColliderEnabled = true;
+      }
     }
 
     const upWorld = new THREE.Vector3(0, 1, 0);
 
-    for (const [id, v] of this.vehicles) {
-      const isDriven = id === activeVehicleId;
+    for (const [id, rt] of this.vehicleRuntimes) {
+      const v = rt.state;
       const spec = v.spec;
+      const isDriven = id === activeVehicleId;
+      const isTwoWheeler = rt.isTwoWheeler;
+      const wheelCount = isTwoWheeler ? 2 : 4;
+
+      const appliedThrottle = isDriven ? throttleInput : 0;
+      const appliedSteer = isDriven ? steerInput : 0;
+      const appliedHandbrake = isDriven ? handbrake : false;
+
+      rt.lastThrottleInput = appliedThrottle;
+      rt.lastSteerInput = appliedSteer;
+      rt.lastHandbrake = appliedHandbrake;
+      v.throttle = appliedThrottle;
+
+      const hasDriverInput =
+        isDriven &&
+        (Math.abs(appliedThrottle) > 0.02 || Math.abs(appliedSteer) > 0.02 || appliedHandbrake);
+
+      if (hasDriverInput) {
+        if (v.body.isSleeping()) {
+          v.body.wakeUp();
+        }
+        rt.parkedIdleSec = 0;
+      } else if (v.body.isSleeping()) {
+        // Keep idle sleeping vehicles asleep without injecting spurious wake impulses.
+        rt.lastDriveForce = 0;
+        v.braking = false;
+        continue;
+      }
 
       const t = v.body.translation();
       const r = v.body.rotation();
@@ -336,151 +704,383 @@ export class PhysicsWorld {
       const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quat).normalize();
 
       const linVel = v.body.linvel();
+      const angVelRaw = v.body.angvel();
       const vel = new THREE.Vector3(linVel.x, linVel.y, linVel.z);
+      const angVel = new THREE.Vector3(angVelRaw.x, angVelRaw.y, angVelRaw.z);
+
       const forwardSpeed = vel.dot(forward);
-      const lateralSpeed = vel.dot(right);
       const maxSpeedMs = spec.maxSpeedKmh / 3.6;
 
       // Smooth steering angle with speed-sensitive attenuation
       const speedRatio = Math.min(1, Math.abs(forwardSpeed) / 28);
-      const targetSteer = isDriven ? -steerInput * spec.maxSteerRad * (1 - speedRatio * 0.45) : 0;
+      const targetSteer = isDriven
+        ? -appliedSteer * spec.maxSteerRad * (1 - speedRatio * 0.45)
+        : 0;
       v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * 8.5);
-      v.throttle = isDriven ? throttleInput : 0;
 
-      // 4-wheel raycast spring-damper suspension
+      // 2-wheel centerline model for motorcycles/scooters (`PH-04`), 4-wheel model for cars
       const halfWB = spec.wheelbaseM * 0.5;
       const halfTW = spec.trackWidthM * 0.5;
-      const wheelLocalOffsets: [number, number, number][] = [
-        [-halfTW, -spec.heightM * 0.25, -halfWB], // FL
-        [halfTW, -spec.heightM * 0.25, -halfWB], // FR
-        [-halfTW, -spec.heightM * 0.25, halfWB], // RL
-        [halfTW, -spec.heightM * 0.25, halfWB], // RR
-      ];
+      const anchorY = -spec.heightM * 0.25;
+      const wheelLocalOffsets: ReadonlyArray<readonly [number, number, number]> = isTwoWheeler
+        ? [
+            [0, anchorY, -halfWB], // Front centerline wheel
+            [0, anchorY, halfWB], // Rear centerline wheel
+          ]
+        : [
+            [-halfTW, anchorY, -halfWB], // FL
+            [halfTW, anchorY, -halfWB], // FR
+            [-halfTW, anchorY, halfWB], // RL
+            [halfTW, anchorY, halfWB], // RR
+          ];
 
-      let groundedWheels = 0;
       const rayMaxLen = spec.suspensionRestM + spec.wheelRadiusM + 0.14;
       const mass = v.body.mass();
+      const perWheelSpringFactor = 1.12 / wheelCount;
+      const perWheelDampingFactor = 1.0 / wheelCount;
+      const maxWheelForce = mass * 9.81 * (3.6 / wheelCount);
 
-      for (let i = 0; i < 4; i++) {
+      let groundedWheels = 0;
+      const avgNormal = new THREE.Vector3(0, 0, 0);
+      const wheelComps: number[] = [];
+
+      for (let i = 0; i < wheelCount; i++) {
         const local = wheelLocalOffsets[i]!;
         const worldOrigin = new THREE.Vector3(local[0], local[1], local[2])
           .applyQuaternion(quat)
           .add(pos);
-        const groundY = sampleTerrainHeight(worldOrigin.x, worldOrigin.z);
-        const distToGround = worldOrigin.y - groundY;
 
-        if (distToGround <= rayMaxLen && up.y > 0.25) {
+        let hitDist: number | null = null;
+        let hitNormal: THREE.Vector3 | null = null;
+
+        if (up.y > 0.25) {
+          const ray = new RAPIER.Ray(
+            { x: worldOrigin.x, y: worldOrigin.y, z: worldOrigin.z },
+            { x: -up.x, y: -up.y, z: -up.z }
+          );
+          const hit = this.world.castRayAndGetNormal(
+            ray,
+            rayMaxLen,
+            true,
+            RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+            undefined,
+            v.collider,
+            v.body,
+            (col) => {
+              if (col.handle === this.playerCollider.handle || col.handle === v.collider.handle) {
+                return false;
+              }
+              if (this.buildingColliderHandles.has(col.handle)) {
+                return false;
+              }
+              const tag = this.staticObstacleTags.get(col.handle);
+              if (tag === "pole" || tag === "wall") {
+                return false;
+              }
+              return true;
+            }
+          );
+
+          if (hit && hit.timeOfImpact > 1e-4 && hit.normal.y >= 0.45) {
+            hitDist = hit.timeOfImpact;
+            hitNormal = new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z).normalize();
+          } else {
+            // Analytical terrain fallback ONLY when outside heightfield bounds or if ray missed below tolerance (`PH-05`)
+            const terrainY = sampleTerrainHeight(worldOrigin.x, worldOrigin.z);
+            const analyticalDist = worldOrigin.y - terrainY;
+            const outOfHeightfield =
+              Math.abs(worldOrigin.x) > HEIGHTFIELD_HALF_EXTENT - 5 ||
+              Math.abs(worldOrigin.z) > HEIGHTFIELD_HALF_EXTENT - 5;
+            if (outOfHeightfield || analyticalDist <= rayMaxLen - 0.16) {
+              if (analyticalDist <= rayMaxLen) {
+                hitDist = Math.max(0.01, analyticalDist);
+                const [nx, ny, nz] = sampleTerrainNormal(worldOrigin.x, worldOrigin.z);
+                hitNormal = new THREE.Vector3(nx, ny, nz).normalize();
+                rt.terrainFallbackCount += 1;
+              }
+            }
+          }
+        }
+
+        if (hitDist !== null && hitNormal !== null && hitDist <= rayMaxLen && up.y > 0.25) {
           groundedWheels += 1;
-          const compression = Math.max(0, Math.min(1, (rayMaxLen - distToGround) / spec.suspensionRestM));
-          v.wheelCompressions[i] = compression;
+          avgNormal.add(hitNormal);
 
-          const springForce = compression * spec.suspensionStiffness * (mass * 0.28);
-          const dampingForce = -vel.y * spec.suspensionDamping * (mass * 0.25);
-          const totalUp = Math.max(0, (springForce + dampingForce) * dt);
+          const compression = clamp((rayMaxLen - hitDist) / spec.suspensionRestM, 0, 1);
+          wheelComps.push(compression);
+
+          // Point velocity at wheel mount along surface normal prevents bogus damping on ramps
+          const rArm = worldOrigin.clone().sub(pos);
+          const vPoint = angVel.clone().cross(rArm).add(vel);
+          const vAlongNormal = vPoint.dot(hitNormal);
+
+          const springForce = compression * spec.suspensionStiffness * (mass * perWheelSpringFactor);
+          const dampingForce = -vAlongNormal * spec.suspensionDamping * (mass * perWheelDampingFactor);
+          const totalForce = clamp(springForce + dampingForce, 0, maxWheelForce);
+          const totalImpulse = totalForce * dt;
 
           v.body.applyImpulseAtPoint(
-            { x: up.x * totalUp, y: up.y * totalUp, z: up.z * totalUp },
+            {
+              x: hitNormal.x * totalImpulse,
+              y: hitNormal.y * totalImpulse,
+              z: hitNormal.z * totalImpulse,
+            },
             { x: worldOrigin.x, y: worldOrigin.y, z: worldOrigin.z },
             true
           );
         } else {
-          v.wheelCompressions[i] = 0;
+          wheelComps.push(0);
         }
       }
 
+      // Populate 4-slot wheelCompressions compatible with VehicleFactory.syncVehicleRig
+      if (isTwoWheeler) {
+        const frontComp = wheelComps[0] ?? 0;
+        const rearComp = wheelComps[1] ?? 0;
+        v.wheelCompressions[0] = frontComp;
+        v.wheelCompressions[1] = frontComp;
+        v.wheelCompressions[2] = rearComp;
+        v.wheelCompressions[3] = rearComp;
+      } else {
+        v.wheelCompressions[0] = wheelComps[0] ?? 0;
+        v.wheelCompressions[1] = wheelComps[1] ?? 0;
+        v.wheelCompressions[2] = wheelComps[2] ?? 0;
+        v.wheelCompressions[3] = wheelComps[3] ?? 0;
+      }
+
+      const groundedFraction = groundedWheels / wheelCount;
+      rt.lastGroundedWheels = groundedWheels;
+      rt.lastWheelContactFraction = groundedFraction;
+
       if (groundedWheels > 0) {
-        let driveForce = 0;
-        v.braking = false;
+        avgNormal.normalize();
+      } else {
+        avgNormal.copy(upWorld);
+      }
+
+      // Compute surface-aligned drive & lateral tangent directions so ramps receive true uphill thrust
+      const driveDir = forward
+        .clone()
+        .addScaledVector(avgNormal, -forward.dot(avgNormal));
+      if (driveDir.lengthSq() > 1e-6) {
+        driveDir.normalize();
+      } else {
+        driveDir.copy(forward);
+      }
+      const lateralDir = right
+        .clone()
+        .addScaledVector(avgNormal, -right.dot(avgNormal));
+      if (lateralDir.lengthSq() > 1e-6) {
+        lateralDir.normalize();
+      } else {
+        lateralDir.copy(right);
+      }
+
+      const slopeForwardSpeed = vel.dot(driveDir);
+      const slopeLateralSpeed = vel.dot(lateralDir);
+      const slopeGravityAlongFwd = -mass * 9.81 * driveDir.y;
+
+      const hx = spec.widthM * 0.48;
+      const hy = spec.heightM * 0.36;
+      const hz = spec.lengthM * 0.48;
+      const iRoll = (mass * (hx * hx + hy * hy)) / 3;
+      const iPitch = (mass * (hy * hy + hz * hz)) / 3;
+      const iYaw = (mass * (hx * hx + hz * hz)) / 3;
+
+      let driveForce = 0;
+      v.braking = false;
+
+      if (groundedWheels > 0) {
+        // Touring motorcycle service brake tuned for clean 6-13m stop from 30 km/h (< 15m, PH-14/A10)
+        const serviceBrakeForce = isTwoWheeler
+          ? Math.min(spec.maxBrakeForce, mass * 3.55)
+          : Math.min(spec.maxBrakeForce, mass * 4.8);
+        const handbrakeMaxForce = isTwoWheeler
+          ? Math.min(spec.maxBrakeForce, mass * 6.5)
+          : spec.maxBrakeForce;
+        const maxReverseSpeedMs = maxSpeedMs * 0.38;
 
         if (isDriven) {
-          if (handbrake) {
+          if (appliedHandbrake) {
             v.braking = true;
-            driveForce = -Math.sign(forwardSpeed) * Math.min(Math.abs(forwardSpeed) * mass * 6, spec.maxBrakeForce);
-          } else if (throttleInput > 0.05) {
-            if (forwardSpeed < -0.5) {
+            rt.reverseEngaged = false;
+            rt.readyForImmediateReverse = false;
+            rt.brakeHoldSec = 0;
+            driveForce = clamp(
+              -slopeForwardSpeed * mass * 8.0 - slopeGravityAlongFwd,
+              -handbrakeMaxForce,
+              handbrakeMaxForce
+            );
+          } else if (appliedThrottle > 0.05) {
+            rt.reverseEngaged = false;
+            rt.readyForImmediateReverse = false;
+            rt.brakeHoldSec = 0;
+            if (slopeForwardSpeed < -REVERSE_SPEED_THRESHOLD_MS) {
               v.braking = true;
-              driveForce = spec.maxBrakeForce;
-            } else if (forwardSpeed < maxSpeedMs) {
-              driveForce = throttleInput * spec.maxEngineForce;
+              const maxStopForce =
+                (-slopeForwardSpeed * mass) / Math.max(dt, 1e-4) +
+                Math.max(0, -slopeGravityAlongFwd);
+              driveForce = Math.min(serviceBrakeForce, maxStopForce);
+            } else if (slopeForwardSpeed < maxSpeedMs) {
+              driveForce = appliedThrottle * spec.maxEngineForce * groundedFraction;
+            } else {
+              driveForce = -(slopeForwardSpeed - maxSpeedMs) * mass * 2.0;
             }
-          } else if (throttleInput < -0.05) {
-            if (forwardSpeed > 0.5) {
+          } else if (appliedThrottle < -0.05) {
+            // Brake-to-reverse gate (`PH-10`): NEVER snap straight from forward motion into reverse
+            if (slopeForwardSpeed > REVERSE_SPEED_THRESHOLD_MS) {
               v.braking = true;
-              driveForce = -spec.maxBrakeForce;
-            } else if (forwardSpeed > -maxSpeedMs * 0.38) {
-              driveForce = throttleInput * spec.maxEngineForce * 0.65;
+              rt.reverseEngaged = false;
+              rt.readyForImmediateReverse = false;
+              rt.brakeHoldSec = 0;
+              const maxStopForce =
+                (slopeForwardSpeed * mass) / Math.max(dt, 1e-4) +
+                Math.max(0, slopeGravityAlongFwd);
+              driveForce = -Math.min(serviceBrakeForce, maxStopForce);
+            } else {
+              if (!rt.reverseEngaged) {
+                if (rt.readyForImmediateReverse) {
+                  rt.reverseEngaged = true;
+                } else {
+                  rt.brakeHoldSec += dt;
+                  if (rt.brakeHoldSec >= REVERSE_HOLD_DELAY_SEC) {
+                    rt.reverseEngaged = true;
+                  }
+                }
+              }
+
+              if (!rt.reverseEngaged) {
+                // Holding cleanly at zero speed during brake-to-reverse delay
+                v.braking = true;
+                driveForce = clamp(
+                  -slopeForwardSpeed * mass * 10.0 - slopeGravityAlongFwd,
+                  -serviceBrakeForce,
+                  serviceBrakeForce
+                );
+              } else {
+                v.braking = false;
+                if (slopeForwardSpeed > -maxReverseSpeedMs) {
+                  driveForce = appliedThrottle * spec.maxEngineForce * 0.65 * groundedFraction;
+                } else {
+                  driveForce = -(slopeForwardSpeed + maxReverseSpeedMs) * mass * 3.0;
+                }
+              }
             }
           } else {
-            // Natural rolling resistance
-            driveForce = -forwardSpeed * mass * 0.55;
+            // Neutral throttle: natural rolling resistance + arm immediate reverse once stopped
+            rt.brakeHoldSec = 0;
+            if (Math.abs(slopeForwardSpeed) <= REVERSE_SPEED_THRESHOLD_MS) {
+              rt.reverseEngaged = false;
+              rt.readyForImmediateReverse = true;
+            } else {
+              rt.readyForImmediateReverse = false;
+            }
+            driveForce = -slopeForwardSpeed * mass * 0.55;
           }
         } else {
-          // Parked vehicles apply gentle holding brake so they never roll away on campus slopes
-          driveForce = -forwardSpeed * mass * 4.5;
+          // Parked holding brake so idle vehicles never roll away on slopes
+          rt.reverseEngaged = false;
+          rt.brakeHoldSec = 0;
+          const holdMax = spec.maxBrakeForce;
+          driveForce = clamp(
+            -slopeForwardSpeed * mass * 6.0 - slopeGravityAlongFwd,
+            -holdMax,
+            holdMax
+          );
+        }
+
+        // Low-speed wall-contact pivot relief so nose contact never locks steering dead (`A12`)
+        const lowSpeedPivot =
+          isDriven &&
+          !appliedHandbrake &&
+          Math.abs(slopeForwardSpeed) <= 0.45 &&
+          Math.abs(appliedThrottle) > 0.1 &&
+          Math.abs(appliedSteer) > 0.1;
+
+        if (lowSpeedPivot && rt.lastChassisContactCount > 0 && appliedThrottle > 0.1) {
+          driveForce *= 0.22;
         }
 
         // Lateral tire grip (reduced slightly under handbrake for controlled turns)
-        const grip = handbrake && isDriven ? spec.lateralGrip * 0.42 : spec.lateralGrip;
-        const lateralForce = -lateralSpeed * mass * grip;
+        const grip = appliedHandbrake && isDriven ? spec.lateralGrip * 0.42 : spec.lateralGrip;
+        const lateralForce = -slopeLateralSpeed * mass * grip;
 
-        const fx = (forward.x * driveForce + right.x * lateralForce) * dt;
-        const fz = (forward.z * driveForce + right.z * lateralForce) * dt;
-        v.body.applyImpulse({ x: fx, y: 0, z: fz }, true);
+        const ix = (driveDir.x * driveForce + lateralDir.x * lateralForce) * dt;
+        const iy = (driveDir.y * driveForce + lateralDir.y * lateralForce) * dt;
+        const iz = (driveDir.z * driveForce + lateralDir.z * lateralForce) * dt;
+        v.body.applyImpulse({ x: ix, y: iy, z: iz }, true);
 
-        // Steering yaw torque proportional to forward speed
-        if (isDriven && Math.abs(forwardSpeed) > 0.25) {
-          const dirSign = forwardSpeed >= 0 ? 1 : -1;
-          const speedFactor = Math.min(1, Math.abs(forwardSpeed) / 7.5);
-          const desiredYawRate = v.steerAngle * 2.75 * speedFactor * dirSign;
-          const angVel = v.body.angvel();
-          const yawImpulse = (desiredYawRate - angVel.y) * mass * 0.92 * dt;
-          v.body.applyTorqueImpulse({ x: 0, y: yawImpulse, z: 0 }, true);
+        // Steering yaw torque (including low-speed pivot torque for obstacle escape)
+        if (isDriven) {
+          if (lowSpeedPivot) {
+            const pivotSign = Math.sign(appliedThrottle);
+            const desiredYawRate = v.steerAngle * 1.1 * pivotSign;
+            const yawGain = Math.max(mass * 1.2, iYaw * 14.0);
+            const yawImpulse = (desiredYawRate - angVel.y) * yawGain * dt;
+            v.body.applyTorqueImpulse({ x: 0, y: yawImpulse, z: 0 }, true);
+          } else if (Math.abs(slopeForwardSpeed) > 0.25) {
+            const dirSign = slopeForwardSpeed >= 0 ? 1 : -1;
+            const speedFactor = Math.min(1, Math.abs(slopeForwardSpeed) / 7.5);
+            const desiredYawRate = v.steerAngle * 2.75 * speedFactor * dirSign;
+            const yawGain = Math.max(mass * 0.92, iYaw * 4.5);
+            const yawImpulse = (desiredYawRate - angVel.y) * yawGain * dt;
+            v.body.applyTorqueImpulse({ x: 0, y: yawImpulse, z: 0 }, true);
+          }
         }
       }
 
-      // Self-righting stabilization torque so vehicles never get stuck upside-down
-      const tiltAxis = new THREE.Vector3().crossVectors(up, upWorld);
-      const tiltMag = tiltAxis.length();
-      if (tiltMag > 0.02) {
-        const stabilize = mass * (up.y < 0.45 ? 14 : 5.5) * dt;
+      rt.lastDriveForce = driveForce;
+
+      // Critically damped roll & pitch stabilization (`PH-11`):
+      // Aligns smoothly with ground/ramp normal while keeping two-wheelers rock-steady without oscillation.
+      const targetUp = groundedWheels > 0 && avgNormal.y > 0.7 ? avgNormal : upWorld;
+      const tiltAxis = new THREE.Vector3().crossVectors(up, targetUp);
+      const rollErr = tiltAxis.dot(forward);
+      const pitchErr = tiltAxis.dot(right);
+      const angVelRoll = angVel.dot(forward);
+      const angVelPitch = angVel.dot(right);
+
+      const severeTilt = up.y < 0.45;
+      const wnRoll = isTwoWheeler ? (severeTilt ? 13.0 : 12.0) : severeTilt ? 9.0 : 6.5;
+      const wnPitch = isTwoWheeler ? (severeTilt ? 7.5 : 4.5) : severeTilt ? 7.0 : 4.0;
+      const zetaRoll = isTwoWheeler ? 1.1 : 1.0;
+      const zetaPitch = 0.95;
+
+      const kpRoll = iRoll * wnRoll * wnRoll;
+      const kdRoll = iRoll * 2.0 * zetaRoll * wnRoll;
+      const kpPitch = iPitch * wnPitch * wnPitch;
+      const kdPitch = iPitch * 2.0 * zetaPitch * wnPitch;
+
+      const tauRoll = (rollErr * kpRoll - angVelRoll * kdRoll) * dt;
+      const tauPitch = (pitchErr * kpPitch - angVelPitch * kdPitch) * dt;
+
+      if (Math.abs(tauRoll) > 1e-5 || Math.abs(tauPitch) > 1e-5) {
         v.body.applyTorqueImpulse(
           {
-            x: tiltAxis.x * stabilize,
-            y: tiltAxis.y * stabilize,
-            z: tiltAxis.z * stabilize,
+            x: forward.x * tauRoll + right.x * tauPitch,
+            y: forward.y * tauRoll + right.y * tauPitch,
+            z: forward.z * tauRoll + right.z * tauPitch,
           },
           true
         );
       }
 
-      // Soft world boundary containment
-      if (Math.abs(pos.x) > 495 || Math.abs(pos.z) > 495) {
-        const clampedX = Math.max(-492, Math.min(492, pos.x));
-        const clampedZ = Math.max(-492, Math.min(492, pos.z));
-        v.body.setTranslation({ x: clampedX, y: sampleTerrainHeight(clampedX, clampedZ) + 1.2, z: clampedZ }, true);
-        v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      }
-
-      // Sync cached visual transforms, enforce terrain floor guard & wheel spin
-      let t2 = v.body.translation();
-      const minVehY = sampleTerrainHeight(t2.x, t2.z) + spec.heightM * 0.42;
-      if (t2.y < minVehY) {
-        const lv = v.body.linvel();
-        v.body.setTranslation({ x: t2.x, y: minVehY + 0.04, z: t2.z }, true);
-        if (lv.y < 0) {
-          v.body.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
+      // Allow parked settled vehicles to sleep cleanly (`PH-09`)
+      if (!isDriven) {
+        const linSpeed = vel.length();
+        const angSpeed = angVel.length();
+        if (groundedWheels > 0 && up.y > 0.92 && linSpeed < 0.08 && angSpeed < 0.12) {
+          rt.parkedIdleSec += dt;
+          if (rt.parkedIdleSec >= 0.6) {
+            v.body.setLinvel({ x: 0, y: 0, z: 0 }, false);
+            v.body.setAngvel({ x: 0, y: 0, z: 0 }, false);
+            v.body.sleep();
+          }
+        } else {
+          rt.parkedIdleSec = 0;
         }
-        t2 = v.body.translation();
-      }
-      const r2 = v.body.rotation();
-      v.position.set(t2.x, t2.y, t2.z);
-      v.quaternion.set(r2.x, r2.y, r2.z, r2.w);
-      v.speedMs = forwardSpeed;
-      v.wheelSpinRad = (v.wheelSpinRad + (forwardSpeed / spec.wheelRadiusM) * dt) % (Math.PI * 2);
-
-      // Keep kinematic player synced to driven vehicle (with player collider disabled)
-      if (isDriven) {
-        this.playerBody.setNextKinematicTranslation({ x: t2.x, y: t2.y + 0.6, z: t2.z });
+      } else {
+        rt.parkedIdleSec = 0;
       }
     }
   }
@@ -488,9 +1088,123 @@ export class PhysicsWorld {
   public stepSimulation(dt: number): void {
     this.world.timestep = dt;
     this.world.step();
+    this.simulationTick += 1;
+    this.simulationTimeSec += dt;
+    this.publishPostStepSnapshots(dt);
   }
 
-  /** Raycast static world colliders (buildings/terrain) to prevent camera clipping. */
+  /**
+   * Reads authoritative post-step transforms and velocities from Rapier after `stepSimulation`,
+   * enforces instrumented boundary/floor guards, updates telemetry & freeze detection, and syncs
+   * the parked kinematic player body while driving (`ST-07`, `PH-16`).
+   * Idempotent if called again on the same simulation tick.
+   */
+  public publishPostStepSnapshots(dt: number): void {
+    const isNewTick = this.lastPublishedTick !== this.simulationTick;
+    this.lastPublishedTick = this.simulationTick;
+
+    for (const [id, rt] of this.vehicleRuntimes) {
+      const v = rt.state;
+      const spec = v.spec;
+
+      let t = v.body.translation();
+
+      // Soft world boundary containment (instrumented, `PH-12`)
+      if (Math.abs(t.x) > 495 || Math.abs(t.z) > 495) {
+        const clampedX = Math.max(-492, Math.min(492, t.x));
+        const clampedZ = Math.max(-492, Math.min(492, t.z));
+        v.body.setTranslation(
+          {
+            x: clampedX,
+            y: sampleTerrainHeight(clampedX, clampedZ) + computeEquilibriumRideHeight(spec),
+            z: clampedZ,
+          },
+          true
+        );
+        v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        if (isNewTick) {
+          rt.boundaryCorrectionCount += 1;
+        }
+        t = v.body.translation();
+      }
+
+      // Terrain floor guard (instrumented, `PH-12`: should stay 0 on all normal authored routes)
+      const minVehY = sampleTerrainHeight(t.x, t.z) + spec.heightM * 0.42;
+      if (t.y < minVehY) {
+        const lv = v.body.linvel();
+        v.body.setTranslation({ x: t.x, y: minVehY + 0.04, z: t.z }, true);
+        if (lv.y < 0) {
+          v.body.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
+        }
+        if (isNewTick) {
+          rt.floorGuardCount += 1;
+        }
+        t = v.body.translation();
+      }
+
+      const r = v.body.rotation();
+      const lv = v.body.linvel();
+      const av = v.body.angvel();
+
+      v.position.set(t.x, t.y, t.z);
+      v.quaternion.set(r.x, r.y, r.z, r.w);
+
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(v.quaternion).normalize();
+      const forwardSpeed = lv.x * forward.x + lv.y * forward.y + lv.z * forward.z;
+      v.speedMs = forwardSpeed;
+
+      if (isNewTick) {
+        // Derive wheel spin from authoritative post-step longitudinal velocity
+        const spinScale = rt.lastGroundedWheels > 0 ? 1.0 : 0.25;
+        v.wheelSpinRad =
+          (v.wheelSpinRad + ((forwardSpeed * spinScale) / spec.wheelRadiusM) * dt) % (Math.PI * 2);
+
+        const contacts = this.queryChassisContacts(v);
+        rt.lastChassisContactCount = contacts.count;
+        rt.lastChassisContactNormalY = contacts.normalY;
+
+        const sample: VehicleTelemetrySample = {
+          tick: this.simulationTick,
+          simTimeSec: this.simulationTimeSec,
+          vehicleId: id,
+          throttle: rt.lastThrottleInput,
+          steer: rt.lastSteerInput,
+          handbrake: rt.lastHandbrake,
+          position: [t.x, t.y, t.z],
+          quaternion: [r.x, r.y, r.z, r.w],
+          linvel: [lv.x, lv.y, lv.z],
+          angvel: [av.x, av.y, av.z],
+          forwardSpeedMs: forwardSpeed,
+          sleeping: v.body.isSleeping(),
+          groundedWheels: rt.lastGroundedWheels,
+          wheelContactFraction: rt.lastWheelContactFraction,
+          wheelCompressions: [
+            v.wheelCompressions[0],
+            v.wheelCompressions[1],
+            v.wheelCompressions[2],
+            v.wheelCompressions[3],
+          ],
+          chassisContactCount: contacts.count,
+          chassisContactNormalY: contacts.normalY,
+          driveForce: rt.lastDriveForce,
+          braking: v.braking,
+          terrainFallbackCount: rt.terrainFallbackCount,
+          floorGuardCount: rt.floorGuardCount,
+          boundaryCorrectionCount: rt.boundaryCorrectionCount,
+        };
+
+        rt.telemetryRing.push(sample);
+        rt.lastFreezeStatus = rt.freezeDetector.evaluate(sample, dt, this.simulationPaused);
+      }
+
+      // Keep kinematic player synced to driven vehicle post-step (with player collider disabled)
+      if (this.activeVehicleId === id) {
+        this.playerBody.setNextKinematicTranslation({ x: t.x, y: t.y + 0.6, z: t.z });
+      }
+    }
+  }
+
+  /** Raycast static world colliders (buildings/walls) to prevent camera clipping. */
   public raycastCameraObstacle(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
@@ -508,12 +1222,229 @@ export class PhysicsWorld {
       undefined,
       this.playerCollider,
       this.playerBody,
-      (col) => this.buildingColliderHandles.has(col.handle)
+      (col) =>
+        this.buildingColliderHandles.has(col.handle) ||
+        this.staticObstacleTags.get(col.handle) === "wall"
     );
     return hit ? hit.timeOfImpact : null;
   }
 
-  /** Check whether a candidate exit position beside a vehicle is clear of buildings. */
+  /**
+   * Evaluates left, right, rear-left, rear-right, and rear exit candidates around a vehicle
+   * using capsule volume clearance, path sweep rays, slope validation (< 42 deg), and
+   * chassis clearance >= widthM * 0.5 + 0.55 m (`ST-11`, `A08`).
+   */
+  public findSafeExitPosition(vehicleId: string): SafeExitResult {
+    const v = this.vehicles.get(vehicleId);
+    if (!v) {
+      return { ok: false, reason: "vehicle_not_found" };
+    }
+
+    const spec = v.spec;
+    const t = v.body.translation();
+    const r = v.body.rotation();
+    const pos = new THREE.Vector3(t.x, t.y, t.z);
+    const quat = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+
+    const fwd3 = new THREE.Vector3(0, 0, -1).applyQuaternion(quat);
+    const fwdXZ = new THREE.Vector3(fwd3.x, 0, fwd3.z);
+    if (fwdXZ.lengthSq() < 1e-6) {
+      fwdXZ.set(0, 0, -1);
+    } else {
+      fwdXZ.normalize();
+    }
+    const rightXZ = new THREE.Vector3(-fwdXZ.z, 0, fwdXZ.x).normalize();
+    const leftXZ = rightXZ.clone().negate();
+    const rearXZ = fwdXZ.clone().negate();
+
+    const minChassisClearance = spec.widthM * 0.5 + 0.55;
+    const sideDist = Math.max(minChassisClearance + 0.2, spec.widthM * 0.5 + 0.75);
+    const rearDiagSide = Math.max(minChassisClearance + 0.15, spec.widthM * 0.5 + 0.7);
+    const rearDiagBack = spec.lengthM * 0.5 + 0.65;
+    const rearDist = Math.max(minChassisClearance + 0.3, spec.lengthM * 0.5 + 0.85);
+
+    const candidates: ReadonlyArray<{ side: string; x: number; z: number }> = [
+      { side: "left", x: pos.x + leftXZ.x * sideDist, z: pos.z + leftXZ.z * sideDist },
+      { side: "right", x: pos.x + rightXZ.x * sideDist, z: pos.z + rightXZ.z * sideDist },
+      {
+        side: "rear-left",
+        x: pos.x + leftXZ.x * rearDiagSide + rearXZ.x * rearDiagBack,
+        z: pos.z + leftXZ.z * rearDiagSide + rearXZ.z * rearDiagBack,
+      },
+      {
+        side: "rear-right",
+        x: pos.x + rightXZ.x * rearDiagSide + rearXZ.x * rearDiagBack,
+        z: pos.z + rightXZ.z * rearDiagSide + rearXZ.z * rearDiagBack,
+      },
+      { side: "rear", x: pos.x + rearXZ.x * rearDist, z: pos.z + rearXZ.z * rearDist },
+    ];
+
+    const exitCapsule = new RAPIER.Capsule(PLAYER_CAPSULE_HALF_HEIGHT, PLAYER_CAPSULE_RADIUS);
+    const identityRot = { x: 0, y: 0, z: 0, w: 1 };
+    const obstaclePredicate = (col: RAPIER.Collider): boolean => {
+      if (col.handle === this.playerCollider.handle || col.isSensor()) return false;
+      if (col.handle === this.groundColliderHandle) return false;
+      if (col.shape.type === RAPIER.ShapeType.HeightField) return false;
+      const tag = this.staticObstacleTags.get(col.handle);
+      if (tag === "ramp" || tag === "curb") return false;
+      return true;
+    };
+
+    const probeOffsets: ReadonlyArray<readonly [number, number]> = [
+      [0, 0],
+      [PLAYER_CAPSULE_RADIUS * 0.9, 0],
+      [-PLAYER_CAPSULE_RADIUS * 0.9, 0],
+      [0, PLAYER_CAPSULE_RADIUS * 0.9],
+      [0, -PLAYER_CAPSULE_RADIUS * 0.9],
+    ];
+
+    for (const candidate of candidates) {
+      const { x: cx, z: cz, side } = candidate;
+      if (!Number.isFinite(cx) || !Number.isFinite(cz) || Math.abs(cx) > 502 || Math.abs(cz) > 502) {
+        continue;
+      }
+
+      const horizDist = Math.hypot(cx - pos.x, cz - pos.z);
+      if (horizDist < minChassisClearance) {
+        continue;
+      }
+
+      // 1. Sample walkable ground height & surface slope at candidate
+      const probeStartY = pos.y + 1.4;
+      const downRay = new RAPIER.Ray({ x: cx, y: probeStartY, z: cz }, { x: 0, y: -1, z: 0 });
+      const groundHit = this.world.castRayAndGetNormal(
+        downRay,
+        6.0,
+        true,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        undefined,
+        this.playerCollider,
+        this.playerBody,
+        (col) => col.handle !== v.collider.handle && col.handle !== this.playerCollider.handle
+      );
+
+      let groundY: number;
+      let groundNormalY: number;
+      if (groundHit) {
+        // Started inside a solid wall/building
+        if (groundHit.timeOfImpact <= 0.05) {
+          continue;
+        }
+        const hitTag = this.staticObstacleTags.get(groundHit.collider.handle);
+        if (
+          this.buildingColliderHandles.has(groundHit.collider.handle) ||
+          hitTag === "wall" ||
+          hitTag === "pole"
+        ) {
+          continue;
+        }
+        groundY = probeStartY - groundHit.timeOfImpact;
+        groundNormalY = groundHit.normal.y;
+      } else {
+        groundY = sampleTerrainHeight(cx, cz);
+        const [, ny] = sampleTerrainNormal(cx, cz);
+        groundNormalY = ny;
+      }
+
+      if (!Number.isFinite(groundY) || !Number.isFinite(groundNormalY)) {
+        continue;
+      }
+      if (groundNormalY <= EXIT_MAX_SLOPE_COS) {
+        continue;
+      }
+      const approxVehicleBaseY = pos.y - spec.heightM * 0.5;
+      if (Math.abs(groundY - approxVehicleBaseY) > 1.8) {
+        continue;
+      }
+
+      // 2. Full capsule volume intersection test against buildings, walls, poles, and vehicles
+      const capsuleCenterY =
+        groundY + PLAYER_CAPSULE_RADIUS + PLAYER_CAPSULE_HALF_HEIGHT + 0.1;
+      const overlap = this.world.intersectionWithShape(
+        { x: cx, y: capsuleCenterY, z: cz },
+        identityRot,
+        exitCapsule,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        undefined,
+        this.playerCollider,
+        this.playerBody,
+        obstaclePredicate
+      );
+      if (overlap !== null) {
+        continue;
+      }
+
+      // 3. Swept horizontal path rays from vehicle to candidate so thin walls cannot be jumped over
+      const dirX = (cx - pos.x) / horizDist;
+      const dirZ = (cz - pos.z) / horizDist;
+      const perpX = -dirZ;
+      const perpZ = dirX;
+      let pathBlocked = false;
+      for (const rayHeight of [groundY + 0.9, groundY + 1.45]) {
+        for (const latOff of [-0.22, 0, 0.22]) {
+          const sx = pos.x + perpX * latOff;
+          const sz = pos.z + perpZ * latOff;
+          const pathRay = new RAPIER.Ray(
+            { x: sx, y: rayHeight, z: sz },
+            { x: dirX, y: 0, z: dirZ }
+          );
+          const blockHit = this.world.castRay(
+            pathRay,
+            horizDist + PLAYER_CAPSULE_RADIUS * 0.5,
+            true,
+            RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+            undefined,
+            v.collider,
+            v.body,
+            (col) => col.handle !== v.collider.handle && obstaclePredicate(col)
+          );
+          if (blockHit !== null) {
+            pathBlocked = true;
+            break;
+          }
+        }
+        if (pathBlocked) break;
+      }
+      if (pathBlocked) {
+        continue;
+      }
+
+      // 4. Multi-offset vertical overhead clearance rays across capsule footprint
+      let overheadBlocked = false;
+      const topY = groundY + 2.2;
+      const raySpan = 1.95;
+      for (const [ox, oz] of probeOffsets) {
+        const vertRay = new RAPIER.Ray({ x: cx + ox, y: topY, z: cz + oz }, { x: 0, y: -1, z: 0 });
+        const overheadHit = this.world.castRay(
+          vertRay,
+          raySpan,
+          true,
+          RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+          undefined,
+          this.playerCollider,
+          this.playerBody,
+          obstaclePredicate
+        );
+        if (overheadHit !== null) {
+          overheadBlocked = true;
+          break;
+        }
+      }
+      if (overheadBlocked) {
+        continue;
+      }
+
+      return {
+        ok: true,
+        position: new THREE.Vector3(cx, groundY, cz),
+        side,
+      };
+    }
+
+    return { ok: false, reason: "all_exit_candidates_obstructed" };
+  }
+
+  /** Check whether a candidate exit position beside a vehicle is clear of buildings/walls. */
   public isPositionClearForExit(x: number, z: number): boolean {
     const y = sampleTerrainHeight(x, z) + 1.1;
     const ray = new RAPIER.Ray({ x, y: y + 8, z }, { x: 0, y: -1, z: 0 });
@@ -525,7 +1456,11 @@ export class PhysicsWorld {
       undefined,
       undefined,
       undefined,
-      (col) => this.buildingColliderHandles.has(col.handle)
+      (col) => {
+        if (this.buildingColliderHandles.has(col.handle)) return true;
+        const tag = this.staticObstacleTags.get(col.handle);
+        return tag === "wall" || tag === "pole";
+      }
     );
     return hit === null;
   }
