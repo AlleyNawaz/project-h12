@@ -614,4 +614,183 @@ describe("InputManager focus recovery, edge-triggered actions, and listener life
 
     input.dispose();
   });
+
+  it("reports accurate lifecycle diagnostics and leaks zero DOM listeners or subscriptions across 5x route-reentry cycles (PLAY-08, T003, T040)", () => {
+    const input = new InputManager();
+    const initialDiag = input.getLifecycleDiagnostics();
+    expect(initialDiag).toEqual({
+      attached: false,
+      activeListenerCount: 0,
+      actionHandlerCount: 0,
+      focusLossListenerCount: 0,
+      pointerLockListenerCount: 0,
+      keysDownCount: 0,
+      awaitingFreshInput: false,
+      inputRevision: 0,
+    });
+
+    const canvases: MockCanvas[] = [];
+
+    for (let cycle = 1; cycle <= 5; cycle += 1) {
+      const cycleCanvas = new MockCanvas();
+      canvases.push(cycleCanvas);
+
+      let vehicleHits = 0;
+      let strikeHits = 0;
+      let focusLossHits = 0;
+      let pointerLockChanges = 0;
+
+      input.onAction("vehicle", () => {
+        vehicleHits += 1;
+      });
+      input.onAction("strike", () => {
+        strikeHits += 1;
+      });
+      input.onFocusLoss(() => {
+        focusLossHits += 1;
+      });
+      input.onPointerLock(() => {
+        pointerLockChanges += 1;
+      });
+
+      input.attach(cycleCanvas as unknown as HTMLCanvasElement);
+      // Idempotent duplicate attach inside the same route mount must not double-bind listeners
+      input.attach(cycleCanvas as unknown as HTMLCanvasElement);
+
+      const expectedDomCount =
+        mockWindow.listenerCount() + mockDocument.listenerCount() + cycleCanvas.listenerCount();
+      const attachedDiag = input.getLifecycleDiagnostics();
+      expect(attachedDiag.attached).toBe(true);
+      expect(attachedDiag.activeListenerCount).toBe(expectedDomCount);
+      expect(attachedDiag.activeListenerCount).toBe(10);
+      expect(attachedDiag.actionHandlerCount).toBe(2);
+      expect(attachedDiag.focusLossListenerCount).toBe(1);
+      expect(attachedDiag.pointerLockListenerCount).toBe(1);
+
+      // Exercise input, actions, pointer lock, and focus loss during the cycle
+      mockWindow.dispatch("keydown", makeKeyEvent("KeyW"));
+      mockWindow.dispatch("keydown", makeKeyEvent("KeyF"));
+      mockWindow.dispatch("keydown", makeKeyEvent("KeyJ"));
+      expect(input.getLifecycleDiagnostics().keysDownCount).toBe(3);
+      expect(vehicleHits).toBe(1);
+      expect(strikeHits).toBe(1);
+
+      mockDocument.pointerLockElement = cycleCanvas;
+      mockDocument.dispatch("pointerlockchange");
+      expect(pointerLockChanges).toBe(1);
+
+      mockWindow.dispatch("blur");
+      expect(focusLossHits).toBe(1);
+      expect(input.getLifecycleDiagnostics().awaitingFreshInput).toBe(true);
+      expect(input.getLifecycleDiagnostics().keysDownCount).toBe(0);
+
+      // Temporary detach(false) removes DOM listeners while preserving subscriptions
+      input.detach(false);
+      const detachedDiag = input.getLifecycleDiagnostics();
+      expect(detachedDiag.attached).toBe(false);
+      expect(detachedDiag.activeListenerCount).toBe(0);
+      expect(detachedDiag.actionHandlerCount).toBe(2);
+      expect(detachedDiag.focusLossListenerCount).toBe(1);
+      expect(detachedDiag.pointerLockListenerCount).toBe(1);
+      expect(mockWindow.listenerCount()).toBe(0);
+      expect(mockDocument.listenerCount()).toBe(0);
+      expect(cycleCanvas.listenerCount()).toBe(0);
+
+      // Re-attach then full route teardown via dispose()
+      input.attach(cycleCanvas as unknown as HTMLCanvasElement);
+      expect(input.getLifecycleDiagnostics().activeListenerCount).toBe(10);
+
+      input.dispose();
+      const disposedDiag = input.getLifecycleDiagnostics();
+      expect(disposedDiag.attached).toBe(false);
+      expect(disposedDiag.activeListenerCount).toBe(0);
+      expect(disposedDiag.actionHandlerCount).toBe(0);
+      expect(disposedDiag.focusLossListenerCount).toBe(0);
+      expect(disposedDiag.pointerLockListenerCount).toBe(0);
+      expect(disposedDiag.keysDownCount).toBe(0);
+      expect(disposedDiag.awaitingFreshInput).toBe(false);
+      expect(disposedDiag.inputRevision).toBeGreaterThan(0);
+
+      expect(mockWindow.listenerCount()).toBe(0);
+      expect(mockDocument.listenerCount()).toBe(0);
+      for (const c of canvases) {
+        expect(c.listenerCount()).toBe(0);
+      }
+
+      // Post-dispose events must never invoke stale handlers
+      mockWindow.dispatch("keydown", makeKeyEvent("KeyF"));
+      mockWindow.dispatch("keydown", makeKeyEvent("KeyJ"));
+      mockWindow.dispatch("blur");
+      expect(vehicleHits).toBe(1);
+      expect(strikeHits).toBe(1);
+      expect(focusLossHits).toBe(1);
+    }
+  });
+
+  it("clearAllHeldState resets throttle, steer, sprint, strike, drag look, and gamepad axes on modal pause, blur, and recovery (PLAY-04, T039)", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    let strikeHits = 0;
+    input.onAction("strike", () => {
+      strikeHits += 1;
+    });
+
+    // Hold throttle, right steer, sprint, handbrake, strike, drag look, and active gamepad simultaneously
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW"));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyD"));
+    mockWindow.dispatch("keydown", makeKeyEvent("ShiftLeft"));
+    mockWindow.dispatch("keydown", makeKeyEvent("Space"));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyJ"));
+    mockCanvas.dispatch("mousedown", { button: 0 });
+    mockWindow.dispatch("mousemove", { movementX: 60, movementY: -30 });
+    activeGamepads = [{ axes: [0.6, -0.8, 0.5, -0.4] }];
+
+    expect(strikeHits).toBe(1);
+    expect(input.getLifecycleDiagnostics().keysDownCount).toBe(5);
+
+    const revBefore = input.getInputRevision();
+    // Simulate modal pause / explicit recovery clearing all held state
+    input.clearAllHeldState();
+
+    const diagAfterClear = input.getLifecycleDiagnostics();
+    expect(diagAfterClear.keysDownCount).toBe(0);
+    expect(diagAfterClear.awaitingFreshInput).toBe(true);
+    expect(diagAfterClear.inputRevision).toBeGreaterThan(revBefore);
+
+    // Subsequent mousemove without fresh click/lock must not produce stuck camera spin
+    mockWindow.dispatch("mousemove", { movementX: 45, movementY: 25 });
+    // OS key repeats for held throttle / sprint / strike must be ignored
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW", { repeat: true }));
+    mockWindow.dispatch("keydown", makeKeyEvent("ShiftLeft", { repeat: true }));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyJ", { repeat: true }));
+    expect(strikeHits).toBe(1);
+
+    const sampledAfterClear = input.sampleAndConsumeLook();
+    expect(sampledAfterClear.moveForward).toBe(0);
+    expect(sampledAfterClear.moveRight).toBe(0);
+    expect(sampledAfterClear.sprint).toBe(false);
+    expect(sampledAfterClear.jump).toBe(false);
+    expect(sampledAfterClear.crouch).toBe(false);
+    expect(sampledAfterClear.handbrake).toBe(false);
+    expect(sampledAfterClear.lookDeltaX).toBe(0);
+    expect(sampledAfterClear.lookDeltaY).toBe(0);
+
+    // Gamepad stick returning to neutral unlatches neutral gate, then active deflection resumes cleanly
+    activeGamepads = [{ axes: [0, 0, 0, 0] }];
+    expect(input.sampleAndConsumeLook().moveForward).toBe(0);
+    activeGamepads = [{ axes: [0, -0.65, 0, 0] }];
+    const resumedGamepad = input.sampleAndConsumeLook();
+    expect(resumedGamepad.moveForward).toBeCloseTo(0.65, 5);
+    expect(input.isAwaitingFreshInput()).toBe(false);
+
+    // Fresh non-repeat keydown works cleanly after clearAllHeldState + blur
+    activeGamepads = [];
+    mockWindow.dispatch("blur");
+    expect(input.sampleAndConsumeLook().moveForward).toBe(0);
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW", { repeat: false }));
+    expect(input.sampleAndConsumeLook().moveForward).toBe(1);
+
+    input.dispose();
+  });
 });
