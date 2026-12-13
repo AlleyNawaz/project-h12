@@ -538,6 +538,54 @@ export const OUTFIT_PRESETS: readonly OutfitPreset[] = [
   },
 ];
 
+export const REMAPPABLE_ACTIONS = [
+  "moveForward",
+  "moveBackward",
+  "moveLeft",
+  "moveRight",
+  "sprint",
+  "interact",
+  "vehicleToggle",
+  "cameraToggle",
+  "mapToggle",
+  "photoToggle",
+  "shuttleToggle",
+] as const;
+
+export const RemappableActionSchema = z.enum(REMAPPABLE_ACTIONS);
+export type RemappableAction = z.infer<typeof RemappableActionSchema>;
+
+export const DEFAULT_REMAPPABLE_KEY_BINDINGS: Record<RemappableAction, string> = {
+  moveForward: "KeyW",
+  moveBackward: "KeyS",
+  moveLeft: "KeyA",
+  moveRight: "KeyD",
+  sprint: "ShiftLeft",
+  interact: "KeyE",
+  vehicleToggle: "KeyF",
+  cameraToggle: "KeyV",
+  mapToggle: "KeyM",
+  photoToggle: "KeyP",
+  shuttleToggle: "KeyB",
+};
+
+const NonEmptyKeyCodeSchema = z.string().trim().min(1);
+
+export const KeyBindingsSchema = z.object({
+  moveForward: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.moveForward),
+  moveBackward: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.moveBackward),
+  moveLeft: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.moveLeft),
+  moveRight: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.moveRight),
+  sprint: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.sprint),
+  interact: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.interact),
+  vehicleToggle: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.vehicleToggle),
+  cameraToggle: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.cameraToggle),
+  mapToggle: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.mapToggle),
+  photoToggle: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.photoToggle),
+  shuttleToggle: NonEmptyKeyCodeSchema.default(DEFAULT_REMAPPABLE_KEY_BINDINGS.shuttleToggle),
+});
+export type RemappableKeyBindings = z.infer<typeof KeyBindingsSchema>;
+
 export interface KeyBindings {
   forward: string;
   backward: string;
@@ -553,6 +601,8 @@ export interface KeyBindings {
   photo: string;
   recover: string;
 }
+
+export type KeyBindingsPatch = Partial<KeyBindings> & Partial<RemappableKeyBindings>;
 
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   forward: "KeyW",
@@ -570,13 +620,157 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   recover: "KeyR",
 };
 
-export interface AudioSettings {
-  muted: boolean;
-  masterVolume: number;
-  ambienceVolume: number;
-  sfxVolume: number;
-  musicVolume: number;
+const MOVEMENT_REMAPPABLE_ACTIONS = [
+  "moveForward",
+  "moveBackward",
+  "moveLeft",
+  "moveRight",
+] as const;
+
+const LEGACY_TO_REMAPPABLE_ALIAS: Partial<Record<RemappableAction, keyof KeyBindings>> = {
+  moveForward: "forward",
+  moveBackward: "backward",
+  moveLeft: "left",
+  moveRight: "right",
+  sprint: "sprint",
+  interact: "interact",
+  vehicleToggle: "vehicle",
+  cameraToggle: "camera",
+  mapToggle: "map",
+  photoToggle: "photo",
+};
+
+const MOVEMENT_FALLBACK_CODES: readonly string[] = [
+  DEFAULT_REMAPPABLE_KEY_BINDINGS.moveForward,
+  DEFAULT_REMAPPABLE_KEY_BINDINGS.moveBackward,
+  DEFAULT_REMAPPABLE_KEY_BINDINGS.moveLeft,
+  DEFAULT_REMAPPABLE_KEY_BINDINGS.moveRight,
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+];
+
+function extractValidKeyCode(raw: Record<string, unknown>, key: string): string | null {
+  const value = raw[key];
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 }
+
+function resolveRawRemappableCode(
+  raw: Record<string, unknown>,
+  action: RemappableAction
+): string | null {
+  const direct = extractValidKeyCode(raw, action);
+  if (direct !== null) return direct;
+  const legacyKey = LEGACY_TO_REMAPPABLE_ALIAS[action];
+  if (legacyKey) {
+    return extractValidKeyCode(raw, legacyKey);
+  }
+  return null;
+}
+
+/**
+ * Sanitizes any partial, legacy, or malformed keybinding record into a complete
+ * `RemappableKeyBindings` map where every action has a valid non-empty `.code`
+ * and no two movement actions share the same conflicting key code.
+ */
+export function sanitizeKeyBindings(raw: unknown): RemappableKeyBindings {
+  if (!isPlainRecord(raw)) {
+    return { ...DEFAULT_REMAPPABLE_KEY_BINDINGS };
+  }
+
+  const result: RemappableKeyBindings = { ...DEFAULT_REMAPPABLE_KEY_BINDINGS };
+
+  // Non-movement actions: preserve valid non-empty key codes or fall back to defaults.
+  for (const action of REMAPPABLE_ACTIONS) {
+    if (
+      action === "moveForward" ||
+      action === "moveBackward" ||
+      action === "moveLeft" ||
+      action === "moveRight"
+    ) {
+      continue;
+    }
+    const candidate = resolveRawRemappableCode(raw, action);
+    result[action] = candidate ?? DEFAULT_REMAPPABLE_KEY_BINDINGS[action];
+  }
+
+  // Movement actions: honor explicit non-conflicting choices first, then assign
+  // conflict-free defaults so two movement actions can never collide.
+  const claimedMovementCodes = new Set<string>();
+  const unresolvedMovement: Array<(typeof MOVEMENT_REMAPPABLE_ACTIONS)[number]> = [];
+
+  for (const action of MOVEMENT_REMAPPABLE_ACTIONS) {
+    const candidate = resolveRawRemappableCode(raw, action);
+    if (candidate !== null && !claimedMovementCodes.has(candidate)) {
+      result[action] = candidate;
+      claimedMovementCodes.add(candidate);
+    } else {
+      unresolvedMovement.push(action);
+    }
+  }
+
+  for (const action of unresolvedMovement) {
+    const preferredDefault = DEFAULT_REMAPPABLE_KEY_BINDINGS[action];
+    if (!claimedMovementCodes.has(preferredDefault)) {
+      result[action] = preferredDefault;
+      claimedMovementCodes.add(preferredDefault);
+      continue;
+    }
+    const fallback =
+      MOVEMENT_FALLBACK_CODES.find((code) => !claimedMovementCodes.has(code)) ?? preferredDefault;
+    result[action] = fallback;
+    claimedMovementCodes.add(fallback);
+  }
+
+  return result;
+}
+
+/**
+ * Projects a sanitized `RemappableKeyBindings` map onto the 13-action `KeyBindings`
+ * structure consumed by UI controls and legacy saves without losing jump/crouch/recover.
+ */
+export function toLegacyKeyBindings(
+  remappable: RemappableKeyBindings,
+  base?: Partial<KeyBindings>
+): KeyBindings {
+  return {
+    forward: remappable.moveForward,
+    backward: remappable.moveBackward,
+    left: remappable.moveLeft,
+    right: remappable.moveRight,
+    sprint: remappable.sprint,
+    jump:
+      typeof base?.jump === "string" && base.jump.trim().length > 0
+        ? base.jump.trim()
+        : DEFAULT_KEY_BINDINGS.jump,
+    crouch:
+      typeof base?.crouch === "string" && base.crouch.trim().length > 0
+        ? base.crouch.trim()
+        : DEFAULT_KEY_BINDINGS.crouch,
+    interact: remappable.interact,
+    vehicle: remappable.vehicleToggle,
+    camera: remappable.cameraToggle,
+    map: remappable.mapToggle,
+    photo: remappable.photoToggle,
+    recover:
+      typeof base?.recover === "string" && base.recover.trim().length > 0
+        ? base.recover.trim()
+        : DEFAULT_KEY_BINDINGS.recover,
+  };
+}
+
+export const AudioSettingsSchema = z.object({
+  muted: z.boolean(),
+  masterVolume: z.number().finite().min(0).max(1),
+  ambienceVolume: z.number().finite().min(0).max(1),
+  sfxVolume: z.number().finite().min(0).max(1),
+  musicVolume: z.number().finite().min(0).max(1),
+  speechVolume: z.number().finite().min(0).max(1).default(0.85),
+});
+export type AudioSettings = z.infer<typeof AudioSettingsSchema>;
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   muted: false,
@@ -584,16 +778,20 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   ambienceVolume: 0.65,
   sfxVolume: 0.85,
   musicVolume: 0.4,
+  speechVolume: 0.85,
 };
 
-export interface AccessibilitySettings {
-  subtitles: boolean;
-  highContrastHud: boolean;
-  reducedMotion: boolean;
-  uiScale: number;
-  mouseSensitivity: number;
-  invertY: boolean;
-}
+export const AccessibilitySettingsSchema = z.object({
+  subtitles: z.boolean(),
+  highContrastHud: z.boolean(),
+  reducedMotion: z.boolean().default(false),
+  uiScale: z.number().finite().min(0.85).max(1.35),
+  mouseSensitivity: z.number().finite().min(0.3).max(2.5),
+  invertY: z.boolean(),
+  subtitleScale: z.number().finite().min(0.85).max(1.6).default(1.0),
+  keyBindings: KeyBindingsSchema.default(() => ({ ...DEFAULT_REMAPPABLE_KEY_BINDINGS })),
+});
+export type AccessibilitySettings = z.infer<typeof AccessibilitySettingsSchema>;
 
 export const DEFAULT_ACCESSIBILITY_SETTINGS: AccessibilitySettings = {
   subtitles: true,
@@ -602,4 +800,6 @@ export const DEFAULT_ACCESSIBILITY_SETTINGS: AccessibilitySettings = {
   uiScale: 1.0,
   mouseSensitivity: 1.0,
   invertY: false,
+  subtitleScale: 1.0,
+  keyBindings: { ...DEFAULT_REMAPPABLE_KEY_BINDINGS },
 };
