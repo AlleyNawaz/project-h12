@@ -81,11 +81,13 @@
       "summary": "9/9 tests passed: idempotent audio unlock, pause/mute silencing, motorcycle/EV/car layers, surface footsteps, crowd/weather crossfades, keyboard rebind conflict resolution, factual graphics tradeoffs, 0 em dashes."
     },
     {
-      "featureId": "WAVE-2-INTEGRATION-QA",
+      "featureId": "WAVE-2-MERGED-MAIN",
       "caseId": "AR-01,AR-11,AR-14,NP-11,NP-13,WO-04,WO-05,UX-04,UX-08",
       "status": "PASS",
-      "testedSha": "d5dc86117dff7c62845eac61b74d74f6889192f9",
-      "remoteRef": "origin/feat/h12-corrective-p1-p2",
+      "testedSha": "98e03367f86cb5aa9079c2933f9aed4cdc230589",
+      "remoteRef": "origin/main",
+      "ciRunId": 49110766672,
+      "ciConclusion": "success",
       "command": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:gis && pnpm build && node tests/e2e/verify-p1-p2-overhaul.mjs && node tests/e2e/verify-motorcycle-p0.mjs && node tests/e2e/verify-rebuild.mjs",
       "exitCode": 0,
       "artifacts": [
