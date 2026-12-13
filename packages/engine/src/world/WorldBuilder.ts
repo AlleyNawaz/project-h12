@@ -2395,15 +2395,15 @@ export function buildH12World(
   // ---------------------------------------------------------------------------
   const tileGroups = new Map<string, { group: THREE.Group; centerX: number; centerZ: number }>();
   const getTileGroup = (x: number, z: number): THREE.Group => {
-    const tx = Math.floor(x / 128);
-    const tz = Math.floor(z / 128);
+    const tx = Math.floor(x / 256);
+    const tz = Math.floor(z / 256);
     const id = `tile_${tx}_${tz}`;
     let entry = tileGroups.get(id);
     if (!entry) {
       const g = new THREE.Group();
       g.name = id;
       root.add(g);
-      entry = { group: g, centerX: (tx + 0.5) * 128, centerZ: (tz + 0.5) * 128 };
+      entry = { group: g, centerX: (tx + 0.5) * 256, centerZ: (tz + 0.5) * 256 };
       tileGroups.set(id, entry);
     }
     return entry.group;
@@ -4560,7 +4560,7 @@ export function buildH12World(
 
       // Tile-level distance streaming & culling
       let activeTiles = 0;
-      const maxDistSq = (drawDistanceM + 96) * (drawDistanceM + 96);
+      const maxDistSq = (drawDistanceM + 192) * (drawDistanceM + 192);
       for (const tile of tileGroups.values()) {
         const dx = tile.centerX - focusPos.x;
         const dz = tile.centerZ - focusPos.z;

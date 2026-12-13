@@ -2025,7 +2025,7 @@ export class NpcAndTrafficSystem {
       const storyInArena = isInActionArena(story.group.position.x, story.group.position.z);
       story.group.visible = storyInArena === playerInArena && dist < 110;
       story.lodTier = classifyPopulationLodTier(dist, story.lodTier);
-      story.character.setCastShadow(story.group.visible && dist < 24);
+      story.character.setCastShadow(story.group.visible && dist < 18);
 
       const isRenderable = this.isActorVisuallyRenderable(story.character);
       story.ring.visible = isRenderable && dist < STORY_NPC_RING_RANGE_M;
@@ -2133,7 +2133,7 @@ export class NpcAndTrafficSystem {
         playerPos.z - ped.pos.z
       );
       ped.lodTier = classifyPopulationLodTier(distToPlayer, ped.lodTier);
-      ped.character.setCastShadow(distToPlayer < 24);
+      ped.character.setCastShadow(distToPlayer < 16);
 
       if (ped.scheduledAgentIndex !== null) {
         const agent = scheduleStep.agents[ped.scheduledAgentIndex];

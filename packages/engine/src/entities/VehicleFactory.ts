@@ -2825,7 +2825,7 @@ export function buildElectricShuttleVisual(
   const chassisUnderGeo = trackGeo(new THREE.BoxGeometry(1.36, 0.14, 3.62));
   const chassisUnder = new THREE.Mesh(chassisUnderGeo, charcoalTrimMat);
   chassisUnder.position.set(0, 0.24, 0.06);
-  chassisUnder.castShadow = true;
+  chassisUnder.castShadow = false;
   group.add(chassisUnder);
 
   // Sculpted front nose lower emerald apron + pearl-white upper hood cowl (z = -2.42..-1.62)
@@ -2848,7 +2848,7 @@ export function buildElectricShuttleVisual(
   const frontBumperGeo = trackGeo(new THREE.BoxGeometry(1.78, 0.18, 0.12));
   const frontBumper = new THREE.Mesh(frontBumperGeo, charcoalTrimMat);
   frontBumper.position.set(0, 0.34, -2.39);
-  frontBumper.castShadow = true;
+  frontBumper.castShadow = false;
   group.add(frontBumper);
 
   // Recessed LED headlamps (front fascia)
@@ -2888,7 +2888,7 @@ export function buildElectricShuttleVisual(
     const entryStep = new THREE.Mesh(stepGeo, aluminumStepMat);
     entryStep.name = side < 0 ? "ShuttleSideStep_L" : "ShuttleSideStep_R";
     entryStep.position.set(side * 0.81, 0.21, 0.02);
-    entryStep.castShadow = true;
+    entryStep.castShadow = false;
     entryStep.receiveShadow = true;
     group.add(entryStep);
   }
@@ -2911,7 +2911,7 @@ export function buildElectricShuttleVisual(
   const rearBumperGeo = trackGeo(new THREE.BoxGeometry(1.78, 0.18, 0.12));
   const rearBumper = new THREE.Mesh(rearBumperGeo, charcoalTrimMat);
   rearBumper.position.set(0, 0.34, 2.39);
-  rearBumper.castShadow = true;
+  rearBumper.castShadow = false;
   group.add(rearBumper);
 
   const brakeHousingGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.16, 0.05));
@@ -3166,18 +3166,18 @@ export function buildElectricShuttleVisual(
 
     const base = new THREE.Mesh(benchBaseGeo, charcoalTrimMat);
     base.position.set(0, 0.52, zSeat + 0.02);
-    base.castShadow = true;
+    base.castShadow = false;
     base.receiveShadow = true;
 
     const cushion = new THREE.Mesh(benchCushionGeo, cushionMat);
     cushion.position.set(0, 0.72, zSeat);
-    cushion.castShadow = true;
+    cushion.castShadow = false;
     cushion.receiveShadow = true;
 
     const backrest = new THREE.Mesh(benchBackGeo, cushionMat);
     backrest.position.set(0, 1.02, zSeat + 0.22);
     backrest.rotation.x = -0.1;
-    backrest.castShadow = true;
+    backrest.castShadow = false;
     backrest.receiveShadow = true;
 
     bench.add(base, cushion, backrest);
