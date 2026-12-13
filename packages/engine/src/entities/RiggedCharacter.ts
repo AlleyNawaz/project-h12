@@ -27,10 +27,42 @@ export type CharacterActionState =
   | "down"
   | "ride_motorcycle"
   | "seated_driver"
+  | "ride_bicycle"
+  | "sit_shuttle"
   | "sit_bench"
   | "phone_glance"
   | "converse"
   | "carry_sketchbook";
+
+export type CharacterMountedPoseKind = RiderSeatPoseKind | "ride_bicycle" | "sit_shuttle";
+export type CharacterCameraViewKind = RiderCameraViewKind | "shuttle_passenger";
+
+export interface CharacterMountedSeatTargets
+  extends Omit<MountedSeatTargets, "pose" | "cameraView"> {
+  readonly pose: CharacterMountedPoseKind;
+  readonly cameraView: CharacterCameraViewKind;
+  readonly wheelSpeedMs?: number;
+}
+
+export type CampusRoleStyle =
+  | "student"
+  | "lecturer"
+  | "professor"
+  | "nurse"
+  | "coach"
+  | "shuttle_driver"
+  | "cafeteria_staff"
+  | "admin_staff";
+
+export interface BodyProportions {
+  readonly heightScale: number;
+  readonly shoulderScale: number;
+}
+
+export const BODY_HEIGHT_SCALE_MIN = 0.93;
+export const BODY_HEIGHT_SCALE_MAX = 1.08;
+export const BODY_SHOULDER_SCALE_MIN = 0.94;
+export const BODY_SHOULDER_SCALE_MAX = 1.08;
 
 export type CharacterAccessoryKind =
   | "helmet"
@@ -437,10 +469,98 @@ const ELBOW_POLE_LOCAL_L = new THREE.Vector3(0.55, -0.72, -0.42).normalize();
 const ELBOW_POLE_LOCAL_R = new THREE.Vector3(-0.55, -0.72, -0.42).normalize();
 const DRIVER_ELBOW_POLE_LOCAL_L = new THREE.Vector3(0.46, -0.78, -0.42).normalize();
 const DRIVER_ELBOW_POLE_LOCAL_R = new THREE.Vector3(-0.46, -0.78, -0.42).normalize();
+const BICYCLE_ELBOW_POLE_LOCAL_L = new THREE.Vector3(0.48, -0.76, -0.44).normalize();
+const BICYCLE_ELBOW_POLE_LOCAL_R = new THREE.Vector3(-0.48, -0.76, -0.44).normalize();
+const PASSENGER_ELBOW_POLE_LOCAL_L = new THREE.Vector3(0.32, -0.84, -0.44).normalize();
+const PASSENGER_ELBOW_POLE_LOCAL_R = new THREE.Vector3(-0.32, -0.84, -0.44).normalize();
 const MOTO_KNEE_POLE_LOCAL_L = new THREE.Vector3(0.36, 0.26, 0.9).normalize();
 const MOTO_KNEE_POLE_LOCAL_R = new THREE.Vector3(-0.36, 0.26, 0.9).normalize();
 const DRIVER_KNEE_POLE_LOCAL_L = new THREE.Vector3(0.18, 0.35, 0.92).normalize();
 const DRIVER_KNEE_POLE_LOCAL_R = new THREE.Vector3(-0.18, 0.35, 0.92).normalize();
+const BICYCLE_KNEE_POLE_LOCAL_L = new THREE.Vector3(0.14, 0.32, 0.94).normalize();
+const BICYCLE_KNEE_POLE_LOCAL_R = new THREE.Vector3(-0.14, 0.32, 0.94).normalize();
+const BICYCLE_CRANK_RADIUS_M = 0.11;
+
+const ANATOMICAL_NON_GARMENT_REGEX =
+  /(?:skin|hair|eyebrow|moustache|mustache|beard|(?<![a-z])(?:eye|eyes)(?![a-z])|earring|gold|metal|buckle)/i;
+const HEAD_CAP_MATERIAL_REGEX = /(?:worker_yellow|cap|hat|visor|helmet)/i;
+const GARMENT_ACCENT_MATERIAL_REGEX = /(?:tie|vest|worker_vest|backpack|trim|stripe|apron)/i;
+
+interface CampusRolePalette {
+  readonly top: string;
+  readonly shirt: string;
+  readonly bottom: string;
+  readonly accent: string;
+  readonly footwear: string;
+  readonly blend: number;
+}
+
+const CAMPUS_ROLE_PALETTES: Record<CampusRoleStyle, CampusRolePalette> = {
+  student: {
+    top: "#465a70",
+    shirt: "#dde1e4",
+    bottom: "#3b434e",
+    accent: "#b8894a",
+    footwear: "#36383c",
+    blend: 0.45,
+  },
+  lecturer: {
+    top: "#2d3c52",
+    shirt: "#e7e4dc",
+    bottom: "#3a3f47",
+    accent: "#4f6680",
+    footwear: "#3f3128",
+    blend: 0.88,
+  },
+  professor: {
+    top: "#3e4146",
+    shirt: "#e9e3d5",
+    bottom: "#343538",
+    accent: "#6d3b47",
+    footwear: "#3a2d24",
+    blend: 0.88,
+  },
+  nurse: {
+    top: "#e8efee",
+    shirt: "#eef4f3",
+    bottom: "#2f6f73",
+    accent: "#3b868a",
+    footwear: "#cfd6d8",
+    blend: 0.92,
+  },
+  coach: {
+    top: "#2f455c",
+    shirt: "#cfd5db",
+    bottom: "#2b313a",
+    accent: "#c46b3b",
+    footwear: "#353b42",
+    blend: 0.88,
+  },
+  shuttle_driver: {
+    top: "#c7d2d9",
+    shirt: "#d9e1e6",
+    bottom: "#32383e",
+    accent: "#267355",
+    footwear: "#26292d",
+    blend: 0.9,
+  },
+  cafeteria_staff: {
+    top: "#e5e0d5",
+    shirt: "#ece8df",
+    bottom: "#35393e",
+    accent: "#4d5c4e",
+    footwear: "#292c30",
+    blend: 0.9,
+  },
+  admin_staff: {
+    top: "#374752",
+    shirt: "#dde4ea",
+    bottom: "#3b3f45",
+    accent: "#526475",
+    footwear: "#2f2c2a",
+    blend: 0.88,
+  },
+};
 
 // Pre-allocated scratch math objects (zero per-frame heap allocations during update / IK)
 const scratchEuler = new THREE.Euler(0, 0, 0, "YXZ");
@@ -480,8 +600,13 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function isMountedState(state: CharacterActionState): state is RiderSeatPoseKind {
-  return state === "ride_motorcycle" || state === "seated_driver";
+function isMountedState(state: CharacterActionState): state is CharacterMountedPoseKind {
+  return (
+    state === "ride_motorcycle" ||
+    state === "seated_driver" ||
+    state === "ride_bicycle" ||
+    state === "sit_shuttle"
+  );
 }
 
 function hasNonZeroWorldScale(obj: THREE.Object3D): boolean {
@@ -599,6 +724,10 @@ function sanitizeTemplateSkinnedMeshes(template: THREE.Group): void {
         siAttr.needsUpdate = true;
         swAttr.needsUpdate = true;
       }
+    }
+
+    if (!obj.geometry.getAttribute("normal")) {
+      obj.geometry.computeVertexNormals();
     }
 
     // Recompute valid finite geometry bounds expanded for seated & dynamic action poses
@@ -1002,28 +1131,189 @@ function releaseCharacterTemplateSlot(slot: TemplateCacheSlot | null): void {
   }
 }
 
+interface CharacterMicroTextureSet {
+  readonly fabricRoughnessMap: THREE.Texture;
+  readonly fabricBumpMap: THREE.Texture;
+  readonly skinRoughnessMap: THREE.Texture;
+  readonly skinBumpMap: THREE.Texture;
+}
+
+let cachedMicroTextures: CharacterMicroTextureSet | null = null;
+
+function createDeterministicPrng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildGrayscaleMicroTexture(
+  size: number,
+  repeat: number,
+  sampleValue: (x: number, y: number, rand: () => number) => number,
+  seed: number
+): THREE.Texture {
+  const rand = createDeterministicPrng(seed);
+  const pixels = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const v = clamp(Math.round(sampleValue(x, y, rand)), 0, 255);
+      const idx = (y * size + x) * 4;
+      pixels[idx] = v;
+      pixels[idx + 1] = v;
+      pixels[idx + 2] = v;
+      pixels[idx + 3] = 255;
+    }
+  }
+
+  let texture: THREE.Texture | null = null;
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const imgData = ctx.createImageData(size, size);
+        imgData.data.set(pixels);
+        ctx.putImageData(imgData, 0, 0);
+        texture = new THREE.CanvasTexture(canvas);
+      }
+    } catch {
+      texture = null;
+    }
+  }
+
+  if (!texture) {
+    texture = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
+  }
+
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeat, repeat);
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function getCharacterMicroTextures(): CharacterMicroTextureSet {
+  if (cachedMicroTextures) return cachedMicroTextures;
+
+  const size = 64;
+  // Woven cotton/twill micro-roughness (high matte range ~0.82..0.96 with fine warp/weft modulation)
+  const fabricRoughnessMap = buildGrayscaleMicroTexture(
+    size,
+    6,
+    (x, y, rand) => {
+      const twill = ((x + y) % 4 < 2 ? 1 : -1) * 7;
+      const warp = Math.sin((x / size) * TAU * 16) * 5;
+      const weft = Math.cos((y / size) * TAU * 16) * 5;
+      return 226 + twill + warp + weft + (rand() - 0.5) * 14;
+    },
+    0x4812f001
+  );
+
+  // Subtle woven cloth bump relief so jackets/shirts catch Golden Hour raking light organically
+  const fabricBumpMap = buildGrayscaleMicroTexture(
+    size,
+    6,
+    (x, y, rand) => {
+      const basket = (((x >> 1) + (y >> 1)) & 1) === 0 ? 12 : -12;
+      const threadX = Math.sin((x / size) * TAU * 16) * 14;
+      const threadY = Math.sin((y / size) * TAU * 16) * 14;
+      return 128 + basket + threadX * 0.65 + threadY * 0.65 + (rand() - 0.5) * 18;
+    },
+    0x4812f002
+  );
+
+  // Organic matte skin micro-roughness (prevents plastic specular sheen under HDRI IBL)
+  const skinRoughnessMap = buildGrayscaleMicroTexture(
+    size,
+    4,
+    (x, y, rand) => {
+      const macro =
+        Math.sin((x / size) * TAU * 3 + Math.cos((y / size) * TAU * 2)) * 9 +
+        Math.cos((y / size) * TAU * 4 - (x / size) * TAU * 2) * 7;
+      return 198 + macro + (rand() - 0.5) * 16;
+    },
+    0x48125a01
+  );
+
+  // Subtle organic skin micro-pore relief
+  const skinBumpMap = buildGrayscaleMicroTexture(
+    size,
+    4,
+    (x, y, rand) => {
+      const grain =
+        Math.sin((x / size) * TAU * 7) * Math.cos((y / size) * TAU * 7) * 10 +
+        (rand() - 0.5) * 16;
+      return 128 + grain;
+    },
+    0x48125a02
+  );
+
+  cachedMicroTextures = {
+    fabricRoughnessMap,
+    fabricBumpMap,
+    skinRoughnessMap,
+    skinBumpMap,
+  };
+  return cachedMicroTextures;
+}
+
 function cloneAndTuneMaterial(source: THREE.Material): THREE.Material {
   const mat = source.clone();
   if (mat instanceof THREE.MeshStandardMaterial) {
+    const micro = getCharacterMicroTextures();
     const name = mat.name.toLowerCase();
+    // Eliminate faceted low-poly plastic look via smooth shading + cached PBR micro-detail maps
+    mat.flatShading = false;
     if (/skin/.test(name)) {
-      mat.roughness = Math.max(mat.roughness, 0.66);
-      mat.metalness = Math.min(mat.metalness, 0.02);
-    } else if (/hair|eyebrow|moustache|beard/.test(name)) {
       mat.roughness = Math.max(mat.roughness, 0.72);
-      mat.metalness = Math.min(mat.metalness, 0.04);
-    } else if (/eye/.test(name)) {
-      mat.roughness = Math.max(mat.roughness, 0.58);
-      mat.metalness = Math.min(mat.metalness, 0.06);
-    } else if (/gold|earring|metal|buckle/.test(name)) {
-      mat.roughness = Math.max(mat.roughness, 0.58);
-      mat.metalness = Math.min(mat.metalness, 0.32);
-    } else {
-      // Cloth, jackets, trousers, shoes, backpacks: matte natural fabric under HDRI IBL
+      mat.metalness = Math.min(mat.metalness, 0.01);
+      if (!mat.roughnessMap) {
+        mat.roughnessMap = micro.skinRoughnessMap;
+      }
+      if (!mat.bumpMap && !mat.normalMap) {
+        mat.bumpMap = micro.skinBumpMap;
+        mat.bumpScale = 0.003;
+      }
+      mat.envMapIntensity = 0.78;
+    } else if (/hair|eyebrow|moustache|mustache|beard/.test(name)) {
       mat.roughness = Math.max(mat.roughness, 0.76);
-      mat.metalness = Math.min(mat.metalness, 0.05);
+      mat.metalness = Math.min(mat.metalness, 0.03);
+      if (!mat.bumpMap && !mat.normalMap) {
+        mat.bumpMap = micro.fabricBumpMap;
+        mat.bumpScale = 0.004;
+      }
+      mat.envMapIntensity = 0.72;
+    } else if (/(?<![a-z])(?:eye|eyes)(?![a-z])/.test(name)) {
+      mat.roughness = Math.max(mat.roughness, 0.44);
+      mat.metalness = Math.min(mat.metalness, 0.06);
+      mat.envMapIntensity = 0.9;
+    } else if (/gold|earring|metal|buckle/.test(name)) {
+      mat.roughness = Math.max(mat.roughness, 0.54);
+      mat.metalness = Math.min(mat.metalness, 0.34);
+      mat.envMapIntensity = 0.92;
+    } else {
+      // Cloth, jackets, trousers, shoes, backpacks: matte woven natural fabric under Golden Hour & HDRI IBL
+      mat.roughness = Math.max(mat.roughness, 0.82);
+      mat.metalness = Math.min(mat.metalness, 0.04);
+      if (!mat.roughnessMap) {
+        mat.roughnessMap = micro.fabricRoughnessMap;
+      }
+      if (!mat.bumpMap && !mat.normalMap) {
+        mat.bumpMap = micro.fabricBumpMap;
+        mat.bumpScale = 0.008;
+      }
+      mat.envMapIntensity = 0.82;
     }
-    mat.envMapIntensity = 0.85;
     mat.needsUpdate = true;
   }
   return mat;
@@ -1213,11 +1503,16 @@ export class RiggedCharacter {
 
   private modelWrapper: THREE.Group | null = null;
   private instanceMaterials: THREE.Material[] = [];
+  private readonly baseMaterialColors = new Map<THREE.Material, THREE.Color>();
   private allMeshes: THREE.Mesh[] = [];
   private totalBoneCount = 0;
   private headMeshSet = new Set<THREE.Mesh>();
   private firstPersonHeadHidden = false;
   private readonly restHeadScale = new THREE.Vector3(1, 1, 1);
+
+  private bodyHeightScale = 1.0;
+  private bodyShoulderScale = 1.0;
+  private campusRole: CampusRoleStyle | null = null;
 
   private readonly restQuaternions = new Map<string, THREE.Quaternion>();
   private readonly bindings = new Map<RigBoneKey, BoneBinding>();
@@ -1234,12 +1529,17 @@ export class RiggedCharacter {
   private translationBone: THREE.Bone | null = null;
   private legsAttachedToHips = true;
   private restHipsHeightM = 0.9;
+  private readonly baseRestHipsPos = new THREE.Vector3(0, 0.9, 0);
   private readonly restHipsPos = new THREE.Vector3(0, 0.9, 0);
+  private baseRestArmLenL = 0.4;
+  private baseRestArmLenR = 0.4;
+  private baseRestSpineLen = 0.46;
   private restArmLenL = 0.4;
   private restArmLenR = 0.4;
   private restSpineLen = 0.46;
   private readonly translationRestLocalPos = new THREE.Vector3();
   private readonly translationParentWorldQuatInv = new THREE.Quaternion();
+  private readonly baseTranslationParentWorldScale = new THREE.Vector3(1, 1, 1);
   private readonly translationParentWorldScale = new THREE.Vector3(1, 1, 1);
   private readonly hipsCurrentOffsetM = new THREE.Vector3();
   private readonly hipsTargetOffsetM = new THREE.Vector3();
@@ -1254,7 +1554,7 @@ export class RiggedCharacter {
   private smoothedGazeYawRad = 0;
   private smoothedGazePitchRad = 0;
   private dodgeDirection: 1 | -1 = 1;
-  private lastMountedTargets: MountedSeatTargets | null = null;
+  private lastMountedTargets: CharacterMountedSeatTargets | null = null;
 
   public constructor(modelUrl: string, targetHeightM = 1.78) {
     this.targetHeightM = clamp(targetHeightM, 1.0, 2.4);
@@ -1548,8 +1848,48 @@ export class RiggedCharacter {
   }
 
   /**
+   * Applies subtle non-uniform anatomical proportion variety (height & shoulder/build breadth)
+   * clamped strictly to `[0.93..1.08]` and `[0.94..1.08]` so feet stay grounded at `y = 0`
+   * and SkinnedMesh bounding boxes remain valid across all poses.
+   */
+  public setBodyProportions(heightScale: number, shoulderScale: number): void {
+    if (this.disposed) return;
+    const safeHeight = Number.isFinite(heightScale) ? heightScale : 1.0;
+    const safeShoulder = Number.isFinite(shoulderScale) ? shoulderScale : 1.0;
+    this.bodyHeightScale = clamp(safeHeight, BODY_HEIGHT_SCALE_MIN, BODY_HEIGHT_SCALE_MAX);
+    this.bodyShoulderScale = clamp(safeShoulder, BODY_SHOULDER_SCALE_MIN, BODY_SHOULDER_SCALE_MAX);
+    if (this.modelWrapper) {
+      this.applyBodyProportions();
+      this.refreshSkinnedMeshBounds();
+    }
+  }
+
+  public getBodyProportions(): BodyProportions {
+    return {
+      heightScale: this.bodyHeightScale,
+      shoulderScale: this.bodyShoulderScale,
+    };
+  }
+
+  /**
+   * Tastefully tints character attire for campus staff, faculty, and student roles while
+   * strictly preserving natural skin, hair, eye, and metallic hardware materials.
+   */
+  public applyCampusRoleStyling(role: CampusRoleStyle): void {
+    if (this.disposed) return;
+    this.campusRole = role;
+    if (this.modelWrapper) {
+      this.applyActiveCampusRoleStyling();
+    }
+  }
+
+  public getCampusRole(): CampusRoleStyle | null {
+    return this.campusRole;
+  }
+
+  /**
    * Advances on-foot procedural skeletal animation with smooth damped blending across
-   * idle, walk, run, jump, crouch, wave, punch, dodge, social, and knocked-down states.
+   * idle, walk, run, jump, crouch, wave, punch, dodge, social, cycling, shuttle, and knocked-down states.
    */
   public update(
     dt: number,
@@ -1564,7 +1904,10 @@ export class RiggedCharacter {
     const safeSpeed = Number.isFinite(speedMs) ? Math.max(0, speedMs) : 0;
     const effectiveTargetSpeed = safeSpeed < STATIONARY_SPEED_THRESHOLD_MS ? 0 : safeSpeed;
 
-    const exitingMounted = isMountedState(this.activeState);
+    const wasMountedViaTargets = this.lastMountedTargets !== null && isMountedState(this.activeState);
+    const exitingMounted =
+      wasMountedViaTargets ||
+      (isMountedState(this.activeState) && actionOverride !== this.activeState);
     this.lastMountedTargets = null;
 
     if (exitingMounted) {
@@ -1609,8 +1952,13 @@ export class RiggedCharacter {
     this.idleTime += clampedDt;
     this.stateTime += clampedDt;
 
-    // Stride frequency matched directly to ground speed; strictly frozen when speedMs < 0.14 (ANM-02)
-    if (
+    // Stride or bicycle crank frequency matched directly to ground speed; strictly frozen when speedMs < 0.14 (ANM-02)
+    if (resolvedState === "ride_bicycle") {
+      if (safeSpeed >= STATIONARY_SPEED_THRESHOLD_MS && this.smoothedSpeedMs >= STATIONARY_SPEED_THRESHOLD_MS) {
+        const crankFreq = clamp(this.smoothedSpeedMs * 1.75, 1.4, 11.5);
+        this.gaitPhase = (this.gaitPhase + clampedDt * crankFreq) % TAU;
+      }
+    } else if (
       safeSpeed >= STATIONARY_SPEED_THRESHOLD_MS &&
       this.smoothedSpeedMs >= STATIONARY_SPEED_THRESHOLD_MS &&
       grounded &&
@@ -1655,11 +2003,11 @@ export class RiggedCharacter {
   }
 
   /**
-   * Drives calibrated seated motorcycle & vehicle driver poses with suppressed locomotion gait,
-   * adaptive upper-body ergonomics, counter-pitched road gaze, and anatomically clamped 2-bone
-   * world-space arm & leg IK (`RI-04`..`RI-09`).
+   * Drives calibrated seated motorcycle, bicycle, shuttle passenger & vehicle driver poses with
+   * adaptive upper-body ergonomics, counter-pitched road gaze, live bicycle crank pedaling, and
+   * anatomically clamped 2-bone world-space arm & leg IK (`RI-04`..`RI-09`, `M23`).
    */
-  public updateMounted(dt: number, targets: MountedSeatTargets): void {
+  public updateMounted(dt: number, targets: CharacterMountedSeatTargets): void {
     if (this.disposed) return;
     const clampedDt = clamp(dt, 0, 0.1);
     const safeSpeed = Number.isFinite(targets.speedMs) ? Math.abs(targets.speedMs) : 0;
@@ -1670,15 +2018,29 @@ export class RiggedCharacter {
       this.stateTime = 0;
     }
 
-    // Suppress locomotion gait cycling while mounted; keep subtle time & dynamic pitch smoothing
+    // Smooth vehicle speed & dynamic pitch; advance live crank cadence only for ride_bicycle
     const speedBlend = 1 - Math.exp(-10 * clampedDt);
     this.smoothedSpeedMs += (safeSpeed - this.smoothedSpeedMs) * speedBlend;
     this.idleTime += clampedDt;
     this.stateTime += clampedDt;
 
+    if (targets.pose === "ride_bicycle") {
+      const wheelSpeed =
+        targets.wheelSpeedMs !== undefined && Number.isFinite(targets.wheelSpeedMs)
+          ? Math.abs(targets.wheelSpeedMs)
+          : safeSpeed;
+      if (wheelSpeed >= STATIONARY_SPEED_THRESHOLD_MS) {
+        const crankFreq = clamp(wheelSpeed * 1.75, 1.4, 11.5);
+        this.gaitPhase = (this.gaitPhase + clampedDt * crankFreq) % TAU;
+      }
+    }
+
     const rawDynPitch =
-      (targets.braking && safeSpeed > 0.35 ? 0.08 : 0) -
-      clamp(targets.throttle, 0, 1) * (targets.pose === "ride_motorcycle" ? 0.06 : 0.03);
+      targets.pose === "sit_shuttle"
+        ? (targets.braking && safeSpeed > 0.35 ? 0.03 : 0) - clamp(targets.throttle, 0, 1) * 0.015
+        : (targets.braking && safeSpeed > 0.35 ? 0.08 : 0) -
+          clamp(targets.throttle, 0, 1) *
+            (targets.pose === "ride_motorcycle" ? 0.06 : targets.pose === "ride_bicycle" ? 0.04 : 0.03);
     const dynBlend = clampedDt > 0 ? 1 - Math.exp(-10 * clampedDt) : 1;
     this.smoothedMountedDynPitch += (rawDynPitch - this.smoothedMountedDynPitch) * dynBlend;
 
@@ -1691,7 +2053,9 @@ export class RiggedCharacter {
    * Measures exact world-space Euclidean errors (`saddleErrorM`, `leftWristErrorM`, `rightWristErrorM`,
    * `leftFootErrorM`, `rightFootErrorM`), visibility ancestry, mesh counts, and posed world bounds.
    */
-  public measureMountedDiagnostics(targets: MountedSeatTargets | null): RiderDiagnosticSnapshot {
+  public measureMountedDiagnostics(
+    targets: CharacterMountedSeatTargets | null
+  ): RiderDiagnosticSnapshot {
     const rigReady = this.isReady();
     const mounted = targets !== null && isMountedState(this.activeState);
     const visibleAncestry = this.computeVisibleAncestry();
@@ -2000,6 +2364,7 @@ export class RiggedCharacter {
       mat.dispose();
     }
     this.instanceMaterials = [];
+    this.baseMaterialColors.clear();
     this.allMeshes = [];
     this.totalBoneCount = 0;
     this.headMeshSet.clear();
@@ -2041,12 +2406,18 @@ export class RiggedCharacter {
           const clonedArr = obj.material.map((m) => {
             const tuned = cloneAndTuneMaterial(m);
             newMaterials.push(tuned);
+            if (tuned instanceof THREE.MeshStandardMaterial) {
+              this.baseMaterialColors.set(tuned, tuned.color.clone());
+            }
             return tuned;
           });
           obj.material = clonedArr;
         } else if (obj.material) {
           const tuned = cloneAndTuneMaterial(obj.material);
           newMaterials.push(tuned);
+          if (tuned instanceof THREE.MeshStandardMaterial) {
+            this.baseMaterialColors.set(tuned, tuned.color.clone());
+          }
           obj.material = tuned;
         }
         allMeshes.push(obj);
@@ -2147,46 +2518,52 @@ export class RiggedCharacter {
 
     if (hipsBinding) {
       hipsBinding.bone.getWorldPosition(scratchVecA);
-      this.restHipsPos.set(
+      this.baseRestHipsPos.set(
         Number.isFinite(scratchVecA.x) ? scratchVecA.x : 0,
         Number.isFinite(scratchVecA.y) && scratchVecA.y > 0.3 ? scratchVecA.y : 0.9,
         Number.isFinite(scratchVecA.z) ? scratchVecA.z : 0
       );
+      this.restHipsPos.copy(this.baseRestHipsPos);
       this.restHipsHeightM = this.restHipsPos.y;
     } else {
-      this.restHipsPos.set(0, 0.9, 0);
+      this.baseRestHipsPos.set(0, 0.9, 0);
+      this.restHipsPos.copy(this.baseRestHipsPos);
       this.restHipsHeightM = 0.9;
     }
 
     // Cache actual metric arm & spine lengths for adaptive mounted reach solving
-    this.restArmLenL = this.measureChainLength("upperArmL", "lowerArmL", "handL", 0.4);
-    this.restArmLenR = this.measureChainLength("upperArmR", "lowerArmR", "handR", 0.4);
+    this.baseRestArmLenL = this.measureChainLength("upperArmL", "lowerArmL", "handL", 0.4);
+    this.baseRestArmLenR = this.measureChainLength("upperArmR", "lowerArmR", "handR", 0.4);
+    this.restArmLenL = this.baseRestArmLenL;
+    this.restArmLenR = this.baseRestArmLenR;
     const chestBone = this.bindings.get("chest")?.bone;
     if (hipsBinding && chestBone) {
       hipsBinding.bone.getWorldPosition(scratchVecA);
       chestBone.getWorldPosition(scratchVecB);
       const sl = scratchVecA.distanceTo(scratchVecB);
-      this.restSpineLen = Number.isFinite(sl) && sl > 0.15 ? sl : 0.46;
+      this.baseRestSpineLen = Number.isFinite(sl) && sl > 0.15 ? sl : 0.46;
     } else {
-      this.restSpineLen = 0.46;
+      this.baseRestSpineLen = 0.46;
     }
+    this.restSpineLen = this.baseRestSpineLen;
 
     if (this.translationBone) {
       this.translationRestLocalPos.copy(this.translationBone.position);
       const transParent = this.translationBone.parent;
       if (transParent) {
         transParent.getWorldQuaternion(this.translationParentWorldQuatInv).invert();
-        transParent.getWorldScale(this.translationParentWorldScale);
-        if (Math.abs(this.translationParentWorldScale.x) < 1e-5)
-          this.translationParentWorldScale.x = 1;
-        if (Math.abs(this.translationParentWorldScale.y) < 1e-5)
-          this.translationParentWorldScale.y = 1;
-        if (Math.abs(this.translationParentWorldScale.z) < 1e-5)
-          this.translationParentWorldScale.z = 1;
+        transParent.getWorldScale(this.baseTranslationParentWorldScale);
+        if (Math.abs(this.baseTranslationParentWorldScale.x) < 1e-5)
+          this.baseTranslationParentWorldScale.x = 1;
+        if (Math.abs(this.baseTranslationParentWorldScale.y) < 1e-5)
+          this.baseTranslationParentWorldScale.y = 1;
+        if (Math.abs(this.baseTranslationParentWorldScale.z) < 1e-5)
+          this.baseTranslationParentWorldScale.z = 1;
       } else {
         this.translationParentWorldQuatInv.identity();
-        this.translationParentWorldScale.set(1, 1, 1);
+        this.baseTranslationParentWorldScale.set(1, 1, 1);
       }
+      this.translationParentWorldScale.copy(this.baseTranslationParentWorldScale);
     }
 
     // Compute relaxed arm-drop rotations directly from measured UpperArm -> LowerArm bone directions
@@ -2202,6 +2579,10 @@ export class RiggedCharacter {
 
     this.root.add(wrapper);
 
+    // Apply any configured anatomical body proportions & campus staff/faculty styling before initial pose snap
+    this.applyBodyProportions();
+    this.applyActiveCampusRoleStyling();
+
     // Mount active bone-socketed wardrobe & commuter accessories before initial pose snap
     this.rebuildAccessories();
 
@@ -2216,6 +2597,118 @@ export class RiggedCharacter {
 
     // Refresh SkinnedMesh bounds after initial pose snap so frustum bounds reflect live pose (GPU-03, VIS-08)
     this.refreshSkinnedMeshBounds();
+  }
+
+  private applyBodyProportions(): void {
+    if (!this.modelWrapper) return;
+    const sy = this.bodyHeightScale;
+    const sx = this.bodyShoulderScale;
+    const sz = 1 + (this.bodyShoulderScale - 1) * 0.55;
+
+    // Model feet sit at wrapper local y = 0, so scaling wrapper keeps feet strictly grounded at y = 0
+    this.modelWrapper.scale.set(sx, sy, sz);
+    this.restHipsPos.set(
+      this.baseRestHipsPos.x * sx,
+      this.baseRestHipsPos.y * sy,
+      this.baseRestHipsPos.z * sz
+    );
+    this.restHipsHeightM = this.restHipsPos.y;
+    this.translationParentWorldScale.set(
+      this.baseTranslationParentWorldScale.x * sx,
+      this.baseTranslationParentWorldScale.y * sy,
+      this.baseTranslationParentWorldScale.z * sz
+    );
+    const armScale = (sy + sx) * 0.5;
+    this.restArmLenL = this.baseRestArmLenL * armScale;
+    this.restArmLenR = this.baseRestArmLenR * armScale;
+    this.restSpineLen = this.baseRestSpineLen * sy;
+
+    if (this.translationBone) {
+      scratchVecA
+        .copy(this.hipsCurrentOffsetM)
+        .applyQuaternion(this.translationParentWorldQuatInv)
+        .divide(this.translationParentWorldScale);
+      this.translationBone.position.copy(this.translationRestLocalPos).add(scratchVecA);
+    }
+    this.root.updateMatrixWorld(true);
+  }
+
+  private applyActiveCampusRoleStyling(): void {
+    if (!this.modelWrapper || this.campusRole === null) return;
+    const palette = CAMPUS_ROLE_PALETTES[this.campusRole];
+    const topColor = new THREE.Color(palette.top);
+    const shirtColor = new THREE.Color(palette.shirt);
+    const bottomColor = new THREE.Color(palette.bottom);
+    const accentColor = new THREE.Color(palette.accent);
+    const footwearColor = new THREE.Color(palette.footwear);
+
+    // Detect whether body meshes include a distinct non-white outer garment alongside a white inner shirt
+    let hasPrimaryNonWhiteBodyGarment = false;
+    for (const mesh of this.allMeshes) {
+      if (this.headMeshSet.has(mesh)) continue;
+      if (!/body/i.test(mesh.name)) continue;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+        const mName = m.name.toLowerCase();
+        if (
+          ANATOMICAL_NON_GARMENT_REGEX.test(mName) ||
+          GARMENT_ACCENT_MATERIAL_REGEX.test(mName) ||
+          mName === "white"
+        ) {
+          continue;
+        }
+        hasPrimaryNonWhiteBodyGarment = true;
+      }
+    }
+
+    const tintMaterial = (mat: THREE.MeshStandardMaterial, target: THREE.Color, blend: number): void => {
+      const base = this.baseMaterialColors.get(mat) ?? mat.color;
+      mat.color.copy(base).lerp(target, blend);
+      mat.roughness = Math.max(mat.roughness, 0.78);
+      mat.metalness = Math.min(mat.metalness, 0.04);
+      mat.needsUpdate = true;
+    };
+
+    for (const mesh of this.allMeshes) {
+      const meshLower = mesh.name.toLowerCase();
+      const headMesh = this.headMeshSet.has(mesh);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+
+      for (const m of mats) {
+        if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+        const matLower = m.name.toLowerCase();
+
+        // Never tint skin, hair, eyes, eyebrows, facial hair, or jewelry/metal hardware
+        if (ANATOMICAL_NON_GARMENT_REGEX.test(matLower)) continue;
+
+        if (headMesh) {
+          // On head meshes only tint headgear/caps (e.g. shuttle operator cap), never face/hair
+          if (HEAD_CAP_MATERIAL_REGEX.test(matLower)) {
+            tintMaterial(m, accentColor, palette.blend);
+          }
+          continue;
+        }
+
+        if (/feet|shoe|boot/i.test(meshLower)) {
+          tintMaterial(m, footwearColor, Math.min(0.85, palette.blend));
+        } else if (/backpack/i.test(meshLower) || GARMENT_ACCENT_MATERIAL_REGEX.test(matLower)) {
+          tintMaterial(m, accentColor, palette.blend);
+        } else if (/legs|pant|trouser/i.test(meshLower)) {
+          tintMaterial(m, bottomColor, palette.blend);
+        } else if (/body|torso|jacket|shirt|suit/i.test(meshLower)) {
+          if (matLower === "white" && hasPrimaryNonWhiteBodyGarment) {
+            tintMaterial(m, shirtColor, palette.blend);
+          } else if (matLower === "worker_yellow" && this.campusRole === "shuttle_driver") {
+            tintMaterial(m, accentColor, palette.blend);
+          } else {
+            tintMaterial(m, topColor, palette.blend);
+          }
+        } else {
+          tintMaterial(m, topColor, palette.blend * 0.75);
+        }
+      }
+    }
   }
 
   private resolveAccessoryHostBinding(kind: CharacterAccessoryKind): BoneBinding | null {
@@ -2763,6 +3256,12 @@ export class RiggedCharacter {
       case "seated_driver":
         this.composeSeatedBasePose("seated_driver", 0.08, 0, 0);
         break;
+      case "ride_bicycle":
+        this.composeRideBicyclePose(speedMs);
+        break;
+      case "sit_shuttle":
+        this.composeSitShuttlePose();
+        break;
       case "sit_bench":
         this.composeSitBenchPose();
         break;
@@ -2888,7 +3387,7 @@ export class RiggedCharacter {
    * 5. Runs pure rotational world-space 2-bone analytical IK for both arms and both legs (zero stretch).
    * 6. Levels boots on footpegs and preserves first-person head culling state.
    */
-  private applyMountedPoseWithIK(targets: MountedSeatTargets): void {
+  private applyMountedPoseWithIK(targets: CharacterMountedSeatTargets): void {
     targets.seatAnchor.updateWorldMatrix(true, false);
     targets.leftGripTarget.updateWorldMatrix(true, false);
     targets.rightGripTarget.updateWorldMatrix(true, false);
@@ -2907,7 +3406,9 @@ export class RiggedCharacter {
     this.root.worldToLocal(scratchRightGripLocal);
 
     const isMoto = targets.pose === "ride_motorcycle";
-    const defaultLean = isMoto ? 0.24 : 0.08;
+    const isBicycle = targets.pose === "ride_bicycle";
+    const isShuttle = targets.pose === "sit_shuttle";
+    const defaultLean = isMoto ? 0.24 : isBicycle ? 0.28 : isShuttle ? 0.04 : 0.08;
     const requestedLean =
       targets.torsoForwardLeanRad !== undefined && Number.isFinite(targets.torsoForwardLeanRad)
         ? targets.torsoForwardLeanRad
@@ -2917,9 +3418,28 @@ export class RiggedCharacter {
     const steerClamped = clamp(targets.steerAngleRad, -0.85, 0.85);
     const leanClamped = clamp(targets.leanRad, -0.5, 0.5);
 
-    let pitch = clamp(requestedLean + this.smoothedMountedDynPitch, 0.04, 1.15);
-    let yaw = clamp(steerClamped * (isMoto ? 0.2 : 0.1) * speedWeight, -0.22, 0.22);
-    let roll = isMoto ? clamp(-leanClamped * 0.18, -0.14, 0.14) : 0;
+    const bikeWheelSpeed =
+      targets.wheelSpeedMs !== undefined && Number.isFinite(targets.wheelSpeedMs)
+        ? Math.abs(targets.wheelSpeedMs)
+        : this.smoothedSpeedMs;
+    const bicyclePedalAmp =
+      isBicycle && bikeWheelSpeed >= STATIONARY_SPEED_THRESHOLD_MS
+        ? clamp(bikeWheelSpeed / 1.5, 0.3, 1.0)
+        : 0;
+
+    let pitch = isShuttle
+      ? clamp(requestedLean + this.smoothedMountedDynPitch, -0.04, 0.16)
+      : clamp(requestedLean + this.smoothedMountedDynPitch, 0.04, 1.15);
+    let yaw = isShuttle
+      ? clamp(steerClamped * 0.05, -0.08, 0.08)
+      : clamp(steerClamped * (isMoto ? 0.2 : isBicycle ? 0.16 : 0.1) * speedWeight, -0.22, 0.22);
+    let roll = isMoto
+      ? clamp(-leanClamped * 0.18, -0.14, 0.14)
+      : isBicycle
+        ? clamp(-leanClamped * 0.14 + Math.sin(this.gaitPhase) * 0.032 * bicyclePedalAmp, -0.14, 0.14)
+        : isShuttle
+          ? clamp(Math.sin(this.idleTime * this.cadenceScale + this.phaseOffsetRad) * 0.014, -0.04, 0.04)
+          : 0;
     let hipsShiftX = 0;
     let hipsShiftZ = 0;
     let clavLFrac = 0;
@@ -2963,8 +3483,8 @@ export class RiggedCharacter {
       }
     };
 
-    // Fast bounded iterative ergonomic reach solver (exits immediately on iter 0 when within comfort reach)
-    if (upperArmLBone && upperArmRBone) {
+    // Fast bounded iterative ergonomic reach solver for handlebars/steering wheel (skipped for relaxed shuttle passengers)
+    if (!isShuttle && upperArmLBone && upperArmRBone) {
       const spineLever = Math.max(0.32, this.restSpineLen * 0.9);
       for (let iter = 0; iter < 6; iter++) {
         applyUpperBody();
@@ -3000,20 +3520,50 @@ export class RiggedCharacter {
       }
     }
 
-    // Apply final upper-body frame + counter-pitched road-level head & neck gaze (RI-07)
+    // Apply final upper-body frame + counter-pitched road-level head & neck gaze (or gentle sightseeing turns on shuttle)
     applyUpperBody();
 
-    const neckPitch = -clamp(pitch * 0.44, -0.25, 0.48);
-    const headPitch = -clamp(pitch * 0.48, -0.25, 0.54);
-    const lookYaw = clamp(steerClamped * 0.32 - yaw * 0.5, -0.42, 0.42);
-    this.applyEulerDeltaImmediate("neck", neckPitch, lookYaw * 0.4, -roll * 0.25);
-    this.applyEulerDeltaImmediate("head", headPitch, lookYaw * 0.6, -roll * 0.5);
+    if (isShuttle) {
+      const t = this.idleTime * this.cadenceScale + this.phaseOffsetRad;
+      const glanceYaw =
+        Math.sin(t * 0.42) * 0.24 +
+        Math.sin(t * 0.19 + 0.8) * 0.1 +
+        clamp(steerClamped * 0.15, -0.15, 0.15);
+      const glancePitch = Math.sin(t * 0.55) * 0.04;
+      this.applyEulerDeltaImmediate("neck", -pitch * 0.35 + glancePitch * 0.35, glanceYaw * 0.38, -roll * 0.3);
+      this.applyEulerDeltaImmediate(
+        "head",
+        -pitch * 0.4 + glancePitch * 0.65,
+        glanceYaw * 0.62,
+        Math.sin(t * 0.31) * 0.025
+      );
+    } else {
+      const neckPitch = -clamp(pitch * 0.44, -0.25, 0.48);
+      const headPitch = -clamp(pitch * 0.48, -0.25, 0.54);
+      const lookYaw = clamp(steerClamped * 0.32 - yaw * 0.5, -0.42, 0.42);
+      this.applyEulerDeltaImmediate("neck", neckPitch, lookYaw * 0.4, -roll * 0.25);
+      this.applyEulerDeltaImmediate("head", headPitch, lookYaw * 0.6, -roll * 0.5);
+    }
 
     // Seed arms and legs in clean anatomical seated quadrants prior to analytical 2-bone IK
-    this.setArmPose("L", -1.05, -0.06, 0.16);
-    this.setArmPose("R", -1.05, 0.06, 0.16);
-    this.setElbowFlex("L", 0.45);
-    this.setElbowFlex("R", 0.45);
+    if (isShuttle) {
+      const t = this.idleTime * this.cadenceScale + this.phaseOffsetRad;
+      const breath = Math.sin(t * 1.6);
+      this.setArmPose("L", -0.46 + breath * 0.012, 0.14, 0.05);
+      this.setArmPose("R", -0.56 - breath * 0.012, -0.1, 0.08);
+      this.setElbowFlex("L", 0.94 + breath * 0.015);
+      this.setElbowFlex("R", 0.86 - breath * 0.015);
+    } else if (isBicycle) {
+      this.setArmPose("L", -0.94, -0.06, 0.16);
+      this.setArmPose("R", -0.94, 0.06, 0.16);
+      this.setElbowFlex("L", 0.36);
+      this.setElbowFlex("R", 0.36);
+    } else {
+      this.setArmPose("L", -1.05, -0.06, 0.16);
+      this.setArmPose("R", -1.05, 0.06, 0.16);
+      this.setElbowFlex("L", 0.45);
+      this.setElbowFlex("R", 0.45);
+    }
     this.applyBindingImmediate("upperArmL");
     this.applyBindingImmediate("upperArmR");
     this.applyBindingImmediate("lowerArmL");
@@ -3026,6 +3576,19 @@ export class RiggedCharacter {
       this.setEulerDelta("upperLegR", -0.82, -0.14, -0.2);
       this.setKneeFlex("L", 1.24);
       this.setKneeFlex("R", 1.24);
+    } else if (isShuttle) {
+      // Relaxed 90-degree seated shuttle bench knee bend
+      this.setEulerDelta("upperLegL", -1.52, 0.05, 0.04);
+      this.setEulerDelta("upperLegR", -1.52, -0.05, -0.04);
+      this.setKneeFlex("L", 1.55);
+      this.setKneeFlex("R", 1.55);
+    } else if (isBicycle) {
+      const pL = this.gaitPhase;
+      const pR = this.gaitPhase + Math.PI;
+      this.setEulerDelta("upperLegL", -0.88 - Math.sin(pL) * 0.38 * bicyclePedalAmp, 0.04, 0.05);
+      this.setEulerDelta("upperLegR", -0.88 - Math.sin(pR) * 0.38 * bicyclePedalAmp, -0.04, -0.05);
+      this.setKneeFlex("L", 0.96 + Math.sin(pL + 0.35) * 0.52 * bicyclePedalAmp);
+      this.setKneeFlex("R", 0.96 + Math.sin(pR + 0.35) * 0.52 * bicyclePedalAmp);
     } else {
       this.setEulerDelta("upperLegL", -1.35, 0.05, 0.08);
       this.setEulerDelta("upperLegR", -1.35, -0.05, -0.08);
@@ -3052,33 +3615,59 @@ export class RiggedCharacter {
     this.root.updateMatrixWorld(true);
     this.root.getWorldQuaternion(scratchQuatRootWorld);
 
-    // 1. Anatomically clamped 2-bone analytical arm IK targeting live left & right handlebar grips
-    const elbowPoleLocalL = isMoto ? ELBOW_POLE_LOCAL_L : DRIVER_ELBOW_POLE_LOCAL_L;
-    const elbowPoleLocalR = isMoto ? ELBOW_POLE_LOCAL_R : DRIVER_ELBOW_POLE_LOCAL_R;
+    // 1. Anatomically clamped 2-bone analytical arm IK targeting live handlebar / wheel / reachable rail grips
+    const elbowPoleLocalL = isMoto
+      ? ELBOW_POLE_LOCAL_L
+      : isBicycle
+        ? BICYCLE_ELBOW_POLE_LOCAL_L
+        : isShuttle
+          ? PASSENGER_ELBOW_POLE_LOCAL_L
+          : DRIVER_ELBOW_POLE_LOCAL_L;
+    const elbowPoleLocalR = isMoto
+      ? ELBOW_POLE_LOCAL_R
+      : isBicycle
+        ? BICYCLE_ELBOW_POLE_LOCAL_R
+        : isShuttle
+          ? PASSENGER_ELBOW_POLE_LOCAL_R
+          : DRIVER_ELBOW_POLE_LOCAL_R;
     if (upperArmLBone && lowerArmLBone && handLBone) {
-      const poleLWorld = scratchVecH.copy(elbowPoleLocalL).applyQuaternion(scratchQuatRootWorld);
-      solveTwoBoneIK(
-        upperArmLBone,
-        lowerArmLBone,
-        handLBone,
-        scratchLeftGripWorld,
-        poleLWorld,
-        ARM_IK_MAX_REACH_RATIO
-      );
+      let shouldSolveLeftArm = true;
+      if (isShuttle) {
+        upperArmLBone.getWorldPosition(scratchVecA);
+        shouldSolveLeftArm = scratchVecA.distanceTo(scratchLeftGripWorld) <= this.restArmLenL * 1.08;
+      }
+      if (shouldSolveLeftArm) {
+        const poleLWorld = scratchVecH.copy(elbowPoleLocalL).applyQuaternion(scratchQuatRootWorld);
+        solveTwoBoneIK(
+          upperArmLBone,
+          lowerArmLBone,
+          handLBone,
+          scratchLeftGripWorld,
+          poleLWorld,
+          ARM_IK_MAX_REACH_RATIO
+        );
+      }
     }
     if (upperArmRBone && lowerArmRBone && handRBone) {
-      const poleRWorld = scratchVecH.copy(elbowPoleLocalR).applyQuaternion(scratchQuatRootWorld);
-      solveTwoBoneIK(
-        upperArmRBone,
-        lowerArmRBone,
-        handRBone,
-        scratchRightGripWorld,
-        poleRWorld,
-        ARM_IK_MAX_REACH_RATIO
-      );
+      let shouldSolveRightArm = true;
+      if (isShuttle) {
+        upperArmRBone.getWorldPosition(scratchVecA);
+        shouldSolveRightArm = scratchVecA.distanceTo(scratchRightGripWorld) <= this.restArmLenR * 1.08;
+      }
+      if (shouldSolveRightArm) {
+        const poleRWorld = scratchVecH.copy(elbowPoleLocalR).applyQuaternion(scratchQuatRootWorld);
+        solveTwoBoneIK(
+          upperArmRBone,
+          lowerArmRBone,
+          handRBone,
+          scratchRightGripWorld,
+          poleRWorld,
+          ARM_IK_MAX_REACH_RATIO
+        );
+      }
     }
 
-    // 2. Anatomically clamped 2-bone analytical leg IK targeting left & right footpegs / pedals
+    // 2. Anatomically clamped 2-bone analytical leg IK targeting footpegs, live cycling crank pedals, or shuttle floor
     const upperLegLBone = this.bindings.get("upperLegL")?.bone ?? null;
     const lowerLegLBone = this.bindings.get("lowerLegL")?.bone ?? null;
     const footLBone = this.bindings.get("footL")?.bone ?? null;
@@ -3086,31 +3675,78 @@ export class RiggedCharacter {
     const lowerLegRBone = this.bindings.get("lowerLegR")?.bone ?? null;
     const footRBone = this.bindings.get("footR")?.bone ?? null;
 
-    const kneePoleLocalL = isMoto ? MOTO_KNEE_POLE_LOCAL_L : DRIVER_KNEE_POLE_LOCAL_L;
-    const kneePoleLocalR = isMoto ? MOTO_KNEE_POLE_LOCAL_R : DRIVER_KNEE_POLE_LOCAL_R;
+    if (isBicycle && bicyclePedalAmp > 0) {
+      // Live 180-deg opposed circular crank pedal orbit around pedal targets in rider sagittal plane
+      const crankY = Math.sin(this.gaitPhase) * BICYCLE_CRANK_RADIUS_M * bicyclePedalAmp;
+      const crankZ = Math.cos(this.gaitPhase) * BICYCLE_CRANK_RADIUS_M * bicyclePedalAmp;
+      scratchVecI.set(0, crankY, crankZ).applyQuaternion(scratchQuatRootWorld);
+      scratchLeftFootWorld.add(scratchVecI);
+      scratchRightFootWorld.sub(scratchVecI);
+    }
+
+    const kneePoleLocalL = isMoto
+      ? MOTO_KNEE_POLE_LOCAL_L
+      : isBicycle
+        ? BICYCLE_KNEE_POLE_LOCAL_L
+        : DRIVER_KNEE_POLE_LOCAL_L;
+    const kneePoleLocalR = isMoto
+      ? MOTO_KNEE_POLE_LOCAL_R
+      : isBicycle
+        ? BICYCLE_KNEE_POLE_LOCAL_R
+        : DRIVER_KNEE_POLE_LOCAL_R;
     if (upperLegLBone && lowerLegLBone && footLBone) {
-      const poleLWorld = scratchVecH.copy(kneePoleLocalL).applyQuaternion(scratchQuatRootWorld);
-      solveTwoBoneIK(
-        upperLegLBone,
-        lowerLegLBone,
-        footLBone,
-        scratchLeftFootWorld,
-        poleLWorld,
-        LEG_IK_MAX_REACH_RATIO
-      );
-      this.applyWorldSpaceCharOrientation("footL", scratchQuatRootWorld, 0.1, 0.06, 0);
+      let shouldSolveLeftLeg = true;
+      if (isShuttle) {
+        upperLegLBone.getWorldPosition(scratchVecA);
+        lowerLegLBone.getWorldPosition(scratchVecB);
+        footLBone.getWorldPosition(scratchVecC);
+        const legReach = scratchVecA.distanceTo(scratchVecB) + scratchVecB.distanceTo(scratchVecC);
+        shouldSolveLeftLeg = scratchVecA.distanceTo(scratchLeftFootWorld) <= legReach * 1.15;
+      }
+      if (shouldSolveLeftLeg) {
+        const poleLWorld = scratchVecH.copy(kneePoleLocalL).applyQuaternion(scratchQuatRootWorld);
+        solveTwoBoneIK(
+          upperLegLBone,
+          lowerLegLBone,
+          footLBone,
+          scratchLeftFootWorld,
+          poleLWorld,
+          LEG_IK_MAX_REACH_RATIO
+        );
+      }
+      const footLPitch = isBicycle
+        ? 0.06 - Math.cos(this.gaitPhase) * 0.14 * bicyclePedalAmp
+        : isShuttle
+          ? 0.02
+          : 0.1;
+      this.applyWorldSpaceCharOrientation("footL", scratchQuatRootWorld, footLPitch, 0.06, 0);
     }
     if (upperLegRBone && lowerLegRBone && footRBone) {
-      const poleRWorld = scratchVecH.copy(kneePoleLocalR).applyQuaternion(scratchQuatRootWorld);
-      solveTwoBoneIK(
-        upperLegRBone,
-        lowerLegRBone,
-        footRBone,
-        scratchRightFootWorld,
-        poleRWorld,
-        LEG_IK_MAX_REACH_RATIO
-      );
-      this.applyWorldSpaceCharOrientation("footR", scratchQuatRootWorld, 0.1, -0.06, 0);
+      let shouldSolveRightLeg = true;
+      if (isShuttle) {
+        upperLegRBone.getWorldPosition(scratchVecA);
+        lowerLegRBone.getWorldPosition(scratchVecB);
+        footRBone.getWorldPosition(scratchVecC);
+        const legReach = scratchVecA.distanceTo(scratchVecB) + scratchVecB.distanceTo(scratchVecC);
+        shouldSolveRightLeg = scratchVecA.distanceTo(scratchRightFootWorld) <= legReach * 1.15;
+      }
+      if (shouldSolveRightLeg) {
+        const poleRWorld = scratchVecH.copy(kneePoleLocalR).applyQuaternion(scratchQuatRootWorld);
+        solveTwoBoneIK(
+          upperLegRBone,
+          lowerLegRBone,
+          footRBone,
+          scratchRightFootWorld,
+          poleRWorld,
+          LEG_IK_MAX_REACH_RATIO
+        );
+      }
+      const footRPitch = isBicycle
+        ? 0.06 + Math.cos(this.gaitPhase) * 0.14 * bicyclePedalAmp
+        : isShuttle
+          ? 0.02
+          : 0.1;
+      this.applyWorldSpaceCharOrientation("footR", scratchQuatRootWorld, footRPitch, -0.06, 0);
     }
 
     if (this.firstPersonHeadHidden) {
@@ -3118,6 +3754,90 @@ export class RiggedCharacter {
     }
     this.root.updateMatrixWorld(true);
     this.refreshSkinnedMeshBounds();
+  }
+
+  private composeRideBicyclePose(speedMs: number): void {
+    const phase = this.gaitPhase;
+    const pedalAmp =
+      speedMs >= STATIONARY_SPEED_THRESHOLD_MS ? clamp(speedMs / 1.5, 0.35, 1.0) : 0;
+    const sway = Math.sin(phase) * 0.032 * pedalAmp;
+    const cadenceBounce = Math.cos(phase * 2) * 0.008 * pedalAmp;
+
+    this.hipsTargetOffsetM.set(
+      -this.restHipsPos.x,
+      SEAT_HIPS_TARGET_Y_M - this.restHipsPos.y + cadenceBounce,
+      -this.restHipsPos.z
+    );
+
+    // Upright athletic commuter cycling torso lean
+    const torsoPitch = 0.28;
+    this.setEulerDelta("hips", torsoPitch * 0.48, sway * 0.3, sway * 0.4);
+    this.setEulerDelta("abdomen", torsoPitch * 0.24, -sway * 0.25, -sway * 0.3);
+    this.setEulerDelta("torso", torsoPitch * 0.18, -sway * 0.2, -sway * 0.2);
+    this.setEulerDelta("chest", torsoPitch * 0.1, 0, 0);
+    this.setEulerDelta("neck", -torsoPitch * 0.44, 0, -sway * 0.2);
+    this.setEulerDelta("head", -torsoPitch * 0.5, 0, -sway * 0.3);
+
+    // Live opposing 180-deg crank pedaling leg cycle driven by gaitPhase
+    const pL = phase;
+    const pR = phase + Math.PI;
+    this.setEulerDelta("upperLegL", -0.88 - Math.sin(pL) * 0.4 * pedalAmp, 0.04, 0.05);
+    this.setEulerDelta("upperLegR", -0.88 - Math.sin(pR) * 0.4 * pedalAmp, -0.04, -0.05);
+    this.setKneeFlex("L", 0.96 + Math.sin(pL + 0.35) * 0.54 * pedalAmp);
+    this.setKneeFlex("R", 0.96 + Math.sin(pR + 0.35) * 0.54 * pedalAmp);
+    this.setEulerDelta("footL", 0.06 - Math.cos(pL) * 0.18 * pedalAmp, 0.04, 0);
+    this.setEulerDelta("footR", 0.06 - Math.cos(pR) * 0.18 * pedalAmp, -0.04, 0);
+
+    // Hands reaching forward cleanly onto swept bicycle handlebars
+    this.setArmPose("L", -0.92, -0.06, 0.16);
+    this.setArmPose("R", -0.92, 0.06, 0.16);
+    this.setElbowFlex("L", 0.36);
+    this.setElbowFlex("R", 0.36);
+    this.setEulerDelta("handL", 0.08, 0, 0);
+    this.setEulerDelta("handR", 0.08, 0, 0);
+  }
+
+  private composeSitShuttlePose(): void {
+    const t = this.idleTime * this.cadenceScale + this.phaseOffsetRad;
+    const breath = Math.sin(t * 1.6);
+    const rideSway = Math.sin(t * 0.85) * 0.015;
+    const glanceYaw = Math.sin(t * 0.42) * 0.24 + Math.sin(t * 0.19 + 0.8) * 0.1;
+    const glancePitch = Math.sin(t * 0.55) * 0.04;
+
+    this.hipsTargetOffsetM.set(
+      -this.restHipsPos.x,
+      SEAT_HIPS_TARGET_Y_M - this.restHipsPos.y,
+      -this.restHipsPos.z
+    );
+
+    // Upright relaxed passenger posture on shuttle bench
+    this.setEulerDelta("hips", -0.02, 0, rideSway * 0.4);
+    this.setEulerDelta("abdomen", 0.025 + breath * 0.01, rideSway * 0.3, rideSway * 0.35);
+    this.setEulerDelta("torso", 0.03 + breath * 0.012, -rideSway * 0.2, -rideSway * 0.2);
+    this.setEulerDelta("chest", 0.015 + breath * 0.014, 0, 0);
+
+    // Gentle campus sightseeing glance turns while riding
+    this.setEulerDelta("neck", -0.02 + glancePitch * 0.35, glanceYaw * 0.38, -rideSway * 0.4);
+    this.setEulerDelta(
+      "head",
+      glancePitch * 0.65,
+      glanceYaw * 0.62,
+      Math.sin(t * 0.31) * 0.026
+    );
+
+    // Knees bent cleanly ~90 degrees with planted feet on shuttle floor
+    this.setEulerDelta("upperLegL", -1.52, 0.05, 0.04);
+    this.setEulerDelta("upperLegR", -1.52, -0.05, -0.04);
+    this.setKneeFlex("L", 1.55);
+    this.setKneeFlex("R", 1.55);
+    this.setEulerDelta("footL", 0.02, 0.03, 0);
+    this.setEulerDelta("footR", 0.02, -0.03, 0);
+
+    // Hands resting comfortably on lap / grab rail
+    this.setArmPose("L", -0.46 + breath * 0.012, 0.14, 0.05);
+    this.setArmPose("R", -0.56 - breath * 0.012, -0.1, 0.08);
+    this.setElbowFlex("L", 0.94 + breath * 0.015);
+    this.setElbowFlex("R", 0.86 - breath * 0.015);
   }
 
   private applyBindingImmediate(key: RigBoneKey): void {

@@ -1,6 +1,13 @@
 import type { AudioSettings } from "@h12/content";
 
-export type VehicleAudioClass = "motorcycle" | "sedan" | "hatchback" | "shuttle" | "suv";
+export type VehicleAudioClass =
+  | "motorcycle"
+  | "sedan"
+  | "hatchback"
+  | "shuttle"
+  | "electric_shuttle"
+  | "suv"
+  | "bicycle";
 export type FootstepSurface = "asphalt" | "pavers" | "grass" | "gravel";
 export type AudioCueKind =
   | "interact"
@@ -9,6 +16,27 @@ export type AudioCueKind =
   | "choice"
   | "purchase"
   | "warning";
+
+export interface AudioChannelVolumes {
+  master?: number;
+  masterVolume?: number;
+  music?: number;
+  musicVolume?: number;
+  sfx?: number;
+  sfxVolume?: number;
+  ambience?: number;
+  ambienceVolume?: number;
+  speech?: number;
+  speechVolume?: number;
+}
+
+export interface AudioChannelLevels {
+  master: number;
+  music: number;
+  sfx: number;
+  ambience: number;
+  speech: number;
+}
 
 export interface SpatialAudioUpdateOptions {
   vehicleClass?: VehicleAudioClass;
@@ -26,7 +54,10 @@ export interface SpatialAudioDiagnostics {
   activeEmitterCount: number;
   activeVehicleProfile: string;
   lastSurface: string;
+  speechVolume: number;
 }
+
+const DEFAULT_SPEECH_VOLUME = 0.9;
 
 interface SurfaceFootstepProfile {
   filterType: BiquadFilterType;
@@ -124,6 +155,7 @@ export class SpatialAudioEngine {
   private ambienceGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private speechGain: GainNode | null = null;
 
   private noiseBuf: AudioBuffer | null = null;
   private persistentSources: AudioScheduledSourceNode[] = [];
@@ -145,6 +177,7 @@ export class SpatialAudioEngine {
   private vehicleNoiseGain: GainNode | null = null;
 
   private settings: AudioSettings;
+  private speechVolume = DEFAULT_SPEECH_VOLUME;
   private initialized = false;
   private disposed = false;
   private paused = false;
@@ -156,8 +189,14 @@ export class SpatialAudioEngine {
   private stepTimer = 0;
   private birdTimer = 3.5;
 
-  constructor(settings: AudioSettings, audioContextFactory?: () => AudioContext) {
+  constructor(
+    settings: AudioSettings & { speechVolume?: number },
+    audioContextFactory?: () => AudioContext
+  ) {
     this.settings = { ...settings };
+    if (typeof settings.speechVolume === "number" && Number.isFinite(settings.speechVolume)) {
+      this.speechVolume = clamp01(settings.speechVolume);
+    }
     this.audioContextFactory = audioContextFactory;
   }
 
@@ -321,6 +360,11 @@ export class SpatialAudioEngine {
       this.vehicleNoiseFilter = vehicleNoiseFilter;
       this.vehicleNoiseGain = vehicleNoiseGain;
 
+      // 7. Independent speech / voiceover mixer bus (created after bed gains to preserve existing gain indices)
+      const speech = ctx.createGain();
+      speech.connect(master);
+      this.speechGain = speech;
+
       this.persistentSources = sources;
       this.initialized = true;
       this.applyEffectiveGains(ctx.currentTime);
@@ -363,9 +407,83 @@ export class SpatialAudioEngine {
     }
   }
 
-  public applySettings(next: AudioSettings): void {
+  public setMuted(muted: boolean): void {
+    if (this.disposed) return;
+    this.settings = { ...this.settings, muted: Boolean(muted) };
+    if (!this.ctx) return;
+    this.applyEffectiveGains(this.ctx.currentTime);
+  }
+
+  public setVolumes(volumes: AudioChannelVolumes): void;
+  public setVolumes(music: number, sfx: number, ambience: number, speech?: number): void;
+  public setVolumes(
+    musicOrVolumes: number | AudioChannelVolumes,
+    sfx?: number,
+    ambience?: number,
+    speech?: number
+  ): void {
+    if (this.disposed) return;
+    if (typeof musicOrVolumes === "object" && musicOrVolumes !== null) {
+      const nextMaster = musicOrVolumes.master ?? musicOrVolumes.masterVolume;
+      const nextMusic = musicOrVolumes.music ?? musicOrVolumes.musicVolume;
+      const nextSfx = musicOrVolumes.sfx ?? musicOrVolumes.sfxVolume;
+      const nextAmbience = musicOrVolumes.ambience ?? musicOrVolumes.ambienceVolume;
+      const nextSpeech = musicOrVolumes.speech ?? musicOrVolumes.speechVolume;
+
+      if (nextMaster !== undefined && Number.isFinite(nextMaster)) {
+        this.settings = { ...this.settings, masterVolume: clamp01(nextMaster) };
+      }
+      if (nextMusic !== undefined && Number.isFinite(nextMusic)) {
+        this.settings = { ...this.settings, musicVolume: clamp01(nextMusic) };
+      }
+      if (nextSfx !== undefined && Number.isFinite(nextSfx)) {
+        this.settings = { ...this.settings, sfxVolume: clamp01(nextSfx) };
+      }
+      if (nextAmbience !== undefined && Number.isFinite(nextAmbience)) {
+        this.settings = { ...this.settings, ambienceVolume: clamp01(nextAmbience) };
+      }
+      if (nextSpeech !== undefined && Number.isFinite(nextSpeech)) {
+        this.speechVolume = clamp01(nextSpeech);
+      }
+    } else {
+      if (Number.isFinite(musicOrVolumes)) {
+        this.settings = { ...this.settings, musicVolume: clamp01(musicOrVolumes) };
+      }
+      if (sfx !== undefined && Number.isFinite(sfx)) {
+        this.settings = { ...this.settings, sfxVolume: clamp01(sfx) };
+      }
+      if (ambience !== undefined && Number.isFinite(ambience)) {
+        this.settings = { ...this.settings, ambienceVolume: clamp01(ambience) };
+      }
+      if (speech !== undefined && Number.isFinite(speech)) {
+        this.speechVolume = clamp01(speech);
+      }
+    }
+
+    if (!this.ctx) return;
+    this.applyEffectiveGains(this.ctx.currentTime);
+  }
+
+  public getVolumes(): AudioChannelLevels {
+    return {
+      master: clamp01(this.settings.masterVolume),
+      music: clamp01(this.settings.musicVolume),
+      sfx: clamp01(this.settings.sfxVolume),
+      ambience: clamp01(this.settings.ambienceVolume),
+      speech: clamp01(this.speechVolume),
+    };
+  }
+
+  public getSpeechGainNode(): GainNode | null {
+    return this.speechGain;
+  }
+
+  public applySettings(next: AudioSettings & { speechVolume?: number }): void {
     if (this.disposed) return;
     this.settings = { ...next };
+    if (typeof next.speechVolume === "number" && Number.isFinite(next.speechVolume)) {
+      this.speechVolume = clamp01(next.speechVolume);
+    }
     if (!this.ctx) return;
     this.applyEffectiveGains(this.ctx.currentTime);
   }
@@ -555,6 +673,52 @@ export class SpatialAudioEngine {
     });
   }
 
+  /**
+   * Plays a gentle two-tone campus electric shuttle stop arrival chime (`M39-T02`).
+   */
+  public playShuttleStopChime(): void {
+    if (
+      this.disposed ||
+      this.paused ||
+      this.settings.muted ||
+      !this.ctx ||
+      !this.sfxGain ||
+      this.ctx.state !== "running"
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const notes: readonly number[] = [587.33, 880.0]; // Warm D5 -> A5 electric transit chime
+    const stepSpacing = 0.15;
+    const noteDecay = 0.42;
+
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t0 = now + idx * stepSpacing;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t0);
+
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(1850, t0);
+
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(idx === 0 ? 0.048 : 0.056, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t0 + noteDecay);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+
+      osc.start(t0);
+      osc.stop(t0 + noteDecay + 0.04);
+    });
+  }
+
   public getDiagnostics(): SpatialAudioDiagnostics {
     const state = this.disposed
       ? "closed"
@@ -569,6 +733,7 @@ export class SpatialAudioEngine {
       activeEmitterCount: this.persistentSources.length,
       activeVehicleProfile: this.activeVehicleProfile,
       lastSurface: this.lastSurface,
+      speechVolume: clamp01(this.speechVolume),
     };
   }
 
@@ -609,6 +774,7 @@ export class SpatialAudioEngine {
     this.ambienceGain.gain.setTargetAtTime(clamp01(this.settings.ambienceVolume), now, 0.05);
     this.sfxGain.gain.setTargetAtTime(clamp01(this.settings.sfxVolume), now, 0.05);
     this.musicGain.gain.setTargetAtTime(clamp01(this.settings.musicVolume), now, 0.05);
+    this.speechGain?.gain.setTargetAtTime(clamp01(this.speechVolume), now, 0.05);
   }
 
   private silenceActiveBeds(now: number): void {
@@ -627,6 +793,7 @@ export class SpatialAudioEngine {
     this.ambienceGain = null;
     this.sfxGain = null;
     this.musicGain = null;
+    this.speechGain = null;
     this.windFilter = null;
     this.windGain = null;
     this.rainFilter = null;
@@ -691,9 +858,11 @@ export class SpatialAudioEngine {
 
     const vehicleClass = options?.vehicleClass;
     let profile: string;
-    if (vehicleClass === "motorcycle") {
+    if (vehicleClass === "bicycle") {
+      profile = "bicycle";
+    } else if (vehicleClass === "motorcycle") {
       profile = "motorcycle";
-    } else if (isElectric || vehicleClass === "shuttle") {
+    } else if (vehicleClass === "electric_shuttle" || vehicleClass === "shuttle" || isElectric) {
       profile = "electric_shuttle";
     } else if (vehicleClass === "suv") {
       profile = "suv";
@@ -704,7 +873,58 @@ export class SpatialAudioEngine {
     }
     this.activeVehicleProfile = profile;
 
-    if (profile === "motorcycle") {
+    if (profile === "bicycle") {
+      // Soft campus bicycle freewheel ratchet & tire/spoke whir scaling cleanly with speed (silent at rest)
+      if (absSpeed < 0.25) {
+        this.engineGain.gain.setTargetAtTime(0, now, 0.05);
+        this.engineSubGain.gain.setTargetAtTime(0, now, 0.05);
+        this.vehicleNoiseGain.gain.setTargetAtTime(0, now, 0.05);
+      } else {
+        const bikeSpeedNorm = Math.min(1, absSpeed / 12);
+        this.engineFilter.type = "bandpass";
+        this.engineSubFilter.type = "bandpass";
+
+        if (isCoasting) {
+          // Delicate rhythmic freewheel pawl clicks when coasting
+          const pawlPulse = 0.55 + 0.45 * Math.sin(this.phaseSec * (18 + bikeSpeedNorm * 34));
+          const pawlFreq = 320 + bikeSpeedNorm * 420;
+          this.enginePrimaryOsc.type = "triangle";
+          this.engineSubOsc.type = "sine";
+          this.enginePrimaryOsc.frequency.setTargetAtTime(pawlFreq, now, 0.05);
+          this.engineSubOsc.frequency.setTargetAtTime(pawlFreq * 2.0, now, 0.05);
+          this.engineFilter.frequency.setTargetAtTime(1150 + bikeSpeedNorm * 1100, now, 0.06);
+          this.engineSubFilter.frequency.setTargetAtTime(pawlFreq * 2.0, now, 0.06);
+          this.engineSubFilter.Q.setTargetAtTime(1.8, now, 0.06);
+          this.engineGain.gain.setTargetAtTime(
+            (0.005 + bikeSpeedNorm * 0.013) * pawlPulse,
+            now,
+            0.04
+          );
+          this.engineSubGain.gain.setTargetAtTime(
+            (0.002 + bikeSpeedNorm * 0.005) * pawlPulse,
+            now,
+            0.04
+          );
+        } else {
+          // Quiet smooth chainring / hub whir while pedaling
+          const hubFreq = 190 + bikeSpeedNorm * 240;
+          this.enginePrimaryOsc.type = "sine";
+          this.engineSubOsc.type = "sine";
+          this.enginePrimaryOsc.frequency.setTargetAtTime(hubFreq, now, 0.06);
+          this.engineSubOsc.frequency.setTargetAtTime(hubFreq * 1.5, now, 0.06);
+          this.engineFilter.frequency.setTargetAtTime(680 + bikeSpeedNorm * 820, now, 0.07);
+          this.engineSubFilter.frequency.setTargetAtTime(hubFreq * 1.5, now, 0.07);
+          this.engineSubFilter.Q.setTargetAtTime(1.1, now, 0.07);
+          this.engineGain.gain.setTargetAtTime(0.004 + bikeSpeedNorm * 0.01, now, 0.06);
+          this.engineSubGain.gain.setTargetAtTime(0.0015 + bikeSpeedNorm * 0.004, now, 0.06);
+        }
+
+        // Crisp narrow tire/asphalt whir scaling smoothly with cycling speed
+        this.vehicleNoiseFilter.frequency.setTargetAtTime(820 + bikeSpeedNorm * 1450, now, 0.07);
+        this.vehicleNoiseFilter.Q.setTargetAtTime(1.35, now, 0.07);
+        this.vehicleNoiseGain.gain.setTargetAtTime(0.006 + bikeSpeedNorm * 0.022, now, 0.07);
+      }
+    } else if (profile === "motorcycle") {
       // Twin-cylinder pulse: sawtooth primary + octave-sub triangle thump + exhaust burble
       this.enginePrimaryOsc.type = "sawtooth";
       this.engineSubOsc.type = "triangle";
