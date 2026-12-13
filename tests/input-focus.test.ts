@@ -1,0 +1,592 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InputManager, type OneShotAction } from "../packages/engine/src/input/InputManager";
+
+type Listener = (event: unknown) => void;
+
+class MockEventTarget {
+  private listeners = new Map<string, Listener[]>();
+
+  public addEventListener(type: string, listener: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  public removeEventListener(type: string, listener: Listener): void {
+    const list = this.listeners.get(type);
+    if (!list) return;
+    const idx = list.indexOf(listener);
+    if (idx !== -1) {
+      list.splice(idx, 1);
+    }
+    if (list.length === 0) {
+      this.listeners.delete(type);
+    }
+  }
+
+  public dispatch(type: string, event: unknown = {}): void {
+    const list = this.listeners.get(type);
+    if (!list) return;
+    for (const listener of [...list]) {
+      listener(event);
+    }
+  }
+
+  public listenerCount(type?: string): number {
+    if (type !== undefined) {
+      return this.listeners.get(type)?.length ?? 0;
+    }
+    let total = 0;
+    for (const list of this.listeners.values()) {
+      total += list.length;
+    }
+    return total;
+  }
+}
+
+class MockElement {
+  public readonly tagName: string;
+  public parentElement: MockElement | null = null;
+  public isContentEditable = false;
+  public blurred = false;
+  private readonly attrs: Record<string, string>;
+  private readonly onBlurCallback?: () => void;
+
+  constructor(
+    tagName: string,
+    opts?: {
+      role?: string;
+      parent?: MockElement | null;
+      isContentEditable?: boolean;
+      onBlur?: () => void;
+    }
+  ) {
+    this.tagName = tagName.toUpperCase();
+    this.attrs = opts?.role ? { role: opts.role } : {};
+    this.parentElement = opts?.parent ?? null;
+    this.isContentEditable = opts?.isContentEditable ?? false;
+    this.onBlurCallback = opts?.onBlur;
+  }
+
+  public getAttribute(name: string): string | null {
+    return this.attrs[name] ?? null;
+  }
+
+  public closest(selector: string): MockElement | null {
+    if (selector !== '[role="dialog"]') return null;
+    if (this.getAttribute("role") === "dialog") return this;
+    let curr: MockElement | null = this.parentElement;
+    while (curr) {
+      if (curr.getAttribute("role") === "dialog") return curr;
+      curr = curr.parentElement;
+    }
+    return null;
+  }
+
+  public blur(): void {
+    this.blurred = true;
+    this.onBlurCallback?.();
+  }
+}
+
+class MockHTMLButtonElement extends MockElement {
+  constructor(opts?: { parent?: MockElement | null; onBlur?: () => void }) {
+    super("BUTTON", opts);
+  }
+}
+
+class MockCanvas extends MockEventTarget {
+  public pointerLockRequested = 0;
+
+  public requestPointerLock(): void {
+    this.pointerLockRequested += 1;
+  }
+}
+
+class MockDocument extends MockEventTarget {
+  public hidden = false;
+  public visibilityState: "visible" | "hidden" = "visible";
+  public activeElement: MockElement | null = null;
+  public pointerLockElement: MockCanvas | null = null;
+  public exitPointerLockCalls = 0;
+
+  public exitPointerLock(): void {
+    this.exitPointerLockCalls += 1;
+    this.pointerLockElement = null;
+  }
+}
+
+interface MockKeyboardEvent {
+  code: string;
+  repeat: boolean;
+  target: MockElement | null;
+  defaultPrevented: boolean;
+  preventDefault: () => void;
+}
+
+interface MockGamepad {
+  axes: number[];
+}
+
+function makeKeyEvent(
+  code: string,
+  opts?: { repeat?: boolean; target?: MockElement | null }
+): MockKeyboardEvent {
+  const ev: MockKeyboardEvent = {
+    code,
+    repeat: opts?.repeat ?? false,
+    target: opts?.target ?? null,
+    defaultPrevented: false,
+    preventDefault() {
+      ev.defaultPrevented = true;
+    },
+  };
+  return ev;
+}
+
+describe("InputManager focus recovery, edge-triggered actions, and listener lifecycle", () => {
+  let mockWindow: MockEventTarget;
+  let mockDocument: MockDocument;
+  let mockCanvas: MockCanvas;
+  let activeGamepads: Array<MockGamepad | null>;
+
+  beforeEach(() => {
+    mockWindow = new MockEventTarget();
+    mockDocument = new MockDocument();
+    mockCanvas = new MockCanvas();
+    activeGamepads = [];
+
+    vi.stubGlobal("window", mockWindow);
+    vi.stubGlobal("document", mockDocument);
+    vi.stubGlobal("HTMLButtonElement", MockHTMLButtonElement);
+    vi.stubGlobal("navigator", {
+      getGamepads: () => activeGamepads,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("clears held keys, sprint, jump, and look deltas on window blur and requires fresh input (ST-08, A18)", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    // Hold KeyW + ShiftLeft + Space and accumulate drag look delta
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW"));
+    mockWindow.dispatch("keydown", makeKeyEvent("ShiftLeft"));
+    mockWindow.dispatch("keydown", makeKeyEvent("Space"));
+    mockCanvas.dispatch("mousedown", { button: 0 });
+    mockWindow.dispatch("mousemove", { movementX: 25, movementY: -10 });
+
+    const beforeBlur = input.sampleAndConsumeLook();
+    expect(beforeBlur.moveForward).toBe(1);
+    expect(beforeBlur.sprint).toBe(true);
+    expect(beforeBlur.jump).toBe(true);
+    expect(beforeBlur.handbrake).toBe(true);
+    expect(beforeBlur.lookDeltaX).toBeGreaterThan(0);
+
+    // Accumulate fresh look delta right before focus loss
+    mockWindow.dispatch("mousemove", { movementX: 40, movementY: 20 });
+
+    // Blur window -> all inputs cleared and awaitingFreshInput latched
+    mockWindow.dispatch("blur");
+    expect(input.isAwaitingFreshInput()).toBe(true);
+
+    const afterBlur = input.sampleAndConsumeLook();
+    expect(afterBlur.moveForward).toBe(0);
+    expect(afterBlur.moveRight).toBe(0);
+    expect(afterBlur.sprint).toBe(false);
+    expect(afterBlur.jump).toBe(false);
+    expect(afterBlur.crouch).toBe(false);
+    expect(afterBlur.handbrake).toBe(false);
+    expect(afterBlur.lookDeltaX).toBe(0);
+    expect(afterBlur.lookDeltaY).toBe(0);
+
+    // A stale OS repeat event after blur must NOT re-latch movement
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW", { repeat: true }));
+    const afterStaleRepeat = input.sampleAndConsumeLook();
+    expect(afterStaleRepeat.moveForward).toBe(0);
+    expect(input.isAwaitingFreshInput()).toBe(true);
+
+    // A fresh non-repeat keydown clears awaitingFreshInput and resumes movement
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW", { repeat: false }));
+    expect(input.isAwaitingFreshInput()).toBe(false);
+    const afterFreshKey = input.sampleAndConsumeLook();
+    expect(afterFreshKey.moveForward).toBe(1);
+
+    input.dispose();
+  });
+
+  it("clears held inputs when document becomes hidden via visibilitychange or on pagehide (ST-08, A18)", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW"));
+    mockWindow.dispatch("keydown", makeKeyEvent("ShiftLeft"));
+
+    // visibilitychange with hidden=false must NOT clear held keys
+    mockDocument.hidden = false;
+    mockDocument.visibilityState = "visible";
+    mockDocument.dispatch("visibilitychange");
+    const whileVisible = input.sampleAndConsumeLook();
+    expect(whileVisible.moveForward).toBe(1);
+    expect(whileVisible.sprint).toBe(true);
+
+    // visibilitychange with hidden=true MUST clear everything
+    mockDocument.hidden = true;
+    mockDocument.visibilityState = "hidden";
+    mockDocument.dispatch("visibilitychange");
+
+    const whileHidden = input.sampleAndConsumeLook();
+    expect(whileHidden.moveForward).toBe(0);
+    expect(whileHidden.moveRight).toBe(0);
+    expect(whileHidden.sprint).toBe(false);
+    expect(whileHidden.jump).toBe(false);
+    expect(whileHidden.crouch).toBe(false);
+    expect(whileHidden.handbrake).toBe(false);
+
+    // Fresh input resumes, then pagehide clears again
+    mockDocument.hidden = false;
+    mockDocument.visibilityState = "visible";
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyD"));
+    expect(input.sampleAndConsumeLook().moveRight).toBe(1);
+
+    mockWindow.dispatch("pagehide");
+    const afterPageHide = input.sampleAndConsumeLook();
+    expect(afterPageHide.moveRight).toBe(0);
+    expect(input.isAwaitingFreshInput()).toBe(true);
+
+    input.dispose();
+  });
+
+  it("gates non-zero gamepad axes after focus loss or disconnect until neutral->active transition (ST-08)", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    // Active gamepad pushing forward before blur
+    activeGamepads = [{ axes: [0, -0.9, 0.5, 0] }];
+    const activeBeforeBlur = input.sampleAndConsumeLook();
+    expect(activeBeforeBlur.moveForward).toBeCloseTo(0.9, 5);
+    expect(activeBeforeBlur.lookDeltaX).toBeGreaterThan(0);
+
+    // Focus loss while gamepad stick stays stuck non-zero
+    mockWindow.dispatch("blur");
+    const stuckFrame1 = input.sampleAndConsumeLook();
+    expect(stuckFrame1.moveForward).toBe(0);
+    expect(stuckFrame1.moveRight).toBe(0);
+    expect(stuckFrame1.lookDeltaX).toBe(0);
+    expect(stuckFrame1.lookDeltaY).toBe(0);
+
+    // Still stuck on subsequent poll -> still zero
+    const stuckFrame2 = input.sampleAndConsumeLook();
+    expect(stuckFrame2.moveForward).toBe(0);
+
+    // Stick returns to neutral within deadzone
+    activeGamepads = [{ axes: [0.02, -0.03, 0, 0] }];
+    const neutralFrame = input.sampleAndConsumeLook();
+    expect(neutralFrame.moveForward).toBe(0);
+
+    // Stick transitions neutral -> active -> movement resumes cleanly
+    activeGamepads = [{ axes: [0, -0.75, 0, 0] }];
+    const resumedFrame = input.sampleAndConsumeLook();
+    expect(resumedFrame.moveForward).toBeCloseTo(0.75, 5);
+    expect(input.isAwaitingFreshInput()).toBe(false);
+
+    // Device disconnect also zeroes active keys and re-arms neutral->active gate
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW"));
+    mockWindow.dispatch("gamepaddisconnected");
+    const afterDisconnect = input.sampleAndConsumeLook();
+    expect(afterDisconnect.moveForward).toBe(0);
+    expect(input.isAwaitingFreshInput()).toBe(true);
+
+    input.dispose();
+  });
+
+  it("triggers onFocusLoss callbacks cleanly on blur, hidden visibilitychange, and pagehide and supports unsubscribe", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    let countA = 0;
+    let countB = 0;
+    const unsubA = input.onFocusLoss(() => {
+      countA += 1;
+    });
+    const unsubB = input.onFocusLoss(() => {
+      countB += 1;
+    });
+
+    mockWindow.dispatch("blur");
+    expect(countA).toBe(1);
+    expect(countB).toBe(1);
+
+    mockDocument.hidden = false;
+    mockDocument.visibilityState = "visible";
+    mockDocument.dispatch("visibilitychange");
+    expect(countA).toBe(1);
+    expect(countB).toBe(1);
+
+    mockDocument.hidden = true;
+    mockDocument.visibilityState = "hidden";
+    mockDocument.dispatch("visibilitychange");
+    expect(countA).toBe(2);
+    expect(countB).toBe(2);
+
+    unsubA();
+    mockWindow.dispatch("pagehide");
+    expect(countA).toBe(2);
+    expect(countB).toBe(3);
+
+    unsubB();
+    mockWindow.dispatch("blur");
+    expect(countB).toBe(3);
+
+    input.dispose();
+  });
+
+  it("emits vehicle and other one-shot actions strictly once when key is held with e.repeat=true (ST-02, A07)", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    let vehicleCount = 0;
+    input.onAction("vehicle", () => {
+      vehicleCount += 1;
+    });
+
+    // Initial edge + 20 repeat events while KeyF is held
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF", { repeat: false }));
+    for (let i = 0; i < 20; i += 1) {
+      mockWindow.dispatch("keydown", makeKeyEvent("KeyF", { repeat: true }));
+    }
+    expect(vehicleCount).toBe(1);
+
+    // Even if clearKeys() runs while KeyF is still held, repeated events must never re-fire
+    input.clearKeys();
+    for (let i = 0; i < 5; i += 1) {
+      mockWindow.dispatch("keydown", makeKeyEvent("KeyF", { repeat: true }));
+    }
+    expect(vehicleCount).toBe(1);
+
+    // Release and press fresh -> fires a second time
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyF"));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF", { repeat: false }));
+    expect(vehicleCount).toBe(2);
+
+    // Verify all other one-shot actions are strictly edge-triggered
+    const actionKeys: Array<[OneShotAction, string]> = [
+      ["interact", "KeyE"],
+      ["camera", "KeyV"],
+      ["map", "KeyM"],
+      ["photo", "KeyP"],
+      ["recover", "KeyR"],
+      ["strike", "KeyJ"],
+      ["dodge", "KeyK"],
+      ["pause", "Escape"],
+      ["telemetry", "F3"],
+    ];
+
+    for (const [action, code] of actionKeys) {
+      let fired = 0;
+      input.onAction(action, () => {
+        fired += 1;
+      });
+      mockWindow.dispatch("keydown", makeKeyEvent(code, { repeat: false }));
+      mockWindow.dispatch("keydown", makeKeyEvent(code, { repeat: true }));
+      mockWindow.dispatch("keydown", makeKeyEvent(code, { repeat: true }));
+      expect(fired).toBe(1);
+    }
+
+    input.dispose();
+  });
+
+  it("prevents Space/driving keys from hijacking HUD toolbar buttons while preserving role=dialog activation (ST-02, UX-04)", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    // 1. Focused HUD toolbar button OUTSIDE any role="dialog"
+    const hudButton = new MockHTMLButtonElement({
+      onBlur: () => {
+        if (mockDocument.activeElement === hudButton) {
+          mockDocument.activeElement = null;
+        }
+      },
+    });
+    mockDocument.activeElement = hudButton;
+
+    const spaceOnHud = makeKeyEvent("Space", { target: hudButton });
+    mockWindow.dispatch("keydown", spaceOnHud);
+    expect(spaceOnHud.defaultPrevented).toBe(true);
+    expect(hudButton.blurred).toBe(true);
+    expect(mockDocument.activeElement).toBeNull();
+    const hudSpaceState = input.sampleAndConsumeLook();
+    expect(hudSpaceState.handbrake).toBe(true);
+    expect(hudSpaceState.jump).toBe(true);
+    mockWindow.dispatch("keyup", makeKeyEvent("Space"));
+
+    // Pressing movement key (KeyW) on a focused HUD toolbar button also blurs it
+    const hudToolbarBtn2 = new MockHTMLButtonElement({
+      onBlur: () => {
+        if (mockDocument.activeElement === hudToolbarBtn2) {
+          mockDocument.activeElement = null;
+        }
+      },
+    });
+    mockDocument.activeElement = hudToolbarBtn2;
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW", { target: hudToolbarBtn2 }));
+    expect(hudToolbarBtn2.blurred).toBe(true);
+    expect(input.sampleAndConsumeLook().moveForward).toBe(1);
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyW"));
+
+    // 2. Focused button INSIDE a modal role="dialog" -> Space and Enter pass through natively
+    const dialogRoot = new MockElement("DIV", { role: "dialog" });
+    const dialogButton = new MockHTMLButtonElement({ parent: dialogRoot });
+    mockDocument.activeElement = dialogButton;
+
+    const spaceInDialog = makeKeyEvent("Space", { target: dialogButton });
+    mockWindow.dispatch("keydown", spaceInDialog);
+    expect(spaceInDialog.defaultPrevented).toBe(false);
+    expect(dialogButton.blurred).toBe(false);
+    expect(input.sampleAndConsumeLook().jump).toBe(false);
+    expect(input.sampleAndConsumeLook().handbrake).toBe(false);
+
+    const enterInDialog = makeKeyEvent("Enter", { target: dialogButton });
+    mockWindow.dispatch("keydown", enterInDialog);
+    expect(enterInDialog.defaultPrevented).toBe(false);
+    expect(dialogButton.blurred).toBe(false);
+
+    // 3. Editable form input ignores gameplay keys and one-shot actions
+    let vehicleFiredInInput = 0;
+    input.onAction("vehicle", () => {
+      vehicleFiredInInput += 1;
+    });
+    const textInput = new MockElement("INPUT");
+    mockDocument.activeElement = textInput;
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF", { target: textInput }));
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW", { target: textInput }));
+    expect(vehicleFiredInInput).toBe(0);
+    expect(input.sampleAndConsumeLook().moveForward).toBe(0);
+
+    input.dispose();
+  });
+
+  it("is idempotent on repeated attach() calls and leaks zero listeners after detach() or dispose() (ST-15, A60)", () => {
+    const input = new InputManager();
+    expect(input.isAttached()).toBe(false);
+
+    let vehicleHits = 0;
+    let focusLossHits = 0;
+    input.onAction("vehicle", () => {
+      vehicleHits += 1;
+    });
+    input.onFocusLoss(() => {
+      focusLossHits += 1;
+    });
+
+    // Attach twice in a row (same canvas and second canvas)
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+    expect(input.isAttached()).toBe(true);
+    const windowListenersOnce = mockWindow.listenerCount();
+    const documentListenersOnce = mockDocument.listenerCount();
+    const canvasListenersOnce = mockCanvas.listenerCount();
+
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+    expect(input.isAttached()).toBe(true);
+    expect(mockWindow.listenerCount()).toBe(windowListenersOnce);
+    expect(mockDocument.listenerCount()).toBe(documentListenersOnce);
+    expect(mockCanvas.listenerCount()).toBe(canvasListenersOnce);
+
+    // Single KeyF press invokes handler exactly once (zero duplicate listeners)
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF"));
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyF"));
+    expect(vehicleHits).toBe(1);
+
+    // Re-attaching onto a replacement canvas removes listener from the previous canvas
+    const secondCanvas = new MockCanvas();
+    input.attach(secondCanvas as unknown as HTMLCanvasElement);
+    expect(mockCanvas.listenerCount()).toBe(0);
+    expect(secondCanvas.listenerCount()).toBe(1);
+
+    // Detach cleans up ALL listeners from window, document, and canvas
+    input.detach();
+    expect(input.isAttached()).toBe(false);
+    expect(mockWindow.listenerCount()).toBe(0);
+    expect(mockDocument.listenerCount()).toBe(0);
+    expect(secondCanvas.listenerCount()).toBe(0);
+
+    // Dispatching events after detach produces zero invocations
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF"));
+    mockWindow.dispatch("blur");
+    expect(vehicleHits).toBe(1);
+    expect(focusLossHits).toBe(0);
+
+    // Default detach(false) keeps subscriptions active when re-attached
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF"));
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyF"));
+    mockWindow.dispatch("blur");
+    expect(vehicleHits).toBe(2);
+    expect(focusLossHits).toBe(1);
+
+    // dispose() / detach(true) removes DOM listeners AND clears subscription arrays
+    input.dispose();
+    expect(input.isAttached()).toBe(false);
+    expect(mockWindow.listenerCount()).toBe(0);
+    expect(mockDocument.listenerCount()).toBe(0);
+    expect(mockCanvas.listenerCount()).toBe(0);
+
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF"));
+    mockWindow.dispatch("blur");
+    expect(vehicleHits).toBe(2);
+    expect(focusLossHits).toBe(1);
+
+    input.dispose();
+  });
+
+  it("increments inputRevision monotonically on key transitions, actions, clearKeys, and focus loss (ST-16)", () => {
+    const input = new InputManager();
+    input.attach(mockCanvas as unknown as HTMLCanvasElement);
+
+    const r0 = input.getInputRevision();
+    expect(input.sampleAndConsumeLook().inputRevision).toBe(r0);
+
+    // Keydown transition
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyW"));
+    const r1 = input.getInputRevision();
+    expect(r1).toBeGreaterThan(r0);
+    expect(input.sampleAndConsumeLook().inputRevision).toBe(r1);
+
+    // Keyup transition
+    mockWindow.dispatch("keyup", makeKeyEvent("KeyW"));
+    const r2 = input.getInputRevision();
+    expect(r2).toBeGreaterThan(r1);
+
+    // Action dispatch (KeyF)
+    mockWindow.dispatch("keydown", makeKeyEvent("KeyF"));
+    const r3 = input.getInputRevision();
+    expect(r3).toBeGreaterThan(r2);
+
+    // clearKeys()
+    input.clearKeys();
+    const r4 = input.getInputRevision();
+    expect(r4).toBeGreaterThan(r3);
+
+    // Focus loss (blur)
+    mockWindow.dispatch("blur");
+    const r5 = input.getInputRevision();
+    expect(r5).toBeGreaterThan(r4);
+
+    // Visibility loss (hidden = true)
+    mockDocument.hidden = true;
+    mockDocument.visibilityState = "hidden";
+    mockDocument.dispatch("visibilitychange");
+    const r6 = input.getInputRevision();
+    expect(r6).toBeGreaterThan(r5);
+
+    // Sampled state exposes exact revision
+    const sampled = input.sampleAndConsumeLook();
+    expect(sampled.inputRevision).toBe(r6);
+
+    input.dispose();
+  });
+});
