@@ -17,12 +17,107 @@ export interface PbrTextureSet {
   roughnessMap: THREE.Texture | null;
 }
 
+export type AssetLoadErrorKind =
+  | "network"
+  | "http_status"
+  | "html_fallback"
+  | "invalid_glb_header"
+  | "decode"
+  | "invalid_asset"
+  | "cancelled";
+
+export interface AssetLoadErrorOptions {
+  status?: number;
+  contentType?: string | null;
+  cause?: unknown;
+}
+
+export class AssetLoadError extends Error {
+  readonly kind: AssetLoadErrorKind;
+  readonly url: string;
+  readonly status?: number;
+  readonly contentType?: string;
+
+  constructor(
+    kind: AssetLoadErrorKind,
+    url: string,
+    message: string,
+    options?: AssetLoadErrorOptions
+  ) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "AssetLoadError";
+    this.kind = kind;
+    this.url = url;
+    if (options?.status !== undefined) {
+      this.status = options.status;
+    }
+    if (options?.contentType !== undefined && options.contentType !== null) {
+      this.contentType = options.contentType;
+    }
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export interface AssetLoadRecord {
+  readonly url: string;
+  readonly generation: number;
+  readonly attempts: number;
+  readonly status: "loading" | "ready" | "failed";
+  readonly startedAtMs: number;
+  readonly finishedAtMs: number | null;
+  readonly byteLength: number | null;
+  readonly contentType: string | null;
+  readonly errorKind: AssetLoadErrorKind | null;
+  readonly errorMessage: string | null;
+}
+
+export interface AssetLoadSummary {
+  total: number;
+  loading: number;
+  ready: number;
+  failed: number;
+  failedRecords: readonly AssetLoadRecord[];
+}
+
+export interface GlbFetchResponseLike {
+  ok: boolean;
+  status: number;
+  statusText?: string;
+  headers?: { get(name: string): string | null } | null;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export type GlbFetchFn = (url: string) => Promise<GlbFetchResponseLike>;
+
+export interface GlbParsedResult {
+  scene: THREE.Group;
+  animations?: THREE.AnimationClip[];
+}
+
+export type GlbParserFn = (
+  buffer: ArrayBuffer,
+  resourcePath: string,
+  url: string
+) => Promise<GlbParsedResult>;
+
+const DEFAULT_GLB_RETRY_DELAYS_MS: readonly number[] = [150, 350];
+const GLB_MIN_BYTE_LENGTH = 20;
+const GLB_MAGIC_BYTES: readonly [number, number, number, number] = [0x67, 0x6c, 0x54, 0x46]; // "glTF"
+
 let gltfLoader: GLTFLoader | null = null;
 let textureLoader: THREE.TextureLoader | null = null;
 let hdrLoader: HDRLoader | null = null;
 
+let glbFetchOverride: GlbFetchFn | null = null;
+let glbParserOverride: GlbParserFn | null = null;
+let glbRetryDelaysOverride: readonly number[] | null = null;
+
 const glbTemplateCache = new Map<string, Promise<THREE.Group>>();
+const glbEntryTokens = new Map<string, symbol>();
 const resolvedGlbTemplates = new Set<THREE.Group>();
+const resolvedGlbTemplatesByUrl = new Map<string, THREE.Group>();
+const assetLoadRecords = new Map<string, AssetLoadRecord>();
+const generationCancelListeners = new Set<() => void>();
 
 const rawTextureCache = new Map<string, Promise<THREE.Texture | null>>();
 const resolvedRawTextures = new Set<THREE.Texture>();
@@ -34,6 +129,30 @@ const hdriCache = new Map<string, Promise<THREE.DataTexture>>();
 const resolvedHdriTextures = new Set<THREE.DataTexture>();
 
 let cacheGeneration = 0;
+
+/**
+ * Inject a custom fetch implementation for deterministic GLB loader unit tests.
+ * Pass `null` to restore default runtime `fetch`.
+ */
+export function setGlbFetchForTests(fn: GlbFetchFn | null): void {
+  glbFetchOverride = fn;
+}
+
+/**
+ * Inject a custom GLB buffer parser for deterministic Node unit tests.
+ * Pass `null` to restore default `GLTFLoader.parseAsync`.
+ */
+export function setGlbParserForTests(fn: GlbParserFn | null): void {
+  glbParserOverride = fn;
+}
+
+/**
+ * Configure retry backoff delays (ms) for deterministic fast unit tests.
+ * Pass `null` to restore the default `[150, 350]` ms schedule.
+ */
+export function setGlbRetryDelaysForTests(delaysMs: readonly number[] | null): void {
+  glbRetryDelaysOverride = delaysMs ? [...delaysMs] : null;
+}
 
 function getGltfLoader(): GLTFLoader {
   if (!gltfLoader) {
@@ -194,36 +313,564 @@ function normalizeMaterialForClone(
   return cloned;
 }
 
+function formatErrorMessage(err: unknown): string {
+  if (err instanceof Error && err.message.length > 0) {
+    return err.message;
+  }
+  return String(err);
+}
+
+function looksLikeHtmlPayload(bytes: Uint8Array): boolean {
+  if (bytes.byteLength === 0) return false;
+  let offset = 0;
+  // Skip optional UTF-8 BOM (EF BB BF)
+  if (
+    bytes.byteLength >= 3 &&
+    bytes[0] === 0xef &&
+    bytes[1] === 0xbb &&
+    bytes[2] === 0xbf
+  ) {
+    offset = 3;
+  }
+  // Skip leading ASCII whitespace
+  while (offset < bytes.byteLength && offset < 64) {
+    const b = bytes[offset];
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) {
+      offset += 1;
+    } else {
+      break;
+    }
+  }
+  if (offset >= bytes.byteLength) return false;
+  if (bytes[offset] === 0x3c) {
+    // Starts with '<' (covers <!DOCTYPE, <html, <head, etc.)
+    return true;
+  }
+  const sampleLen = Math.min(32, bytes.byteLength - offset);
+  let ascii = "";
+  for (let i = 0; i < sampleLen; i += 1) {
+    const code = bytes[offset + i];
+    if (code !== undefined) {
+      ascii += String.fromCharCode(code);
+    }
+  }
+  const lower = ascii.toLowerCase();
+  return lower.startsWith("<!doctype") || lower.startsWith("<html");
+}
+
+/**
+ * Validate a binary GLB payload before passing it to `GLTFLoader`.
+ * Detects HTML-as-GLB SPA/404 fallbacks, rejected text/JSON content-types,
+ * truncated payloads (< 20 bytes), and non-`glTF` magic headers.
+ */
+export function validateGlbBuffer(
+  buffer: ArrayBuffer,
+  url: string,
+  contentType?: string | null
+): void {
+  const normalizedCt = (contentType ?? "").trim().toLowerCase();
+  const bytes = new Uint8Array(buffer);
+
+  const isHtmlContentType =
+    normalizedCt.includes("text/html") || normalizedCt.includes("application/xhtml+xml");
+  if (isHtmlContentType || looksLikeHtmlPayload(bytes)) {
+    throw new AssetLoadError(
+      "html_fallback",
+      url,
+      `Expected binary GLB for "${url}" but received an HTML fallback payload${
+        contentType ? ` (Content-Type: ${contentType})` : ""
+      }.`,
+      { contentType }
+    );
+  }
+
+  const isDisallowedTextContentType =
+    normalizedCt.includes("text/plain") || normalizedCt.includes("application/json");
+  if (isDisallowedTextContentType) {
+    throw new AssetLoadError(
+      "invalid_glb_header",
+      url,
+      `Expected binary GLB for "${url}" but received non-binary Content-Type "${contentType}".`,
+      { contentType }
+    );
+  }
+
+  if (buffer.byteLength < GLB_MIN_BYTE_LENGTH) {
+    throw new AssetLoadError(
+      "invalid_glb_header",
+      url,
+      `GLB payload for "${url}" is truncated (${buffer.byteLength} bytes; minimum ${GLB_MIN_BYTE_LENGTH}).`,
+      { contentType }
+    );
+  }
+
+  const hasValidMagic =
+    bytes[0] === GLB_MAGIC_BYTES[0] &&
+    bytes[1] === GLB_MAGIC_BYTES[1] &&
+    bytes[2] === GLB_MAGIC_BYTES[2] &&
+    bytes[3] === GLB_MAGIC_BYTES[3];
+
+  if (!hasValidMagic) {
+    const hexMagic = Array.from(bytes.subarray(0, 4))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join(" ");
+    throw new AssetLoadError(
+      "invalid_glb_header",
+      url,
+      `Invalid GLB magic header for "${url}" (got 0x[${hexMagic}], expected ASCII "glTF").`,
+      { contentType }
+    );
+  }
+}
+
+function isFiniteVector3(v: THREE.Vector3): boolean {
+  return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+}
+
+function validateParsedGlbScene(root: THREE.Object3D, url: string): void {
+  let meshCount = 0;
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      meshCount += 1;
+    }
+  });
+
+  if (meshCount === 0) {
+    throw new AssetLoadError(
+      "invalid_asset",
+      url,
+      `Parsed GLB scene for "${url}" contains no renderable THREE.Mesh nodes.`
+    );
+  }
+
+  root.updateMatrixWorld(true);
+  updateSkeletons(root);
+
+  const box = new THREE.Box3().setFromObject(root);
+  if (box.isEmpty() || !isFiniteVector3(box.min) || !isFiniteVector3(box.max)) {
+    throw new AssetLoadError(
+      "invalid_asset",
+      url,
+      `Parsed GLB scene for "${url}" has empty or non-finite bounding box.`
+    );
+  }
+
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  if (!isFiniteVector3(size) || size.lengthSq() <= 1e-10) {
+    throw new AssetLoadError(
+      "invalid_asset",
+      url,
+      `Parsed GLB scene for "${url}" has degenerate zero bounding size.`
+    );
+  }
+}
+
+function isRetryableAssetError(err: AssetLoadError): boolean {
+  if (err.kind === "network") return true;
+  if (err.kind === "http_status") {
+    return err.status !== undefined && err.status >= 500 && err.status < 600;
+  }
+  return false;
+}
+
+function sleepWithGenerationCancel(ms: number, gen: number): Promise<void> {
+  if (ms <= 0 || gen !== cacheGeneration) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      generationCancelListeners.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    generationCancelListeners.add(finish);
+  });
+}
+
+function deriveResourcePath(publicUrl: string): string {
+  const slashIdx = publicUrl.lastIndexOf("/");
+  return slashIdx >= 0 ? publicUrl.slice(0, slashIdx + 1) : "";
+}
+
+function isCurrentGlbRequest(gen: number, publicUrl: string, token: symbol): boolean {
+  return gen === cacheGeneration && glbEntryTokens.get(publicUrl) === token;
+}
+
+function updateAssetRecord(
+  gen: number,
+  publicUrl: string,
+  token: symbol,
+  patch: Partial<Omit<AssetLoadRecord, "url" | "generation">>
+): void {
+  if (!isCurrentGlbRequest(gen, publicUrl, token)) return;
+  const current = assetLoadRecords.get(publicUrl);
+  if (!current || current.generation !== gen) return;
+  assetLoadRecords.set(publicUrl, {
+    ...current,
+    ...patch,
+  });
+}
+
+function getActiveGlbFetch(): GlbFetchFn | null {
+  if (glbFetchOverride) {
+    return glbFetchOverride;
+  }
+  if (typeof globalThis.fetch === "function") {
+    return (url: string) => globalThis.fetch(url);
+  }
+  return null;
+}
+
+async function parseGlbBuffer(
+  buffer: ArrayBuffer,
+  publicUrl: string,
+  contentType: string | null
+): Promise<GlbParsedResult> {
+  const resourcePath = deriveResourcePath(publicUrl);
+  try {
+    if (glbParserOverride) {
+      return await glbParserOverride(buffer, resourcePath, publicUrl);
+    }
+    const gltf = await getGltfLoader().parseAsync(buffer, resourcePath);
+    return {
+      scene: gltf.scene,
+      animations: gltf.animations,
+    };
+  } catch (err: unknown) {
+    if (err instanceof AssetLoadError) {
+      throw err;
+    }
+    throw new AssetLoadError(
+      "decode",
+      publicUrl,
+      `Failed to decode GLB "${publicUrl}": ${formatErrorMessage(err)}`,
+      { contentType, cause: err }
+    );
+  }
+}
+
+async function executeValidatedGlbLoad(
+  publicUrl: string,
+  gen: number,
+  token: symbol
+): Promise<THREE.Group> {
+  const fetchFn = getActiveGlbFetch();
+
+  // Fallback for environments without fetch (and no test fetch override)
+  if (!fetchFn) {
+    updateAssetRecord(gen, publicUrl, token, { attempts: 1 });
+    let group: THREE.Group;
+    try {
+      const gltf = await getGltfLoader().loadAsync(publicUrl);
+      group = gltf.scene;
+      group.animations = gltf.animations;
+    } catch (err: unknown) {
+      if (err instanceof AssetLoadError) throw err;
+      throw new AssetLoadError(
+        "decode",
+        publicUrl,
+        `Failed to load GLB "${publicUrl}": ${formatErrorMessage(err)}`,
+        { cause: err }
+      );
+    }
+
+    if (!isCurrentGlbRequest(gen, publicUrl, token)) {
+      disposeObjectResources(group);
+      throw new AssetLoadError(
+        "cancelled",
+        publicUrl,
+        `GLB load for "${publicUrl}" was cancelled due to cache reset or eviction.`
+      );
+    }
+
+    try {
+      validateParsedGlbScene(group, publicUrl);
+    } catch (err: unknown) {
+      disposeObjectResources(group);
+      throw err;
+    }
+
+    resolvedGlbTemplates.add(group);
+    resolvedGlbTemplatesByUrl.set(publicUrl, group);
+    updateAssetRecord(gen, publicUrl, token, {
+      status: "ready",
+      finishedAtMs: Date.now(),
+      errorKind: null,
+      errorMessage: null,
+    });
+    return group;
+  }
+
+  const retryDelays = glbRetryDelaysOverride ?? DEFAULT_GLB_RETRY_DELAYS_MS;
+  const maxAttempts = retryDelays.length + 1;
+
+  for (let attemptIdx = 0; attemptIdx < maxAttempts; attemptIdx += 1) {
+    if (!isCurrentGlbRequest(gen, publicUrl, token)) {
+      throw new AssetLoadError(
+        "cancelled",
+        publicUrl,
+        `GLB load for "${publicUrl}" was cancelled due to cache reset or eviction.`
+      );
+    }
+
+    const attemptNumber = attemptIdx + 1;
+    updateAssetRecord(gen, publicUrl, token, {
+      attempts: attemptNumber,
+      status: "loading",
+    });
+
+    try {
+      let response: GlbFetchResponseLike;
+      try {
+        response = await fetchFn(publicUrl);
+      } catch (err: unknown) {
+        if (err instanceof AssetLoadError) throw err;
+        throw new AssetLoadError(
+          "network",
+          publicUrl,
+          `Network error fetching GLB "${publicUrl}": ${formatErrorMessage(err)}`,
+          { cause: err }
+        );
+      }
+
+      if (!isCurrentGlbRequest(gen, publicUrl, token)) {
+        throw new AssetLoadError(
+          "cancelled",
+          publicUrl,
+          `GLB load for "${publicUrl}" was cancelled due to cache reset or eviction.`
+        );
+      }
+
+      const contentType = response.headers?.get("content-type") ?? null;
+      if (!response.ok) {
+        throw new AssetLoadError(
+          "http_status",
+          publicUrl,
+          `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""} loading GLB "${publicUrl}".`,
+          { status: response.status, contentType }
+        );
+      }
+
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await response.arrayBuffer();
+      } catch (err: unknown) {
+        if (err instanceof AssetLoadError) throw err;
+        throw new AssetLoadError(
+          "network",
+          publicUrl,
+          `Failed reading response body for GLB "${publicUrl}": ${formatErrorMessage(err)}`,
+          { contentType, cause: err }
+        );
+      }
+
+      if (!isCurrentGlbRequest(gen, publicUrl, token)) {
+        throw new AssetLoadError(
+          "cancelled",
+          publicUrl,
+          `GLB load for "${publicUrl}" was cancelled due to cache reset or eviction.`
+        );
+      }
+
+      updateAssetRecord(gen, publicUrl, token, {
+        byteLength: buffer.byteLength,
+        contentType,
+      });
+
+      // VIS-04: Validate GLB binary magic header & reject HTML fallbacks
+      validateGlbBuffer(buffer, publicUrl, contentType);
+
+      // Parse GLB payload
+      const parsed = await parseGlbBuffer(buffer, publicUrl, contentType);
+      const group = parsed.scene;
+      group.animations = parsed.animations ?? [];
+
+      if (!isCurrentGlbRequest(gen, publicUrl, token)) {
+        disposeObjectResources(group);
+        throw new AssetLoadError(
+          "cancelled",
+          publicUrl,
+          `GLB load for "${publicUrl}" was cancelled due to cache reset or eviction.`
+        );
+      }
+
+      // GPU-01: Validate parsed scene has >= 1 Mesh and finite non-zero bounds
+      try {
+        validateParsedGlbScene(group, publicUrl);
+      } catch (err: unknown) {
+        disposeObjectResources(group);
+        throw err;
+      }
+
+      resolvedGlbTemplates.add(group);
+      resolvedGlbTemplatesByUrl.set(publicUrl, group);
+      updateAssetRecord(gen, publicUrl, token, {
+        status: "ready",
+        finishedAtMs: Date.now(),
+        errorKind: null,
+        errorMessage: null,
+      });
+      return group;
+    } catch (err: unknown) {
+      const assetErr =
+        err instanceof AssetLoadError
+          ? err
+          : new AssetLoadError(
+              "network",
+              publicUrl,
+              `Unexpected error loading GLB "${publicUrl}": ${formatErrorMessage(err)}`,
+              { cause: err }
+            );
+
+      if (assetErr.kind === "cancelled" || !isCurrentGlbRequest(gen, publicUrl, token)) {
+        throw new AssetLoadError(
+          "cancelled",
+          publicUrl,
+          assetErr.message,
+          { cause: assetErr }
+        );
+      }
+
+      const delayMs = retryDelays[attemptIdx];
+      if (delayMs !== undefined && isRetryableAssetError(assetErr)) {
+        await sleepWithGenerationCancel(delayMs, gen);
+        if (!isCurrentGlbRequest(gen, publicUrl, token)) {
+          throw new AssetLoadError(
+            "cancelled",
+            publicUrl,
+            `GLB load for "${publicUrl}" was cancelled during retry backoff.`
+          );
+        }
+        continue;
+      }
+
+      throw assetErr;
+    }
+  }
+
+  throw new AssetLoadError(
+    "network",
+    publicUrl,
+    `Exhausted retry attempts loading GLB "${publicUrl}".`
+  );
+}
+
 /**
  * Load and cache a GLB scene template from `publicUrl`.
- * Concurrent callers share one network request and GLTF parse.
+ * Concurrent callers share one validated network request, retry loop, and GLTF parse.
  */
 export function loadGlbTemplate(publicUrl: string): Promise<THREE.Group> {
   const existing = glbTemplateCache.get(publicUrl);
   if (existing) return existing;
 
   const gen = cacheGeneration;
-  const promise = getGltfLoader()
-    .loadAsync(publicUrl)
-    .then((gltf) => {
-      const group = gltf.scene;
-      group.animations = gltf.animations;
-      if (gen !== cacheGeneration) {
-        disposeObjectResources(group);
-        return group;
+  const token = Symbol(publicUrl);
+  glbEntryTokens.set(publicUrl, token);
+
+  assetLoadRecords.set(publicUrl, {
+    url: publicUrl,
+    generation: gen,
+    attempts: 0,
+    status: "loading",
+    startedAtMs: Date.now(),
+    finishedAtMs: null,
+    byteLength: null,
+    contentType: null,
+    errorKind: null,
+    errorMessage: null,
+  });
+
+  const promise = executeValidatedGlbLoad(publicUrl, gen, token).catch((err: unknown) => {
+    const assetErr =
+      err instanceof AssetLoadError
+        ? err
+        : new AssetLoadError(
+            "network",
+            publicUrl,
+            formatErrorMessage(err),
+            { cause: err }
+          );
+
+    if (isCurrentGlbRequest(gen, publicUrl, token)) {
+      glbTemplateCache.delete(publicUrl);
+      glbEntryTokens.delete(publicUrl);
+      const current = assetLoadRecords.get(publicUrl);
+      if (current && current.generation === gen) {
+        assetLoadRecords.set(publicUrl, {
+          ...current,
+          status: "failed",
+          finishedAtMs: Date.now(),
+          contentType: assetErr.contentType ?? current.contentType,
+          errorKind: assetErr.kind,
+          errorMessage: assetErr.message,
+        });
       }
-      resolvedGlbTemplates.add(group);
-      return group;
-    })
-    .catch((err: unknown) => {
-      if (gen === cacheGeneration) {
-        glbTemplateCache.delete(publicUrl);
-      }
-      throw err;
-    });
+    }
+    throw assetErr;
+  });
 
   glbTemplateCache.set(publicUrl, promise);
   return promise;
+}
+
+/**
+ * Snapshot of all GLB asset load telemetry records in the current cache generation.
+ */
+export function getAssetLoadRecords(): readonly AssetLoadRecord[] {
+  return Array.from(assetLoadRecords.values(), (rec) => ({ ...rec }));
+}
+
+/**
+ * Aggregate readiness summary across tracked GLB asset loads in the current generation.
+ */
+export function getAssetLoadSummary(): AssetLoadSummary {
+  const records = Array.from(assetLoadRecords.values(), (rec) => ({ ...rec }));
+  let loading = 0;
+  let ready = 0;
+  let failed = 0;
+  const failedRecords: AssetLoadRecord[] = [];
+
+  for (const rec of records) {
+    if (rec.status === "loading") {
+      loading += 1;
+    } else if (rec.status === "ready") {
+      ready += 1;
+    } else {
+      failed += 1;
+      failedRecords.push(rec);
+    }
+  }
+
+  return {
+    total: records.length,
+    loading,
+    ready,
+    failed,
+    failedRecords,
+  };
+}
+
+/**
+ * Evict a single GLB cache entry and its telemetry record so callers can retry
+ * that specific asset without invalidating other cached GLB templates.
+ */
+export function evictGlbCacheEntry(publicUrl: string): void {
+  glbEntryTokens.delete(publicUrl);
+  glbTemplateCache.delete(publicUrl);
+
+  const resolved = resolvedGlbTemplatesByUrl.get(publicUrl);
+  if (resolved) {
+    resolvedGlbTemplatesByUrl.delete(publicUrl);
+    resolvedGlbTemplates.delete(resolved);
+    disposeObjectResources(resolved);
+  }
+
+  assetLoadRecords.delete(publicUrl);
 }
 
 /**
@@ -446,11 +1093,19 @@ export function loadHdriEquirect(publicUrl: string): Promise<THREE.DataTexture> 
 export function clearAssetCaches(): void {
   cacheGeneration += 1;
 
+  for (const cancel of Array.from(generationCancelListeners)) {
+    cancel();
+  }
+  generationCancelListeners.clear();
+
   for (const group of resolvedGlbTemplates) {
     disposeObjectResources(group);
   }
   resolvedGlbTemplates.clear();
+  resolvedGlbTemplatesByUrl.clear();
   glbTemplateCache.clear();
+  glbEntryTokens.clear();
+  assetLoadRecords.clear();
 
   for (const tex of resolvedPbrTextures) {
     tex.dispose();

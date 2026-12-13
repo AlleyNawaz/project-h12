@@ -1,0 +1,179 @@
+{
+  "schemaVersion": "1.0.0",
+  "pack": "PROJECT_H12_100000_LINE_NPC_RECOVERY 2",
+  "baseCommit": "e4c933c148b0c0bb39d121407f7d61334e321e7a",
+  "integrationBranch": "fix/h12-recovery-integration",
+  "assetManifestSha256": "4eedbfb83acff4ca0c51e2d6645c68239c8ea137970d107e5d2f50af310b6d86",
+  "worldRegisterSha256": "e0d0c8cc0fbf909f680e089e11d1035861cd44c1568be6790b8a9ad6122a435d",
+  "tasks": [
+    {
+      "id": "N01+N12",
+      "ownerRole": "startup-ux-worker",
+      "branch": "fix/h12-recovery-n01-n12",
+      "pushedSha": "29503b6433af4055b6d119b9c88b7010c8dedbcb",
+      "writablePaths": [
+        "apps/web/src/components/PlayExperience.tsx",
+        "packages/ui/src/GameHud.tsx",
+        "packages/ui/src/PauseDrawer.tsx",
+        "tests/audio-hud-ux.test.ts"
+      ],
+      "requirementIds": ["BOOT-01", "BOOT-02", "BOOT-03", "BOOT-04", "BOOT-05", "BOOT-06", "BOOT-07", "BOOT-08", "BOOT-09", "PLAY-04", "PLAY-08", "UXR-01", "UXR-02", "UXR-03", "UXR-08"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N02+N03",
+      "ownerRole": "npc-visibility-population-worker",
+      "branch": "fix/h12-recovery-n02-n03",
+      "pushedSha": "f622e8594216d1bbac5be6e947073597455da8e9",
+      "writablePaths": [
+        "packages/engine/src/entities/population/PopulationDirector.ts",
+        "packages/engine/src/entities/NpcAndTrafficSystem.ts",
+        "tests/npc-visibility.test.ts",
+        "tests/population-director.test.ts"
+      ],
+      "requirementIds": ["VIS-01", "VIS-02", "VIS-03", "VIS-04", "VIS-05", "VIS-06", "VIS-07", "VIS-08", "VIS-09", "VIS-10", "POP-01", "POP-02", "POP-03", "POP-04", "POP-05", "POP-06", "POP-07", "POP-08", "POP-09", "POP-10", "PERF-04", "PERF-08"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N04",
+      "ownerRole": "character-asset-worker",
+      "branch": null,
+      "pushedSha": null,
+      "writablePaths": [],
+      "requirementIds": ["HUM-01", "HUM-02", "HUM-03", "HUM-04", "HUM-05", "HUM-06", "HUM-07", "HUM-08", "HUM-09", "HUM-10"],
+      "status": "BLOCKED",
+      "blocker": "Commercial photorealistic adult Pakistani character meshes, skinned cloth garments, and commissioned Urdu/cultural review are unavailable without explicit purchase/commission approval (HUM-07, HUM-08). Functional pipeline fixes shipped with honestly disclosed PROVISIONAL_CC0_FIXTURE assets."
+    },
+    {
+      "id": "N05",
+      "ownerRole": "rig-animation-worker",
+      "branch": "fix/h12-recovery-n05",
+      "pushedSha": "59caccda5bb0ca3e22d003cedfee197df03bd39a",
+      "writablePaths": [
+        "packages/engine/src/entities/RiggedCharacter.ts",
+        "tests/character-animation.test.ts"
+      ],
+      "requirementIds": ["VIS-02", "VIS-03", "VIS-04", "VIS-08", "ANM-01", "ANM-02", "ANM-03", "ANM-04", "ANM-05", "ANM-06", "ANM-07", "ANM-08", "ANM-09", "ANM-10", "GPU-01", "GPU-03", "GPU-07"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N06",
+      "ownerRole": "schedule-social-worker",
+      "branch": "fix/h12-recovery-n06",
+      "pushedSha": "b94d1455970037a71158e06037c33e4ace3d558b",
+      "writablePaths": [
+        "packages/gameplay/src/campus/CampusScheduleSystem.ts",
+        "tests/npc-schedules.test.ts"
+      ],
+      "requirementIds": ["BOOT-08", "VIS-05", "POP-01", "POP-02", "POP-03", "POP-04", "POP-07", "AI-01", "AI-02", "AI-03", "AI-04", "AI-05", "AI-06", "AI-07", "AI-08", "AI-09", "AI-10"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N07+Save",
+      "ownerRole": "save-settings-cast-worker",
+      "branch": "fix/h12-recovery-n07-save",
+      "pushedSha": "aa19432d3c3d760b3792b8ccbdd63ac046e80ea6",
+      "writablePaths": [
+        "packages/gameplay/src/save/SaveSystem.ts",
+        "packages/content/src/settings/presets.ts",
+        "packages/content/src/npcs/roster.ts",
+        "tests/save-migration.test.ts",
+        "tests/cast-interactions.test.ts"
+      ],
+      "requirementIds": ["BOOT-07", "VIS-07", "INT-01", "INT-02", "INT-03", "INT-04", "INT-05", "INT-06", "INT-07", "INT-08", "UXR-06", "UXR-07"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N08",
+      "ownerRole": "world-slice-worker",
+      "branch": "fix/h12-recovery-n08",
+      "pushedSha": "af02625e3cac0cd9052c61a10359165aff8d369a",
+      "writablePaths": [
+        "packages/engine/src/world/WorldBuilder.ts",
+        "assets-manifests/recovery-world.json"
+      ],
+      "requirementIds": ["ART-01", "ART-03", "ART-04", "ART-08", "ART-10", "PLAY-01", "PERF-03"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N09",
+      "ownerRole": "renderer-asset-worker",
+      "branch": "fix/h12-recovery-n09",
+      "pushedSha": "094ae431b9f47e4db1b4dc7fd60e63491a7bd008",
+      "writablePaths": [
+        "packages/engine/src/assets/AssetLoader.ts",
+        "packages/engine/src/renderer/RendererFactory.ts",
+        "tests/asset-readiness.test.ts"
+      ],
+      "requirementIds": ["VIS-02", "VIS-04", "GPU-01", "GPU-02", "GPU-03", "GPU-04", "GPU-05", "GPU-06", "GPU-07"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N10",
+      "ownerRole": "vehicle-input-worker",
+      "branch": "fix/h12-recovery-n10",
+      "pushedSha": "07ed9d10d60f3396d9516da7f5c33ebbcff8e1fe",
+      "writablePaths": [
+        "packages/engine/src/physics/PhysicsWorld.ts",
+        "packages/engine/src/input/InputManager.ts",
+        "tests/motorcycle.test.ts",
+        "tests/input-focus.test.ts"
+      ],
+      "requirementIds": ["PLAY-01", "PLAY-02", "PLAY-03", "PLAY-04", "PLAY-05", "PLAY-06", "PLAY-07", "PLAY-08"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N11",
+      "ownerRole": "gameplay-loop-worker",
+      "branch": "fix/h12-recovery-n11",
+      "pushedSha": "be0d01aefc0df0d38c7166264986b49c38396bb7",
+      "writablePaths": [
+        "packages/gameplay/src/missions/MissionManager.ts",
+        "packages/gameplay/src/traffic/TrafficSimulation.ts",
+        "packages/gameplay/src/traffic/defaultNetwork.ts",
+        "tests/missions-cast.test.ts",
+        "tests/traffic-sim.test.ts"
+      ],
+      "requirementIds": ["GAME-01", "GAME-03", "GAME-04", "GAME-05", "GAME-06", "GAME-07", "GAME-08"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N13",
+      "ownerRole": "performance-worker",
+      "branch": "fix/h12-recovery-n13",
+      "pushedSha": "d340390aae56e35f218c61293e44ba2468f7f70d",
+      "writablePaths": [
+        "packages/engine/src/perf/PerformanceMonitor.ts",
+        "tests/perf-budget.test.ts"
+      ],
+      "requirementIds": ["PERF-01", "PERF-02", "PERF-06", "PERF-08"],
+      "status": "PUSH_VERIFIED"
+    },
+    {
+      "id": "N14+N16",
+      "ownerRole": "lead",
+      "branch": "fix/h12-recovery-integration",
+      "pushedSha": "375b86e5fae372d9205018315f23cc2f1e4c9173",
+      "writablePaths": [
+        "packages/engine/src/H12Engine.ts",
+        "packages/engine/src/entities/PlayerAvatar.ts",
+        "packages/engine/src/index.ts",
+        "apps/web/src/components/PlayExperience.tsx",
+        "apps/web/next.config.ts",
+        "tests/e2e/verify-normal-startup.mjs",
+        "docs/corrective/recovery/**"
+      ],
+      "requirementIds": ["BOOT-03", "VIS-01", "POP-10", "PLAY-02", "TEAM-04", "TEAM-08", "QA-01"],
+      "status": "LOCALLY_VERIFIED"
+    },
+    {
+      "id": "N15",
+      "ownerRole": "independent-reviewer",
+      "branch": "fix/h12-recovery-integration",
+      "pushedSha": "375b86e5fae372d9205018315f23cc2f1e4c9173",
+      "writablePaths": [],
+      "requirementIds": ["QA-01", "QA-02", "QA-04", "QA-06", "QA-08"],
+      "status": "IN_PROGRESS"
+    }
+  ]
+}

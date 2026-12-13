@@ -1,14 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
+  GRAPHICS_PRESETS,
+  MIN_FOCAL_PEDESTRIAN_COUNT,
+  MIN_FOCAL_TRAFFIC_COUNT,
+  sanitizeGraphicsSettings,
+} from "@h12/content";
+import {
   AtomicSlotStorage,
   computeSaveChecksum,
   createDefaultSettings,
   createSaveEnvelope,
   getBackupSlotKey,
+  getPreMigrationBackupKey,
+  hasSaveSlot,
+  loadFromSlot,
   MAX_SAVE_BYTES,
   migrateSavePayload,
   OCCUPANCY_RESTORE_POLICY,
   parseAndVerifySave,
+  PRE_MIGRATION_BACKUP_SUFFIX,
   SAVE_SCHEMA_VERSION,
   type SavePayload,
   type SlotKeyValueStore,
@@ -596,5 +606,264 @@ describe("SaveSystem v2 occupancy policy, safety guards, migration, and atomic r
     expect(await legacyStorage.recoverFromBackup("brokenSlot")).toBeNull();
     expect(await legacyStorage.has("brokenSlot")).toBe(false);
     expect(await legacyStorage.load("emptySlot")).toBeNull();
+  });
+
+  it("T003: sanitizes corrupt/zero/missing graphics settings to focal population minimums without silent zeroing", () => {
+    expect(MIN_FOCAL_PEDESTRIAN_COUNT).toBe(4);
+    expect(MIN_FOCAL_TRAFFIC_COUNT).toBe(2);
+
+    // Clean valid settings pass through untouched
+    const clean = sanitizeGraphicsSettings({
+      ...GRAPHICS_PRESETS.medium,
+      pedestrianCount: 12,
+      trafficCount: 5,
+    });
+    expect(clean.migrated).toBe(false);
+    expect(clean.warnings).toEqual([]);
+    expect(clean.settings.pedestrianCount).toBe(12);
+    expect(clean.settings.trafficCount).toBe(5);
+
+    // Zero, negative, NaN, Infinity, below-floor, and missing values clamp/restore safely
+    const zeroed = sanitizeGraphicsSettings({
+      preset: "low",
+      pedestrianCount: 0,
+      trafficCount: 0,
+      renderScale: Number.NaN,
+      drawDistanceM: 40,
+      vegetationDensity: Number.POSITIVE_INFINITY,
+      shadowMapSize: 768,
+      antialias: "yes",
+      fogEnabled: null,
+      preferredBackend: "vulkan_invalid",
+    });
+    expect(zeroed.migrated).toBe(true);
+    expect(zeroed.settings.pedestrianCount).toBeGreaterThanOrEqual(MIN_FOCAL_PEDESTRIAN_COUNT);
+    expect(zeroed.settings.trafficCount).toBeGreaterThanOrEqual(MIN_FOCAL_TRAFFIC_COUNT);
+    expect(zeroed.settings.renderScale).toBe(GRAPHICS_PRESETS.low.renderScale);
+    expect(zeroed.settings.drawDistanceM).toBe(180);
+    expect(zeroed.settings.vegetationDensity).toBe(GRAPHICS_PRESETS.low.vegetationDensity);
+    expect(zeroed.settings.shadowMapSize).toBe(512);
+    expect(zeroed.settings.antialias).toBe(GRAPHICS_PRESETS.low.antialias);
+    expect(zeroed.settings.fogEnabled).toBe(GRAPHICS_PRESETS.low.fogEnabled);
+    expect(zeroed.settings.preferredBackend).toBe("auto");
+    expect(zeroed.warnings.some((w) => w.includes("pedestrianCount"))).toBe(true);
+    expect(zeroed.warnings.some((w) => w.includes("trafficCount"))).toBe(true);
+    expect(zeroed.warnings.some((w) => w.includes("preferredBackend"))).toBe(true);
+
+    // Positive sub-floor count clamps to exact focal minimum
+    const subFloor = sanitizeGraphicsSettings({
+      ...GRAPHICS_PRESETS.high,
+      preset: "custom",
+      pedestrianCount: 2,
+      trafficCount: 1,
+      renderScale: 1.15,
+      drawDistanceM: 600,
+      vegetationDensity: 0.75,
+      shadowMapSize: 1024,
+      antialias: true,
+      fogEnabled: false,
+      preferredBackend: "webgl2",
+    });
+    expect(subFloor.migrated).toBe(true);
+    expect(subFloor.settings.pedestrianCount).toBe(MIN_FOCAL_PEDESTRIAN_COUNT);
+    expect(subFloor.settings.trafficCount).toBe(MIN_FOCAL_TRAFFIC_COUNT);
+    // Valid user preferences are preserved
+    expect(subFloor.settings.renderScale).toBe(1.15);
+    expect(subFloor.settings.drawDistanceM).toBe(600);
+    expect(subFloor.settings.fogEnabled).toBe(false);
+    expect(subFloor.settings.preferredBackend).toBe("webgl2");
+
+    // Non-object graphics input falls back cleanly without throwing
+    const missing = sanitizeGraphicsSettings(undefined, "medium");
+    expect(missing.migrated).toBe(true);
+    expect(missing.settings).toEqual(GRAPHICS_PRESETS.medium);
+    expect(missing.warnings.length).toBeGreaterThan(0);
+  });
+
+  it("T048: migrates legacy v1 and v2 saves with pedestrianCount=0 or missing graphics and preserves untouched raw JSON in __pre_migration_backup", async () => {
+    expect(PRE_MIGRATION_BACKUP_SUFFIX).toBe("__pre_migration_backup");
+    expect(getPreMigrationBackupKey("slot1")).toBe("slot1__pre_migration_backup");
+
+    // 1. Legacy v1 save with pedestrianCount: 0 and trafficCount: 0
+    const v1ZeroCrowd = makeLegacyV1Payload(null);
+    ((v1ZeroCrowd.settings as Record<string, unknown>).graphics as Record<string, unknown>) = {
+      ...GRAPHICS_PRESETS.medium,
+      pedestrianCount: 0,
+      trafficCount: 0,
+    };
+    const rawV1ZeroJson = JSON.stringify({
+      payload: v1ZeroCrowd,
+      checksum: computeSaveChecksum(v1ZeroCrowd),
+    });
+
+    const { backing, store } = createInMemoryKvStore();
+    backing.set("slot_v1_zero", rawV1ZeroJson);
+    const storage = new AtomicSlotStorage(store);
+
+    const loadedV1Details = await storage.loadWithDetails("slot_v1_zero");
+    expect(loadedV1Details.payload).not.toBeNull();
+    expect(loadedV1Details.migratedFromVersion).toBe(1);
+    expect(loadedV1Details.payload?.schemaVersion).toBe(2);
+    expect(loadedV1Details.payload?.settings.graphics.pedestrianCount).toBeGreaterThanOrEqual(
+      MIN_FOCAL_PEDESTRIAN_COUNT
+    );
+    expect(loadedV1Details.payload?.settings.graphics.trafficCount).toBeGreaterThanOrEqual(
+      MIN_FOCAL_TRAFFIC_COUNT
+    );
+    expect(loadedV1Details.warnings.some((w) => w.includes("pedestrianCount"))).toBe(true);
+    // Original untouched raw v1 JSON preserved verbatim in slot_v1_zero__pre_migration_backup
+    expect(backing.get(getPreMigrationBackupKey("slot_v1_zero"))).toBe(rawV1ZeroJson);
+
+    // Subsequent migrated save must NOT clobber the untouched pre-migration backup
+    await storage.save("slot_v1_zero", loadedV1Details.payload!);
+    expect(backing.get(getPreMigrationBackupKey("slot_v1_zero"))).toBe(rawV1ZeroJson);
+
+    // 2. Legacy v1 save with completely missing graphics object
+    const v1MissingGfx = makeLegacyV1Payload("h12-commuter-bike");
+    delete (v1MissingGfx.settings as Record<string, unknown>).graphics;
+    const rawV1MissingGfxJson = JSON.stringify({
+      payload: v1MissingGfx,
+      checksum: computeSaveChecksum(v1MissingGfx),
+    });
+    backing.set("slot_v1_missing_gfx", rawV1MissingGfxJson);
+
+    const loadedMissingGfx = await storage.load("slot_v1_missing_gfx");
+    expect(loadedMissingGfx).not.toBeNull();
+    expect(loadedMissingGfx?.schemaVersion).toBe(2);
+    expect(loadedMissingGfx?.settings.graphics.pedestrianCount).toBeGreaterThanOrEqual(
+      MIN_FOCAL_PEDESTRIAN_COUNT
+    );
+    expect(loadedMissingGfx?.settings.graphics.trafficCount).toBeGreaterThanOrEqual(
+      MIN_FOCAL_TRAFFIC_COUNT
+    );
+    expect(loadedMissingGfx?.progression.credits).toBe(640);
+    expect(backing.get(getPreMigrationBackupKey("slot_v1_missing_gfx"))).toBe(rawV1MissingGfxJson);
+
+    // 3. v2 save with corrupt pedestrianCount: 0 preserves user preferences AND creates pre-migration backup
+    const v2CorruptCrowd: Record<string, unknown> = {
+      ...makeBaseV2Payload(),
+      settings: {
+        ...makeBaseV2Payload().settings,
+        graphics: {
+          ...GRAPHICS_PRESETS.high,
+          renderScale: 1.25,
+          pedestrianCount: 0,
+        },
+      },
+    };
+    const rawV2CorruptJson = JSON.stringify({
+      payload: v2CorruptCrowd,
+      checksum: computeSaveChecksum(v2CorruptCrowd),
+    });
+    backing.set("slot_v2_zero", rawV2CorruptJson);
+
+    const loadedV2Corrupt = await storage.loadWithDetails("slot_v2_zero");
+    expect(loadedV2Corrupt.payload).not.toBeNull();
+    expect(loadedV2Corrupt.payload?.settings.graphics.pedestrianCount).toBeGreaterThanOrEqual(
+      MIN_FOCAL_PEDESTRIAN_COUNT
+    );
+    // Valid user renderScale preference preserved
+    expect(loadedV2Corrupt.payload?.settings.graphics.renderScale).toBe(1.25);
+    expect(loadedV2Corrupt.warnings.some((w) => w.includes("pedestrianCount"))).toBe(true);
+    expect(backing.get(getPreMigrationBackupKey("slot_v2_zero"))).toBe(rawV2CorruptJson);
+
+    // 4. Clean v2 save loads with zero warnings and does NOT create a pre-migration backup
+    await storage.save("slot_v2_clean", makeBaseV2Payload());
+    const cleanLoaded = await storage.loadWithDetails("slot_v2_clean");
+    expect(cleanLoaded.warnings).toEqual([]);
+    expect(backing.has(getPreMigrationBackupKey("slot_v2_clean"))).toBe(false);
+  });
+
+  it("P2-03: hasSaveSlot surfaces corrupt, empty-string, and non-string IndexedDB slots so Continue triggers categorized recovery instead of hiding", async () => {
+    const storeMap = new Map<string, unknown>();
+    storeMap.set("autosave", "{corrupted-json-not-valid");
+    storeMap.set("empty_slot", "");
+    storeMap.set("object_slot", { corrupted: true });
+    storeMap.set("number_slot", 12345);
+    storeMap.set("null_slot", null);
+
+    const fakeIndexedDb = {
+      open: () => {
+        const req: {
+          result?: unknown;
+          onsuccess?: (() => void) | null;
+          onerror?: (() => void) | null;
+          onupgradeneeded?: (() => void) | null;
+        } = {};
+        const db = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => undefined,
+          close: () => undefined,
+          transaction: () => {
+            const tx: {
+              oncomplete?: (() => void) | null;
+              onerror?: (() => void) | null;
+              onabort?: (() => void) | null;
+              objectStore: () => {
+                get: (key: string) => {
+                  result?: unknown;
+                  onsuccess?: (() => void) | null;
+                  onerror?: (() => void) | null;
+                };
+              };
+            } = {
+              objectStore: () => ({
+                get: (key: string) => {
+                  const getReq: {
+                    result?: unknown;
+                    onsuccess?: (() => void) | null;
+                    onerror?: (() => void) | null;
+                  } = {};
+                  queueMicrotask(() => {
+                    getReq.result = storeMap.get(key);
+                    getReq.onsuccess?.();
+                  });
+                  return getReq;
+                },
+              }),
+            };
+            queueMicrotask(() => {
+              queueMicrotask(() => {
+                tx.oncomplete?.();
+              });
+            });
+            return tx;
+          },
+        };
+        queueMicrotask(() => {
+          req.result = db;
+          req.onsuccess?.();
+        });
+        return req;
+      },
+    };
+
+    const g = globalThis as unknown as { indexedDB?: unknown };
+    const previousIndexedDb = g.indexedDB;
+    g.indexedDB = fakeIndexedDb;
+    try {
+      expect(await hasSaveSlot("autosave")).toBe(true);
+      await expect(loadFromSlot("autosave")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("empty_slot")).toBe(true);
+      await expect(loadFromSlot("empty_slot")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("object_slot")).toBe(true);
+      await expect(loadFromSlot("object_slot")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("number_slot")).toBe(true);
+      await expect(loadFromSlot("number_slot")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("null_slot")).toBe(true);
+      await expect(loadFromSlot("null_slot")).rejects.toThrow(/valid JSON/i);
+
+      expect(await hasSaveSlot("nonexistent_slot")).toBe(false);
+    } finally {
+      if (previousIndexedDb === undefined) {
+        delete g.indexedDB;
+      } else {
+        g.indexedDB = previousIndexedDb;
+      }
+    }
   });
 });

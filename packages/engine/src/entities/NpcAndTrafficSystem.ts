@@ -11,17 +11,50 @@ import {
   TrafficSimulation,
   type CampusSpineSummary,
   type CampusStudentAgent,
+  type StudentActivity,
   type StuckRecoveryEvent,
   type TrafficDiagnostics,
+  type TrafficNetwork,
 } from "@h12/gameplay";
 import { cloneNormalizedGlb } from "../assets/AssetLoader";
 import {
   CHARACTER_MODEL_URLS,
+  evictCharacterTemplateCache,
   RiggedCharacter,
   type CharacterAccessoryKind,
   type CharacterActionState,
   type CharacterModelKey,
 } from "./RiggedCharacter";
+import {
+  buildCameraFrustum,
+  captureCameraSnapshot,
+  classifyActorReason,
+  classifyPopulationLodTier,
+  createEmptyReasonBreakdown,
+  DEFAULT_CORRIDOR_RADIUS_M,
+  DEFAULT_FOCAL_RADIUS_M,
+  getPresetFocalFloor,
+  hasLoadedVisibleMeshHierarchy,
+  inspectObjectRenderability,
+  isPointInFocalPlazaSightline,
+  selectBudgetedIndices,
+  type ActorPipelineRecord,
+  type ActorVisibilityReason,
+  type BudgetCandidate,
+  type FocalReadinessResult,
+  type PopulationActorKind,
+  type PopulationLodTier,
+  type PopulationPipelineReport,
+} from "./population/PopulationDirector";
+
+export type {
+  ActorPipelineRecord,
+  ActorVisibilityReason,
+  FocalReadinessResult,
+  PopulationActorKind,
+  PopulationLodTier,
+  PopulationPipelineReport,
+};
 
 export interface LivingStreetsSummary {
   visiblePedestrians: number;
@@ -30,11 +63,26 @@ export interface LivingStreetsSummary {
   nearbyTraffic: number;
   scheduledDistinctActivities?: number;
   shelteringStudents?: number;
+  loadedStoryNpcs?: number;
+  loadedPedestrians?: number;
+  failedCharacters?: number;
+  pendingCharacters?: number;
 }
 
 export interface NpcTrafficUpdateOptions {
   readonly timeOfDayHours?: number;
   readonly rainIntensity?: number;
+}
+
+export interface NpcAndTrafficInitOptions {
+  readonly initialTimeOfDayHours?: number;
+  readonly initialRainIntensity?: number;
+}
+
+export interface FocalReadinessOptions {
+  readonly minStoryNpcs?: number;
+  readonly minPedestrians?: number;
+  readonly timeoutMs?: number;
 }
 
 type PathPoint = readonly [number, number];
@@ -48,6 +96,7 @@ interface RouteDef {
 }
 
 interface StoryNpcAgent {
+  readonly actorId: string;
   readonly npc: StoryNpc;
   readonly group: THREE.Group;
   readonly character: RiggedCharacter;
@@ -55,9 +104,15 @@ interface StoryNpcAgent {
   readonly baseYaw: number;
   readonly idleAction: CharacterActionState | null;
   currentYaw: number;
+  lodTier: PopulationLodTier;
+  animAccumDt: number;
 }
 
 interface AmbientPedestrian {
+  readonly actorId: string;
+  readonly kind: "scheduled_student" | "ambient_pedestrian";
+  readonly scheduledAgentId: string | null;
+  readonly scheduledAgentIndex: number | null;
   readonly group: THREE.Group;
   readonly character: RiggedCharacter;
   readonly path: PathPoint[];
@@ -73,6 +128,12 @@ interface AmbientPedestrian {
   stateTimer: number;
   gazeOffsetRad: number;
   readonly pos: THREE.Vector3;
+  budgetEnabled: boolean;
+  scheduleVisible: boolean;
+  entranceFadeAlpha: number;
+  activity: string;
+  lodTier: PopulationLodTier;
+  animAccumDt: number;
 }
 
 interface TrafficVehicleArchetype {
@@ -125,6 +186,13 @@ const FOOTWAY_SURFACE_OFFSET_M = 0.06;
 const ROAD_SURFACE_OFFSET_M = 0.09;
 const STORY_NPC_WAVE_RANGE_M = 9.0;
 const STORY_NPC_RING_RANGE_M = 20.0;
+const DEFAULT_INITIAL_TIME_OF_DAY_HOURS = 17.1;
+const FOCAL_STORY_NPC_IDS: readonly string[] = [
+  "npc_bilal",
+  "npc_tariq",
+  "npc_naveed",
+  "npc_amina",
+];
 
 const STORY_NPC_MODELS: Readonly<
   Record<
@@ -359,14 +427,27 @@ const PLAZA_PROMENADE_LOOPS: readonly (readonly PathPoint[])[] = [
     [206, 329],
     [191, 331],
   ],
+  // Loop 5: Scholar Avenue 200 m Corridor Spine Walk (Z: 300 -> 125)
+  [
+    [216, 296],
+    [218, 256],
+    [214, 212],
+    [212, 168],
+    [218, 128],
+    [224, 168],
+    [222, 212],
+    [224, 256],
+    [223, 296],
+  ],
 ];
 
 /**
  * Guaranteed continuous closed boulevard loop circling Scholar Avenue,
  * Civic Hall, Margalla Grand Auditorium, and Knowledge Commons Plaza
- * (verified 0 building/tree/planter/parked-vehicle collisions).
+ * (verified 0 building/tree/planter/parked-vehicle collisions and routed cleanly
+ * outside the arrival plaza parking bay X:[210..226], Z:[298..315]).
  */
-const GUARANTEED_BOULEVARD_LOOP: readonly PathPoint[] = [
+export const GUARANTEED_BOULEVARD_LOOP: readonly PathPoint[] = [
   [240.6, 338.7],
   [250.8, 331.3],
   [261.8, 321.6],
@@ -399,9 +480,9 @@ const GUARANTEED_BOULEVARD_LOOP: readonly PathPoint[] = [
   [212.8, 247.6],
   [206.6, 257.4],
   [199.5, 266.8],
-  [204.3, 281.3],
-  [224.0, 304.0],
-  [233.5, 323.0],
+  [232.0, 274.0],
+  [256.0, 294.0],
+  [252.0, 326.0],
 ];
 
 /**
@@ -616,11 +697,58 @@ function collectAndTuneVehicleMaterials(
   return owned;
 }
 
+/**
+ * Routes the southbound Knowledge Commons loop lane cleanly east of the arrival plaza
+ * parking bay (`X:[210..226], Z:[298..315]`) so autonomous traffic never encroaches
+ * on the parked Potohar Touring Sedan or player spawn (`GAME-01`).
+ */
+function createArrivalClearedTrafficNetwork(): TrafficNetwork {
+  const network = createDefaultH12TrafficNetwork();
+  const clearedPoints: Array<[number, number]> = [
+    [215, 228],
+    [206, 256],
+    [199.5, 266.8],
+    [232.0, 274.0],
+    [256.0, 294.0],
+    [252.0, 326.0],
+    [240.6, 338.7],
+  ];
+
+  const kcLane = network.lanes.find((l) => l.id === "lane_kc_loop_southbound");
+  if (kcLane) {
+    kcLane.points = clearedPoints;
+    const totalLen = computePolylineLength(clearedPoints);
+    kcLane.stopLineDistanceM = Math.max(8, totalLen - 12);
+    kcLane.crossingZones = [
+      {
+        id: "cz_kc_plaza_north",
+        distanceAlongLaneM: 58,
+        halfWidthM: 3.0,
+      },
+      {
+        id: "cz_kc_plaza_south",
+        distanceAlongLaneM: Math.min(118, Math.max(76, totalLen - 28)),
+        halfWidthM: 2.8,
+      },
+    ];
+  }
+
+  const bay2 = network.parkingBays.find((b) => b.id === "bay_kc_plaza_curb_2");
+  if (bay2) {
+    bay2.position = [257.8, 308.0];
+    bay2.yawRad = Math.atan2(-4, 32);
+    bay2.approachDistanceM = 96;
+  }
+
+  return network;
+}
+
 export class NpcAndTrafficSystem {
+  private readonly scene: THREE.Scene;
   private readonly root = new THREE.Group();
   private readonly storyNpcGroups = new Map<string, StoryNpcAgent>();
-  private readonly campusSchedules = new CampusScheduleSystem();
-  private readonly trafficSim = new TrafficSimulation(createDefaultH12TrafficNetwork());
+  private readonly campusSchedules: CampusScheduleSystem;
+  private readonly trafficSim = new TrafficSimulation(createArrivalClearedTrafficNetwork());
   private readonly pedestrians: AmbientPedestrian[] = [];
   private readonly traffic: TrafficAgent[] = [];
   private readonly sharedDisposables: Array<{ dispose(): void }> = [];
@@ -634,6 +762,10 @@ export class NpcAndTrafficSystem {
   private activePedCount: number;
   private activeTrafficCount: number;
   private effectiveVisiblePedCount: number;
+  private lastTimeOfDayHours: number;
+  private protectedConversationActorId: string | null = null;
+  private budgetOrderedIndices: number[] = [];
+  private simTickCounter = 0;
   private elapsedSec = 0;
   private disposed = false;
 
@@ -641,8 +773,10 @@ export class NpcAndTrafficSystem {
     scene: THREE.Scene,
     worldData: H12WorldData,
     pedestrianCount: number,
-    trafficCount: number
+    trafficCount: number,
+    initOptions?: NpcAndTrafficInitOptions
   ) {
+    this.scene = scene;
     this.root.name = "H12_NpcAndTraffic";
     this.activePedCount = Math.max(0, pedestrianCount);
     this.activeTrafficCount = Math.max(0, trafficCount);
@@ -650,6 +784,17 @@ export class NpcAndTrafficSystem {
 
     const [spawnX, spawnY, spawnZ] = worldData.spawnPoint;
     this.lastPlayerPos.set(spawnX, spawnY, spawnZ);
+    this.lastTimeOfDayHours =
+      initOptions?.initialTimeOfDayHours ?? DEFAULT_INITIAL_TIME_OF_DAY_HOURS;
+    const initialRainIntensity = initOptions?.initialRainIntensity ?? 0;
+
+    // Match initial schedule clock to H12Engine Golden Hour (17.1) so frame 1 never triggers an exodus
+    this.campusSchedules = new CampusScheduleSystem({
+      initialTimeOfDayHours: this.lastTimeOfDayHours,
+      initialRainIntensity,
+      initialPlayerPos: [spawnX, spawnZ],
+    });
+
     scene.add(this.root);
 
     // Shared UI indicator & planar vehicle lamp geometries (zero primitive Box/Sphere/Capsule humans or cars)
@@ -715,6 +860,7 @@ export class NpcAndTrafficSystem {
       this.root.add(g);
 
       this.storyNpcGroups.set(npc.id, {
+        actorId: `story:${npc.id}`,
         npc,
         group: g,
         character,
@@ -722,33 +868,40 @@ export class NpcAndTrafficSystem {
         baseYaw: npc.yawRad,
         idleAction: mapping.idleAction,
         currentYaw: npc.yawRad,
+        lodTier: classifyPopulationLodTier(
+          Math.hypot(
+            npc.position[0] - this.lastPlayerPos.x,
+            npc.position[2] - this.lastPlayerPos.z
+          )
+        ),
+        animAccumDt: 0,
       });
     }
   }
 
   private initPedestrians(worldData: H12WorldData, spawnX: number, spawnZ: number): void {
-    const routes: RouteDef[] = [];
+    const scheduledAgents = this.campusSchedules.getAgents();
+    const ambientSlotCount = Math.max(0, MAX_PEDESTRIANS - scheduledAgents.length);
 
-    // Tier A (12 pedestrians — 3 per promenade loop): 4 dedicated plaza promenade loops right in front of the
-    // opening camera inside Knowledge Commons Plaza, Civic Hall terrace, and Scholar Avenue sidewalk (X:[185..255], Z:[220..335])
+    // Build ambient routes for slots [scheduledAgents.length .. MAX_PEDESTRIANS - 1]:
+    // Priority 1: Dedicated focal plaza promenade loops & Scholar Avenue 200 m corridor
+    // directly framing the arrival courtyard, Bilal's transit plaza, Civic Hall approach, and Knowledge Commons arcade.
+    const ambientRoutes: RouteDef[] = [];
     const plazaAssignments: readonly { loopIdx: number; segIdx: number; t: number; dir: 1 | -1 }[] = [
-      { loopIdx: 0, segIdx: 4, t: 0.25, dir: 1 }, // Walking across arrival plaza straight ahead (~18m)
-      { loopIdx: 0, segIdx: 1, t: 0.45, dir: -1 }, // Walking along arrival plaza east edge (~14m)
-      { loopIdx: 1, segIdx: 1, t: 0.3, dir: 1 }, // Civic Hall west terrace in camera sightline (~50m)
-      { loopIdx: 2, segIdx: 0, t: 0.4, dir: 1 }, // Civic Hall south courtyard (~12m)
-      { loopIdx: 3, segIdx: 1, t: 0.5, dir: 1 }, // Knowledge Commons south arcade (~24m)
-      { loopIdx: 1, segIdx: 4, t: 0.4, dir: -1 }, // Civic Hall north-west terrace (~75m)
-      { loopIdx: 0, segIdx: 6, t: 0.35, dir: 1 }, // Knowledge Commons east walk (~9m)
-      { loopIdx: 2, segIdx: 4, t: 0.3, dir: -1 }, // Civic Hall east promenade (~30m)
-      { loopIdx: 1, segIdx: 7, t: 0.55, dir: 1 }, // Roundabout sidewalk west side (~64m)
-      { loopIdx: 3, segIdx: 4, t: 0.45, dir: -1 }, // Knowledge Commons courtyard return (~22m)
-      { loopIdx: 2, segIdx: 2, t: 0.5, dir: 1 }, // Civic Hall terrace north corner (~32m)
-      { loopIdx: 3, segIdx: 0, t: 0.35, dir: 1 }, // Knowledge Commons south-west promenade (~38m)
+      { loopIdx: 0, segIdx: 4, t: 0.25, dir: 1 }, // Arrival plaza forecourt straight ahead (~17 m)
+      { loopIdx: 0, segIdx: 5, t: 0.45, dir: 1 }, // Arrival plaza west-center sightline (~16 m)
+      { loopIdx: 1, segIdx: 1, t: 0.3, dir: 1 }, // Civic Hall west terrace in camera sightline (~50 m)
+      { loopIdx: 2, segIdx: 0, t: 0.4, dir: 1 }, // Civic Hall south courtyard (~18 m)
+      { loopIdx: 4, segIdx: 0, t: 0.35, dir: 1 }, // Scholar Avenue 200 m corridor near segment (~30 m)
+      { loopIdx: 4, segIdx: 2, t: 0.4, dir: 1 }, // Scholar Avenue 200 m corridor mid segment (~110 m)
+      { loopIdx: 3, segIdx: 1, t: 0.5, dir: 1 }, // Knowledge Commons south arcade (~24 m)
+      { loopIdx: 0, segIdx: 6, t: 0.35, dir: 1 }, // Knowledge Commons east walk (~9 m)
     ];
 
     for (const assign of plazaAssignments) {
+      if (ambientRoutes.length >= ambientSlotCount) break;
       const pts = PLAZA_PROMENADE_LOOPS[assign.loopIdx]!;
-      routes.push({
+      ambientRoutes.push({
         points: [...pts],
         closed: true,
         startSegIdx: assign.segIdx % pts.length,
@@ -757,7 +910,7 @@ export class NpcAndTrafficSystem {
       });
     }
 
-    // Tier B (priority OSM footways within <= 190m of spawn [224, 311])
+    // Priority 2: Closest real OSM footways within <= 190 m of spawn with local corridor slicing
     interface RankedFootway {
       points: PathPoint[];
       dist: number;
@@ -789,51 +942,24 @@ export class NpcAndTrafficSystem {
     coreFootways.sort((a, b) => a.dist - b.dist);
     outerFootways.sort((a, b) => a.dist - b.dist);
 
-    // Populate next 12 pedestrians on the closest real OSM footways (<= 190m) with local corridor slicing
-    // so long footways stay actively populated right near Scholar Avenue / Knowledge Commons / Indus Loop!
-    const corePedTarget = Math.min(12, Math.max(coreFootways.length, 4));
-    for (let i = 0; i < corePedTarget && coreFootways.length > 0; i++) {
-      const fw = coreFootways[i % coreFootways.length]!;
-      const pass = Math.floor(i / coreFootways.length);
-      const sliced =
-        fw.lengthM > 260
-          ? sliceLocalCorridor(fw.points, fw.closestIndex, 130)
-          : { points: [...fw.points], localCenterIdx: fw.closestIndex };
-      const closedCheck = detectClosedLoop(sliced.points);
-      const pts = closedCheck.points;
-      const maxSeg = closedCheck.closed ? pts.length : Math.max(1, pts.length - 1);
-      const startSegIdx = clamp(
-        sliced.localCenterIdx + (pass % 2 === 0 ? 0 : 1),
-        0,
-        Math.max(0, maxSeg - 1)
-      );
-      const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const safeSeg =
-        !closedCheck.closed && dir === -1 && startSegIdx === 0
-          ? Math.min(1, pts.length - 1)
-          : !closedCheck.closed && dir === 1 && startSegIdx >= pts.length - 1
-            ? Math.max(0, pts.length - 2)
-            : startSegIdx;
-
-      routes.push({
-        points: pts,
-        closed: closedCheck.closed,
-        startSegIdx: safeSeg,
-        startT: (0.2 + i * 0.19) % 0.85,
-        startDir: dir,
-      });
-    }
-
-    // Tier C: Fill remaining slots up to MAX_PEDESTRIANS across wider Sector H-12 campus footpaths
-    const fillerPool = outerFootways.length > 0 ? outerFootways : coreFootways;
+    const footwayPool = coreFootways.length > 0 ? coreFootways : outerFootways;
     let fillerIdx = 0;
-    while (routes.length < MAX_PEDESTRIANS) {
-      if (fillerPool.length > 0) {
-        const fw = fillerPool[(fillerIdx * 3) % fillerPool.length]!;
-        const closedCheck = detectClosedLoop(fw.points);
+    while (ambientRoutes.length < ambientSlotCount) {
+      if (footwayPool.length > 0) {
+        const fw = footwayPool[fillerIdx % footwayPool.length]!;
+        const pass = Math.floor(fillerIdx / footwayPool.length);
+        const sliced =
+          fw.lengthM > 260
+            ? sliceLocalCorridor(fw.points, fw.closestIndex, 130)
+            : { points: [...fw.points], localCenterIdx: fw.closestIndex };
+        const closedCheck = detectClosedLoop(sliced.points);
         const pts = closedCheck.points;
         const maxSeg = closedCheck.closed ? pts.length : Math.max(1, pts.length - 1);
-        const startSegIdx = clamp(fw.closestIndex, 0, Math.max(0, maxSeg - 1));
+        const startSegIdx = clamp(
+          sliced.localCenterIdx + (pass % 2 === 0 ? 0 : 1),
+          0,
+          Math.max(0, maxSeg - 1)
+        );
         const dir: 1 | -1 = fillerIdx % 2 === 0 ? 1 : -1;
         const safeSeg =
           !closedCheck.closed && dir === -1 && startSegIdx === 0
@@ -841,16 +967,16 @@ export class NpcAndTrafficSystem {
             : !closedCheck.closed && dir === 1 && startSegIdx >= pts.length - 1
               ? Math.max(0, pts.length - 2)
               : startSegIdx;
-        routes.push({
+        ambientRoutes.push({
           points: pts,
           closed: closedCheck.closed,
           startSegIdx: safeSeg,
-          startT: (0.15 + fillerIdx * 0.27) % 0.85,
+          startT: (0.2 + fillerIdx * 0.23) % 0.85,
           startDir: dir,
         });
       } else {
         const fallbackLoop = PLAZA_PROMENADE_LOOPS[fillerIdx % PLAZA_PROMENADE_LOOPS.length]!;
-        routes.push({
+        ambientRoutes.push({
           points: [...fallbackLoop],
           closed: true,
           startSegIdx: fillerIdx % fallbackLoop.length,
@@ -861,22 +987,81 @@ export class NpcAndTrafficSystem {
       fillerIdx++;
     }
 
-    const scheduledAgents = this.campusSchedules.getAgents();
-    for (let i = 0; i < routes.length; i++) {
-      const route = routes[i]!;
-      const scheduledAgent = scheduledAgents[i];
-      const fallbackPreset = PEDESTRIAN_ROSTER[i % PEDESTRIAN_ROSTER.length]!;
-      const modelKey: CharacterModelKey = scheduledAgent
-        ? (scheduledAgent.modelKey as CharacterModelKey)
-        : fallbackPreset.key;
+    // 1. Scheduled Campus Students (slots 0..23): placed immediately at their simulation-time positions
+    for (let i = 0; i < scheduledAgents.length && i < MAX_PEDESTRIANS; i++) {
+      const scheduledAgent = scheduledAgents[i]!;
+      const modelKey = scheduledAgent.modelKey as CharacterModelKey;
       const baseHeightM = modelKey.startsWith("woman_") ? 1.71 : 1.79;
-      // Subtle height variation within 1.70–1.83 m
       const heightJitter = (seededFraction(i * 17 + 3) - 0.5) * 0.06;
       const heightM = clamp(baseHeightM + heightJitter, 1.7, 1.83);
       const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], heightM);
+      const acc = accessoriesForScheduledStudent(scheduledAgent);
+      character.setAccessories(acc.accessories, acc.accentHex);
 
       const g = new THREE.Group();
-      g.name = `Pedestrian_${i}`;
+      g.name = `Pedestrian_${scheduledAgent.id}`;
+      g.add(character.root);
+
+      const px = scheduledAgent.position[0];
+      const pz = scheduledAgent.position[1];
+      const py = sampleTerrainHeight(px, pz) + FOOTWAY_SURFACE_OFFSET_M;
+      const initYaw =
+        scheduledAgent.speedMs > 0.15 ? scheduledAgent.yawRad : scheduledAgent.gazeYawRad;
+
+      g.position.set(px, py, pz);
+      g.rotation.y = initYaw;
+      this.root.add(g);
+
+      const fallbackLoop = PLAZA_PROMENADE_LOOPS[i % PLAZA_PROMENADE_LOOPS.length]!;
+      const distToSpawn = Math.hypot(px - spawnX, pz - spawnZ);
+      const scheduleVisible = scheduledAgent.entranceFadeAlpha > 0.08;
+
+      this.pedestrians.push({
+        actorId: `ped:${scheduledAgent.id}`,
+        kind: "scheduled_student",
+        scheduledAgentId: scheduledAgent.id,
+        scheduledAgentIndex: i,
+        group: g,
+        character,
+        path: [...fallbackLoop],
+        closed: true,
+        segIdx: 0,
+        t: 0,
+        dir: 1,
+        baseSpeed: 1.4,
+        currentSpeed: scheduledAgent.speedMs,
+        yaw: initYaw,
+        sideOffsetM: 0,
+        state: scheduledAgent.speedMs > 0.15 ? "walking" : "paused",
+        stateTimer: 8.0,
+        gazeOffsetRad: 0,
+        pos: new THREE.Vector3(px, py, pz),
+        budgetEnabled: false,
+        scheduleVisible,
+        entranceFadeAlpha: scheduledAgent.entranceFadeAlpha,
+        activity: scheduledAgent.activity,
+        lodTier: classifyPopulationLodTier(distToSpawn),
+        animAccumDt: 0,
+      });
+    }
+
+    // 2. Ambient Focal Plaza & Scholar Avenue Corridor Promenaders (slots 24..35)
+    for (let a = 0; a < ambientRoutes.length; a++) {
+      const slotIndex = this.pedestrians.length;
+      const route = ambientRoutes[a]!;
+      const preset = PEDESTRIAN_ROSTER[slotIndex % PEDESTRIAN_ROSTER.length]!;
+      const modelKey = preset.key;
+      const baseHeightM = modelKey.startsWith("woman_") ? 1.71 : 1.79;
+      const heightJitter = (seededFraction(slotIndex * 17 + 3) - 0.5) * 0.06;
+      const heightM = clamp(baseHeightM + heightJitter, 1.7, 1.83);
+      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], heightM);
+      character.setAccessories(
+        modelKey.startsWith("woman_") ? ["dupatta"] : ["backpack"],
+        modelKey.startsWith("woman_") ? "#7b5241" : "#3f4b44"
+      );
+
+      const g = new THREE.Group();
+      g.name = `Pedestrian_ambient_${slotIndex}`;
       g.add(character.root);
 
       const seg = getSegmentEndpoints(route.points, route.closed, route.startSegIdx, route.startDir);
@@ -889,17 +1074,20 @@ export class NpcAndTrafficSystem {
 
       g.position.set(px, py, pz);
       g.rotation.y = initYaw;
-      g.visible = i < this.activePedCount;
       this.root.add(g);
 
-      // Stagger initial schedules: ~20% paused gazing around, ~80% strolling at 1.25–1.65 m/s
-      const startPaused = i % 5 === 2;
-      const baseSpeed = 1.25 + seededFraction(i * 31 + 11) * 0.4;
+      const startPaused = a % 5 === 2;
+      const baseSpeed = 1.25 + seededFraction(slotIndex * 31 + 11) * 0.4;
       const initialTimer = startPaused
-        ? 3.0 + seededFraction(i * 19 + 5) * 3.0
-        : 6.0 + seededFraction(i * 23 + 7) * 14.0;
+        ? 3.0 + seededFraction(slotIndex * 19 + 5) * 3.0
+        : 6.0 + seededFraction(slotIndex * 23 + 7) * 14.0;
+      const distToSpawn = Math.hypot(px - spawnX, pz - spawnZ);
 
       this.pedestrians.push({
+        actorId: `ped:ambient_${slotIndex}`,
+        kind: "ambient_pedestrian",
+        scheduledAgentId: null,
+        scheduledAgentIndex: null,
         group: g,
         character,
         path: route.points,
@@ -913,10 +1101,18 @@ export class NpcAndTrafficSystem {
         sideOffsetM: 0,
         state: startPaused ? "paused" : "walking",
         stateTimer: initialTimer,
-        gazeOffsetRad: (seededFraction(i * 41 + 9) - 0.5) * 0.9,
+        gazeOffsetRad: (seededFraction(slotIndex * 41 + 9) - 0.5) * 0.9,
         pos: new THREE.Vector3(px, py, pz),
+        budgetEnabled: false,
+        scheduleVisible: true,
+        entranceFadeAlpha: 1.0,
+        activity: startPaused ? "plaza_pause" : "plaza_promenade",
+        lodTier: classifyPopulationLodTier(distToSpawn),
+        animAccumDt: 0,
       });
     }
+
+    this.recomputeBudgetSelection(this.lastPlayerPos, this.effectiveVisiblePedCount);
   }
 
   private initTraffic(worldData: H12WorldData): void {
@@ -1422,29 +1618,309 @@ export class NpcAndTrafficSystem {
       });
   }
 
+  private isProtectedPedestrian(ped: AmbientPedestrian): boolean {
+    if (!this.protectedConversationActorId) return false;
+    return (
+      ped.actorId === this.protectedConversationActorId ||
+      (ped.scheduledAgentId !== null &&
+        ped.scheduledAgentId === this.protectedConversationActorId)
+    );
+  }
+
+  private recomputeBudgetSelection(referencePos: THREE.Vector3, maxActiveCount: number): void {
+    const candidates: BudgetCandidate[] = new Array(this.pedestrians.length);
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i]!;
+      const distToPlayerM = Math.hypot(ped.pos.x - referencePos.x, ped.pos.z - referencePos.z);
+      const isProtected = this.isProtectedPedestrian(ped);
+      const inFocalSightline =
+        isPointInFocalPlazaSightline(ped.pos.x, ped.pos.z) || distToPlayerM <= 32;
+      const inCorridor200m =
+        distToPlayerM <= DEFAULT_CORRIDOR_RADIUS_M &&
+        ped.pos.x >= 160 &&
+        ped.pos.x <= 270 &&
+        ped.pos.z >= 100 &&
+        ped.pos.z <= 345;
+
+      candidates[i] = {
+        index: i,
+        actorId: ped.actorId,
+        isScheduled: ped.kind === "scheduled_student",
+        isLoaded: ped.character.isReady(),
+        scheduleVisible: ped.scheduleVisible || isProtected,
+        distanceToPlayerM: distToPlayerM,
+        inFocalSightline,
+        inCorridor200m,
+        previouslyEnabled: ped.budgetEnabled,
+      };
+    }
+
+    const selection = selectBudgetedIndices(candidates, {
+      maxActiveCount,
+      protectedActorId: this.protectedConversationActorId,
+    });
+    this.budgetOrderedIndices = [...selection.orderedIndices];
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i]!;
+      const enabled = selection.selectedIndices.has(i);
+      const visible = enabled && (ped.scheduleVisible || this.isProtectedPedestrian(ped));
+      ped.budgetEnabled = enabled;
+      ped.group.visible = visible;
+    }
+  }
+
+  public setProtectedConversationActor(actorId: string | null): void {
+    this.protectedConversationActorId = actorId;
+    if (!this.disposed) {
+      this.recomputeBudgetSelection(this.lastPlayerPos, this.effectiveVisiblePedCount);
+    }
+  }
+
   public setCounts(pedestrianCount: number, trafficCount: number): void {
     this.activePedCount = Math.max(0, pedestrianCount);
     this.activeTrafficCount = Math.max(0, trafficCount);
     this.effectiveVisiblePedCount = this.activePedCount;
 
-    for (let i = 0; i < this.pedestrians.length; i++) {
-      this.pedestrians[i]!.group.visible = i < this.activePedCount;
-    }
+    this.recomputeBudgetSelection(this.lastPlayerPos, this.effectiveVisiblePedCount);
     for (let i = 0; i < this.traffic.length; i++) {
       this.traffic[i]!.group.visible = i < this.activeTrafficCount;
     }
   }
 
+  private isActorRenderablyReady(character: RiggedCharacter): boolean {
+    if (!character.isReady()) return false;
+    const inspection = inspectObjectRenderability(character.root, this.scene);
+    return (
+      inspection.rigValid &&
+      inspection.sceneAttached &&
+      inspection.hasFiniteBounds &&
+      inspection.skinnedMeshCount > 0 &&
+      inspection.meshCount > 0
+    );
+  }
+
+  private isActorVisuallyRenderable(character: RiggedCharacter): boolean {
+    if (!character.isReady()) return false;
+    const inspection = inspectObjectRenderability(character.root, this.scene);
+    return inspection.renderedCandidate;
+  }
+
+  public async waitForFocalPopulationReady(
+    options?: FocalReadinessOptions
+  ): Promise<FocalReadinessResult> {
+    if (this.disposed) {
+      return {
+        ok: false,
+        storyReady: 0,
+        storyFailed: 0,
+        pedestriansReady: 0,
+        pedestriansFailed: 0,
+        timedOut: false,
+        failedUrls: [],
+        errors: ["NpcAndTrafficSystem disposed"],
+      };
+    }
+
+    const minStoryNpcs = Math.max(0, options?.minStoryNpcs ?? FOCAL_STORY_NPC_IDS.length);
+    const minPedestrians = Math.max(
+      0,
+      options?.minPedestrians ?? Math.min(4, this.activePedCount)
+    );
+    const timeoutMs = Math.max(50, options?.timeoutMs ?? 12000);
+
+    // 1. Focal Story NPCs (canonical nearby plaza cast first, then nearest remaining if minStoryNpcs > 4)
+    const focalStories: StoryNpcAgent[] = [];
+    const seenStoryIds = new Set<string>();
+    for (const id of FOCAL_STORY_NPC_IDS) {
+      const story = this.storyNpcGroups.get(id);
+      if (story) {
+        focalStories.push(story);
+        seenStoryIds.add(id);
+      }
+    }
+    if (focalStories.length < minStoryNpcs) {
+      const remaining = [...this.storyNpcGroups.values()]
+        .filter((s) => !seenStoryIds.has(s.npc.id))
+        .sort(
+          (a, b) =>
+            Math.hypot(
+              a.group.position.x - this.lastPlayerPos.x,
+              a.group.position.z - this.lastPlayerPos.z
+            ) -
+            Math.hypot(
+              b.group.position.x - this.lastPlayerPos.x,
+              b.group.position.z - this.lastPlayerPos.z
+            )
+        );
+      for (const s of remaining) {
+        if (focalStories.length >= minStoryNpcs) break;
+        focalStories.push(s);
+      }
+    }
+
+    // 2. Focal nearby pedestrians prioritized by active budget selection
+    this.recomputeBudgetSelection(this.lastPlayerPos, this.effectiveVisiblePedCount);
+    const targetPedCount =
+      this.activePedCount <= 0
+        ? 0
+        : Math.min(
+            Math.max(4, minPedestrians, this.effectiveVisiblePedCount),
+            this.activePedCount,
+            this.pedestrians.length
+          );
+    const focalPeds: AmbientPedestrian[] = [];
+    for (let i = 0; i < this.budgetOrderedIndices.length && focalPeds.length < targetPedCount; i++) {
+      const ped = this.pedestrians[this.budgetOrderedIndices[i]!];
+      if (ped) focalPeds.push(ped);
+    }
+
+    const waitAll = Promise.all([
+      ...focalStories.map((s) => s.character.waitForReady()),
+      ...focalPeds.map((p) => p.character.waitForReady()),
+    ]);
+
+    let timedOut = false;
+    let timerHandle: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        waitAll.then(() => {
+          timedOut = false;
+        }),
+        new Promise<void>((resolve) => {
+          timerHandle = setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timerHandle !== null) {
+        clearTimeout(timerHandle);
+      }
+    }
+
+    if (!this.disposed) {
+      this.recomputeBudgetSelection(this.lastPlayerPos, this.effectiveVisiblePedCount);
+    }
+
+    let storyReady = 0;
+    let storyFailed = 0;
+    let pedestriansReady = 0;
+    let pedestriansFailed = 0;
+    let criticalStoryFailed = false;
+    const failedUrlSet = new Set<string>();
+    const errorSet = new Set<string>();
+
+    for (const story of focalStories) {
+      if (this.isActorVisuallyRenderable(story.character)) {
+        storyReady += 1;
+      } else {
+        storyFailed += 1;
+        if (story.npc.id === "npc_bilal") {
+          criticalStoryFailed = true;
+        }
+        failedUrlSet.add(story.character.getModelUrl());
+        errorSet.add(
+          story.character.getLastSwapError() ??
+            (timedOut
+              ? "Timed out waiting for story NPC model"
+              : "Story NPC model not visually renderable")
+        );
+      }
+    }
+
+    for (const ped of focalPeds) {
+      if (this.isActorVisuallyRenderable(ped.character)) {
+        pedestriansReady += 1;
+      } else {
+        pedestriansFailed += 1;
+        failedUrlSet.add(ped.character.getModelUrl());
+        errorSet.add(
+          ped.character.getLastSwapError() ??
+            (timedOut
+              ? "Timed out waiting for pedestrian model"
+              : "Pedestrian model not visually renderable")
+        );
+      }
+    }
+
+    const requiredStories = Math.min(minStoryNpcs, focalStories.length);
+    const requiredPeds = Math.min(minPedestrians, focalPeds.length);
+    const ok =
+      !timedOut &&
+      !criticalStoryFailed &&
+      storyReady >= requiredStories &&
+      pedestriansReady >= requiredPeds;
+
+    return {
+      ok,
+      storyReady,
+      storyFailed,
+      pedestriansReady,
+      pedestriansFailed,
+      timedOut,
+      failedUrls: [...failedUrlSet],
+      errors: [...errorSet],
+    };
+  }
+
+  public async retryFailedCharacters(): Promise<FocalReadinessResult> {
+    if (this.disposed) {
+      return {
+        ok: false,
+        storyReady: 0,
+        storyFailed: 0,
+        pedestriansReady: 0,
+        pedestriansFailed: 0,
+        timedOut: false,
+        failedUrls: [],
+        errors: ["NpcAndTrafficSystem disposed"],
+      };
+    }
+
+    // Deduplicate cache eviction per unique failed URL so characters sharing a GLB coalesce onto 1 download (P2-02)
+    const charactersToRetry: RiggedCharacter[] = [];
+    const uniqueFailedUrls = new Set<string>();
+    for (const story of this.storyNpcGroups.values()) {
+      if (!this.isActorRenderablyReady(story.character)) {
+        charactersToRetry.push(story.character);
+        uniqueFailedUrls.add(story.character.getModelUrl());
+      }
+    }
+    for (const ped of this.pedestrians) {
+      if (!this.isActorRenderablyReady(ped.character)) {
+        charactersToRetry.push(ped.character);
+        uniqueFailedUrls.add(ped.character.getModelUrl());
+      }
+    }
+
+    for (const url of uniqueFailedUrls) {
+      evictCharacterTemplateCache(url);
+    }
+
+    const retryPromises: Array<Promise<boolean>> = charactersToRetry.map((character) =>
+      character.retryLoad({ skipCacheEvict: true }).catch(() => false)
+    );
+
+    if (retryPromises.length > 0) {
+      await Promise.all(retryPromises);
+    }
+
+    return this.waitForFocalPopulationReady();
+  }
+
   public findNearestStoryNpc(pos: THREE.Vector3, maxRangeM = 5.5): StoryNpc | null {
     let best: StoryNpc | null = null;
     let bestD2 = maxRangeM * maxRangeM;
-    for (const { npc, group } of this.storyNpcGroups.values()) {
-      const dx = group.position.x - pos.x;
-      const dz = group.position.z - pos.z;
+    for (const story of this.storyNpcGroups.values()) {
+      if (!this.isActorVisuallyRenderable(story.character)) continue;
+      const dx = story.group.position.x - pos.x;
+      const dz = story.group.position.z - pos.z;
       const d2 = dx * dx + dz * dz;
       if (d2 < bestD2) {
         bestD2 = d2;
-        best = npc;
+        best = story.npc;
       }
     }
     return best;
@@ -1458,6 +1934,7 @@ export class NpcAndTrafficSystem {
   ): void {
     if (this.disposed) return;
     const clampedDt = clamp(dt, 0, 0.1);
+    this.simTickCounter += 1;
     this.elapsedSec += clampedDt;
     this.lastPlayerPos.copy(playerPos);
 
@@ -1470,26 +1947,55 @@ export class NpcAndTrafficSystem {
     const pulseScale = 1 + Math.sin(this.elapsedSec * 2.8) * 0.045;
     this.ringMat.opacity = 0.56 + Math.sin(this.elapsedSec * 2.8) * 0.16;
 
+    let storyIndex = 0;
     for (const story of this.storyNpcGroups.values()) {
       const dx = playerPos.x - story.group.position.x;
       const dz = playerPos.z - story.group.position.z;
       const dist = Math.hypot(dx, dz);
+      story.lodTier = classifyPopulationLodTier(dist, story.lodTier);
 
-      story.ring.visible = dist < STORY_NPC_RING_RANGE_M;
+      const isRenderable = this.isActorVisuallyRenderable(story.character);
+      story.ring.visible = isRenderable && dist < STORY_NPC_RING_RANGE_M;
       if (story.ring.visible) {
         story.ring.scale.set(pulseScale, 1, pulseScale);
       }
+
+      const desiredAction: CharacterActionState | null =
+        dist < STORY_NPC_WAVE_RANGE_M ? "wave" : story.idleAction;
 
       if (dist < STORY_NPC_WAVE_RANGE_M) {
         const targetYaw = Math.atan2(dx, dz);
         story.currentYaw = lerpAngle(story.currentYaw, targetYaw, 1 - Math.exp(-5.2 * dt));
         story.group.rotation.y = story.currentYaw;
-        story.character.update(dt, 0, true, false, "wave");
       } else {
         story.currentYaw = lerpAngle(story.currentYaw, story.baseYaw, 1 - Math.exp(-2.4 * dt));
         story.group.rotation.y = story.currentYaw;
-        story.character.update(dt, 0, true, false, story.idleAction);
       }
+
+      // LOD animation throttling for far (> 95 m) Story NPCs (`PERF-04`)
+      if (story.lodTier === "far") {
+        story.animAccumDt += dt;
+        if ((this.simTickCounter + storyIndex) % 3 === 0) {
+          story.character.update(
+            Math.min(story.animAccumDt, 0.1),
+            0,
+            true,
+            false,
+            desiredAction
+          );
+          story.animAccumDt = 0;
+        }
+      } else {
+        story.character.update(
+          Math.min(dt + story.animAccumDt, 0.1),
+          0,
+          true,
+          false,
+          desiredAction
+        );
+        story.animAccumDt = 0;
+      }
+      storyIndex += 1;
     }
   }
 
@@ -1507,10 +2013,12 @@ export class NpcAndTrafficSystem {
     this.effectiveVisiblePedCount = effectivePeds;
 
     const visibleTrafficCount = Math.min(this.activeTrafficCount, this.traffic.length);
-    const visiblePedCount = Math.min(effectivePeds, this.pedestrians.length);
 
     // Step simulation-time CampusScheduleSystem for focal adult students (stu_01..stu_24)
-    const timeOfDayHours = options?.timeOfDayHours ?? (daylightFactor > 0.35 ? 17.1 : 21.0);
+    const timeOfDayHours =
+      options?.timeOfDayHours ??
+      (daylightFactor > 0.35 ? DEFAULT_INITIAL_TIME_OF_DAY_HOURS : 21.0);
+    this.lastTimeOfDayHours = timeOfDayHours;
     const rainIntensity = options?.rainIntensity ?? 0;
     const trafficSamples: Array<readonly [number, number]> = [];
     for (let c = 0; c < visibleTrafficCount; c++) {
@@ -1523,38 +2031,73 @@ export class NpcAndTrafficSystem {
       playerPos: [playerPos.x, playerPos.z],
       activeTrafficPositions: trafficSamples,
     });
-    const scheduledCount = Math.min(scheduleStep.agents.length, visiblePedCount);
 
-    for (let i = 0; i < scheduledCount; i++) {
+    // Sync scheduled student positions, visibility, and activities before budget selection
+    for (let i = 0; i < scheduleStep.agents.length && i < this.pedestrians.length; i++) {
       const ped = this.pedestrians[i]!;
-      const agent = scheduleStep.agents[i]!;
-      const visible = agent.entranceFadeAlpha > 0.08;
-      ped.group.visible = visible;
-      if (!visible) continue;
-
-      if (ped.character.getActiveAccessories().length === 0) {
-        const acc = accessoriesForScheduledStudent(agent);
-        ped.character.setAccessories(acc.accessories, acc.accentHex);
-      }
-
+      if (ped.scheduledAgentIndex === null) continue;
+      const agent = scheduleStep.agents[ped.scheduledAgentIndex]!;
       const px = agent.position[0];
       const pz = agent.position[1];
       const py = sampleTerrainHeight(px, pz) + FOOTWAY_SURFACE_OFFSET_M;
       ped.pos.set(px, py, pz);
       ped.yaw = agent.speedMs > 0.15 ? agent.yawRad : agent.gazeYawRad;
       ped.currentSpeed = agent.speedMs;
-      ped.group.position.copy(ped.pos);
-      ped.group.rotation.y = ped.yaw;
-
-      const action = actionForScheduledActivity(agent, i);
-      ped.character.update(dt, agent.speedMs, true, false, action);
+      ped.entranceFadeAlpha = agent.entranceFadeAlpha;
+      ped.activity = agent.activity;
+      ped.scheduleVisible = agent.entranceFadeAlpha > 0.08;
     }
 
-    for (let i = scheduledCount; i < this.pedestrians.length; i++) {
+    // Prioritize focal sightline, protected conversation partner, loaded rigs, and 200 m corridor
+    this.recomputeBudgetSelection(playerPos, effectivePeds);
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
       const ped = this.pedestrians[i]!;
-      const visible = i < visiblePedCount;
-      ped.group.visible = visible;
-      if (!visible) continue;
+      if (!ped.budgetEnabled || !ped.group.visible) continue;
+
+      const distToPlayer = Math.hypot(
+        playerPos.x - ped.pos.x,
+        playerPos.z - ped.pos.z
+      );
+      ped.lodTier = classifyPopulationLodTier(distToPlayer, ped.lodTier);
+
+      if (ped.scheduledAgentIndex !== null) {
+        const agent = scheduleStep.agents[ped.scheduledAgentIndex];
+        if (!agent) continue;
+
+        if (ped.character.getActiveAccessories().length === 0) {
+          const acc = accessoriesForScheduledStudent(agent);
+          ped.character.setAccessories(acc.accessories, acc.accentHex);
+        }
+
+        ped.group.position.copy(ped.pos);
+        ped.group.rotation.y = ped.yaw;
+
+        const action = actionForScheduledActivity(agent, i);
+        if (ped.lodTier === "far") {
+          ped.animAccumDt += dt;
+          if ((this.simTickCounter + i) % 3 === 0) {
+            ped.character.update(
+              Math.min(ped.animAccumDt, 0.1),
+              agent.speedMs,
+              true,
+              false,
+              action
+            );
+            ped.animAccumDt = 0;
+          }
+        } else {
+          ped.character.update(
+            Math.min(dt + ped.animAccumDt, 0.1),
+            agent.speedMs,
+            true,
+            false,
+            action
+          );
+          ped.animAccumDt = 0;
+        }
+        continue;
+      }
 
       let seg = getSegmentEndpoints(ped.path, ped.closed, ped.segIdx, ped.dir);
       if (!seg) {
@@ -1601,7 +2144,6 @@ export class NpcAndTrafficSystem {
       // 1. Polite sideways avoidance around the player (< 2.8 m)
       const toPlayerX = playerPos.x - ped.pos.x;
       const toPlayerZ = playerPos.z - ped.pos.z;
-      const distToPlayer = Math.hypot(toPlayerX, toPlayerZ);
       if (distToPlayer < 2.8 && distToPlayer > 0.01) {
         const playerSide = toPlayerX * leftX + toPlayerZ * leftZ;
         const playerAhead = toPlayerX * fwdX + toPlayerZ * fwdZ;
@@ -1632,10 +2174,11 @@ export class NpcAndTrafficSystem {
         }
       }
 
-      // 3. Gentle pedestrian-to-pedestrian local separation so crowds pass shoulder-to-shoulder cleanly
-      for (let j = 0; j < visiblePedCount; j++) {
+      // 3. Gentle pedestrian-to-pedestrian local separation across all currently active pedestrians
+      for (let j = 0; j < this.pedestrians.length; j++) {
         if (j === i) continue;
         const other = this.pedestrians[j]!;
+        if (!other.group.visible) continue;
         const toOtherX = other.pos.x - ped.pos.x;
         const toOtherZ = other.pos.z - ped.pos.z;
         const dSq = toOtherX * toOtherX + toOtherZ * toOtherZ;
@@ -1683,6 +2226,8 @@ export class NpcAndTrafficSystem {
 
       ped.pos.set(px, py, pz);
       ped.group.position.copy(ped.pos);
+      ped.activity = ped.state === "paused" ? "plaza_pause" : "plaza_promenade";
+      ped.entranceFadeAlpha = 1.0;
 
       const pathYaw = Math.atan2(segDx, segDz);
       let targetYaw = pathYaw;
@@ -1698,7 +2243,29 @@ export class NpcAndTrafficSystem {
       ped.group.rotation.y = ped.yaw;
 
       const animSpeed = ped.currentSpeed > 0.16 ? ped.currentSpeed : 0;
-      ped.character.update(dt, animSpeed, true, false, null);
+      // Throttle skeletal updates for far (> 95 m) ambient pedestrians (`PERF-04`)
+      if (ped.lodTier === "far") {
+        ped.animAccumDt += dt;
+        if ((this.simTickCounter + i) % 3 === 0) {
+          ped.character.update(
+            Math.min(ped.animAccumDt, 0.1),
+            animSpeed,
+            true,
+            false,
+            null
+          );
+          ped.animAccumDt = 0;
+        }
+      } else {
+        ped.character.update(
+          Math.min(dt + ped.animAccumDt, 0.1),
+          animSpeed,
+          true,
+          false,
+          null
+        );
+        ped.animAccumDt = 0;
+      }
     }
   }
 
@@ -1709,9 +2276,9 @@ export class NpcAndTrafficSystem {
     // Step authoritative left-hand lane-graph TrafficSimulation (pedestrian crossing yield,
     // junction reservations, blocked-exit checks, queue draining, deadlock recovery & parking)
     const activePedObstacles: Array<{ x: number; z: number }> = [];
-    for (let p = 0; p < Math.min(this.effectiveVisiblePedCount, this.pedestrians.length); p++) {
+    for (let p = 0; p < this.pedestrians.length; p++) {
       const ped = this.pedestrians[p]!;
-      if (ped.group.visible) {
+      if (ped.group.visible && ped.budgetEnabled) {
         activePedObstacles.push({ x: ped.pos.x, z: ped.pos.z });
       }
     }
@@ -1973,6 +2540,207 @@ export class NpcAndTrafficSystem {
       .map((t) => [t.pos.x, t.pos.z]);
   }
 
+  public getPopulationPipelineReport(
+    camera?: THREE.Camera,
+    referencePos?: THREE.Vector3
+  ): PopulationPipelineReport {
+    const refX = referencePos ? referencePos.x : this.lastPlayerPos.x;
+    const refZ = referencePos ? referencePos.z : this.lastPlayerPos.z;
+    const frustum = camera ? buildCameraFrustum(camera) : undefined;
+    const cameraSnapshot = camera ? captureCameraSnapshot(camera) : null;
+    const hasCamera = camera !== undefined;
+
+    const actors: ActorPipelineRecord[] = [];
+    const reasonBreakdown = createEmptyReasonBreakdown();
+    const nearbyActivitySet = new Set<string>();
+
+    let configured = 0;
+    let instantiated = 0;
+    let modelRequested = 0;
+    let decoded = 0;
+    let rigValid = 0;
+    let sceneAttached = 0;
+    let scheduleVisible = 0;
+    let budgetEnabled = 0;
+    let nearby60m = 0;
+    let inCameraFrustum = 0;
+    let renderedCandidates = 0;
+    let loadedNearby60m = 0;
+    let loadedStoryNpcs = 0;
+    let failedCount = 0;
+    let pendingCount = 0;
+    let loadedFocalPedestrians65m = 0;
+
+    const pushActorRecord = (
+      actorId: string,
+      kind: PopulationActorKind,
+      character: RiggedCharacter,
+      pos: THREE.Vector3,
+      actorScheduleVisible: boolean,
+      actorBudgetEnabled: boolean,
+      entranceFadeAlpha: number,
+      activity: string,
+      lodTier: PopulationLodTier
+    ): void => {
+      const inspection = inspectObjectRenderability(character.root, this.scene, frustum);
+      const isDecoded = character.isReady();
+      const errorMessage = character.getLastSwapError();
+      const actorRigValid = isDecoded && inspection.rigValid;
+      const distM = Math.hypot(pos.x - refX, pos.z - refZ);
+      const isNearby60m = distM <= 60;
+      const isRenderedCandidate =
+        actorRigValid &&
+        inspection.sceneAttached &&
+        inspection.ancestorVisible &&
+        actorScheduleVisible &&
+        actorBudgetEnabled &&
+        inspection.hasFiniteBounds &&
+        inspection.skinnedMeshCount > 0 &&
+        inspection.visibleSkinnedMeshCount > 0;
+
+      const reason = classifyActorReason({
+        decoded: isDecoded,
+        rigValid: actorRigValid,
+        sceneAttached: inspection.sceneAttached,
+        ancestorVisible: inspection.ancestorVisible,
+        scheduleVisible: actorScheduleVisible,
+        budgetEnabled: actorBudgetEnabled,
+        meshCount: inspection.meshCount,
+        visibleMeshCount: inspection.visibleMeshCount,
+        visibleSkinnedMeshCount: inspection.visibleSkinnedMeshCount,
+        hasFiniteBounds: inspection.hasFiniteBounds,
+        inCameraFrustum: inspection.inCameraFrustum,
+        hasCamera,
+        distanceToPlayerM: distM,
+        errorMessage,
+      });
+      const actorInFrustum = reason === "visible_in_frustum";
+
+      const record: ActorPipelineRecord = {
+        actorId,
+        kind,
+        modelUrl: character.getModelUrl(),
+        position: [pos.x, pos.y, pos.z],
+        distanceToPlayerM: distM,
+        configured: true,
+        instantiated: true,
+        modelRequested: true,
+        decoded: isDecoded,
+        rigValid: actorRigValid,
+        sceneAttached: inspection.sceneAttached,
+        ancestorVisible: inspection.ancestorVisible,
+        scheduleVisible: actorScheduleVisible,
+        budgetEnabled: actorBudgetEnabled,
+        nearby60m: isNearby60m,
+        inCameraFrustum: actorInFrustum,
+        renderedCandidate: isRenderedCandidate,
+        meshCount: inspection.meshCount,
+        visibleMeshCount: inspection.visibleMeshCount,
+        entranceFadeAlpha,
+        activity,
+        lodTier,
+        reason,
+        errorMessage,
+      };
+
+      actors.push(record);
+      reasonBreakdown[reason] += 1;
+
+      configured += 1;
+      instantiated += 1;
+      modelRequested += 1;
+      if (isDecoded) {
+        decoded += 1;
+      } else if (errorMessage !== null) {
+        failedCount += 1;
+      } else {
+        pendingCount += 1;
+      }
+      if (actorRigValid) rigValid += 1;
+      if (inspection.sceneAttached) sceneAttached += 1;
+      if (actorScheduleVisible) scheduleVisible += 1;
+      if (actorBudgetEnabled) budgetEnabled += 1;
+      if (isNearby60m) nearby60m += 1;
+      if (actorInFrustum) inCameraFrustum += 1;
+      if (isRenderedCandidate) {
+        renderedCandidates += 1;
+        if (isNearby60m) {
+          loadedNearby60m += 1;
+          if (kind !== "story_npc") {
+            nearbyActivitySet.add(activity);
+          }
+        }
+        if (kind !== "story_npc" && distM <= DEFAULT_FOCAL_RADIUS_M) {
+          loadedFocalPedestrians65m += 1;
+        }
+      }
+      if (kind === "story_npc" && actorRigValid && inspection.sceneAttached && inspection.meshCount > 0) {
+        loadedStoryNpcs += 1;
+      }
+    };
+
+    for (const story of this.storyNpcGroups.values()) {
+      const distM = Math.hypot(
+        story.group.position.x - refX,
+        story.group.position.z - refZ
+      );
+      pushActorRecord(
+        story.actorId,
+        "story_npc",
+        story.character,
+        story.group.position,
+        true,
+        true,
+        1.0,
+        story.idleAction ?? "story_npc_idle",
+        classifyPopulationLodTier(distM, story.lodTier)
+      );
+    }
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i]!;
+      const distM = Math.hypot(ped.pos.x - refX, ped.pos.z - refZ);
+      pushActorRecord(
+        ped.actorId,
+        ped.kind,
+        ped.character,
+        ped.pos,
+        ped.scheduleVisible || this.isProtectedPedestrian(ped),
+        ped.budgetEnabled,
+        ped.entranceFadeAlpha,
+        ped.activity,
+        classifyPopulationLodTier(distM, ped.lodTier)
+      );
+    }
+
+    const focalFloorTarget = getPresetFocalFloor(this.effectiveVisiblePedCount);
+    const presetFloorMet = loadedFocalPedestrians65m >= focalFloorTarget;
+
+    return {
+      configured,
+      instantiated,
+      modelRequested,
+      decoded,
+      rigValid,
+      sceneAttached,
+      scheduleVisible,
+      budgetEnabled,
+      nearby60m,
+      inCameraFrustum,
+      renderedCandidates,
+      loadedNearby60m,
+      loadedStoryNpcs,
+      failedCount,
+      pendingCount,
+      distinctNearbyActivities: nearbyActivitySet.size,
+      reasonBreakdown,
+      cameraSnapshot,
+      timeOfDayHours: this.lastTimeOfDayHours,
+      presetFloorMet,
+      actors,
+    };
+  }
+
   public getActiveSummary(
     referencePos?: THREE.Vector3,
     nearbyRadiusM = CORE_PEDESTRIAN_RADIUS_M
@@ -1981,17 +2749,49 @@ export class NpcAndTrafficSystem {
     const refZ = referencePos ? referencePos.z : this.lastPlayerPos.z;
     const r2 = nearbyRadiusM * nearbyRadiusM;
 
+    let loadedStoryNpcs = 0;
+    let loadedPedestrians = 0;
+    let failedCharacters = 0;
+    let pendingCharacters = 0;
+
+    for (const story of this.storyNpcGroups.values()) {
+      if (this.isActorRenderablyReady(story.character)) {
+        loadedStoryNpcs += 1;
+      } else if (story.character.getLastSwapError() !== null) {
+        failedCharacters += 1;
+      } else if (!story.character.isReady()) {
+        pendingCharacters += 1;
+      } else {
+        failedCharacters += 1;
+      }
+    }
+
     let visiblePedestrians = 0;
     let nearbyPedestrians = 0;
     for (let i = 0; i < this.pedestrians.length; i++) {
       const ped = this.pedestrians[i]!;
-      const isVisible = ped.group.visible && i < this.effectiveVisiblePedCount;
-      if (!isVisible) continue;
-      visiblePedestrians++;
+      const renderablyReady = this.isActorRenderablyReady(ped.character);
+      if (renderablyReady) {
+        loadedPedestrians += 1;
+      } else if (ped.character.getLastSwapError() !== null || ped.character.isReady()) {
+        failedCharacters += 1;
+      } else {
+        pendingCharacters += 1;
+      }
+
+      const isActuallyVisible =
+        renderablyReady &&
+        ped.budgetEnabled &&
+        (ped.scheduleVisible || this.isProtectedPedestrian(ped)) &&
+        ped.group.visible &&
+        hasLoadedVisibleMeshHierarchy(ped.character.root, this.scene);
+      if (!isActuallyVisible) continue;
+
+      visiblePedestrians += 1;
       const dx = ped.pos.x - refX;
       const dz = ped.pos.z - refZ;
       if (dx * dx + dz * dz <= r2) {
-        nearbyPedestrians++;
+        nearbyPedestrians += 1;
       }
     }
 
@@ -2001,15 +2801,15 @@ export class NpcAndTrafficSystem {
       const car = this.traffic[i]!;
       const isVisible = car.group.visible && i < this.activeTrafficCount;
       if (!isVisible) continue;
-      visibleTraffic++;
+      visibleTraffic += 1;
       const dx = car.pos.x - refX;
       const dz = car.pos.z - refZ;
       if (dx * dx + dz * dz <= r2) {
-        nearbyTraffic++;
+        nearbyTraffic += 1;
       }
     }
 
-    const spineSummary = this.campusSchedules.getSpineSummary([refX, refZ], nearbyRadiusM);
+    const spineSummary = this.getCampusScheduleSummary(referencePos, nearbyRadiusM);
 
     return {
       visiblePedestrians,
@@ -2018,6 +2818,10 @@ export class NpcAndTrafficSystem {
       nearbyTraffic,
       scheduledDistinctActivities: spineSummary.distinctActivities,
       shelteringStudents: spineSummary.shelteringCount,
+      loadedStoryNpcs,
+      loadedPedestrians,
+      failedCharacters,
+      pendingCharacters,
     };
   }
 
@@ -2027,7 +2831,44 @@ export class NpcAndTrafficSystem {
   ): CampusSpineSummary {
     const refX = referencePos ? referencePos.x : this.lastPlayerPos.x;
     const refZ = referencePos ? referencePos.z : this.lastPlayerPos.z;
-    return this.campusSchedules.getSpineSummary([refX, refZ], radiusM);
+    const r2 = radiusM * radiusM;
+
+    const rawSummary = this.campusSchedules.getSpineSummary([refX, refZ], radiusM);
+    const agents = this.campusSchedules.getAgents();
+
+    const activityCounts: Partial<Record<StudentActivity, number>> = {};
+    let visibleCount = 0;
+    let shelteringCount = 0;
+
+    for (let i = 0; i < agents.length && i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i]!;
+      const agent = agents[i]!;
+      const isActuallyVisible =
+        ped.character.isReady() &&
+        ped.budgetEnabled &&
+        (ped.scheduleVisible || this.isProtectedPedestrian(ped)) &&
+        ped.group.visible &&
+        hasLoadedVisibleMeshHierarchy(ped.character.root, this.scene);
+      if (!isActuallyVisible) continue;
+
+      const dx = ped.pos.x - refX;
+      const dz = ped.pos.z - refZ;
+      if (dx * dx + dz * dz > r2) continue;
+
+      visibleCount += 1;
+      activityCounts[agent.activity] = (activityCounts[agent.activity] ?? 0) + 1;
+      if (agent.activity === "sheltering_rain") {
+        shelteringCount += 1;
+      }
+    }
+
+    return {
+      visibleCount,
+      distinctActivities: Object.keys(activityCounts).length,
+      activityCounts,
+      shelteringCount,
+      stuckReplanTotal: rawSummary.stuckReplanTotal,
+    };
   }
 
   public getCampusStuckEvents(): readonly StuckRecoveryEvent[] {

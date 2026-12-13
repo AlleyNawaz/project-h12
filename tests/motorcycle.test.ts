@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  COMMUTER_MOTORCYCLE_SPEC,
   getH12World,
   sampleTerrainHeight,
+  VEHICLE_FIXTURE_SPECS,
   VEHICLE_SPECS,
   type H12WorldData,
   type VehicleSpec,
@@ -53,16 +55,18 @@ function makeClearWorldData(): H12WorldData {
  * Spawns a clean flat testing pad elevated above the terrain heightfield so curb heights,
  * ramp angles, straight-line drift, and braking distances can be measured with exact level geometry.
  */
-async function createFlatPadMotorcycleWorld(
+async function createFlatPadVehicleWorld(
+  baseSpec: VehicleSpec,
   startX = 0,
   startZ = 0,
   yawRad = 0
 ): Promise<{ physics: PhysicsWorld; deckY: number; spec: VehicleSpec }> {
   const worldData = makeClearWorldData();
-  const spec = getScooterSpec({
+  const spec: VehicleSpec = {
+    ...baseSpec,
     spawnPosition: [startX, 0, startZ],
     spawnYawRad: yawRad,
-  });
+  };
   const physics = await PhysicsWorld.create(worldData, [spec]);
   const deckY = sampleTerrainHeight(startX, startZ) + 6.0;
   // Wide flat tarmac deck (280m x 280m, top surface exactly at y = deckY)
@@ -89,6 +93,14 @@ async function createFlatPadMotorcycleWorld(
     yawRad,
   });
   return { physics, deckY, spec };
+}
+
+async function createFlatPadMotorcycleWorld(
+  startX = 0,
+  startZ = 0,
+  yawRad = 0
+): Promise<{ physics: PhysicsWorld; deckY: number; spec: VehicleSpec }> {
+  return createFlatPadVehicleWorld(getScooterSpec(), startX, startZ, yawRad);
 }
 
 function makeSample(overrides: Partial<VehicleTelemetrySample> = {}): VehicleTelemetrySample {
@@ -913,6 +925,272 @@ describe("Motorcycle Physics & Diagnostics (A08..A15, A19, A65, PH-04..PH-17)", 
       expect(physics.getVehicleTelemetry(spec.id).floorGuardCount).toBe(0);
     } finally {
       physics.dispose();
+    }
+  });
+
+  it("PLAY-01 & PLAY-06 (T037): validates spawn/recovery clearance against H-12 building colliders and parked vehicles", async () => {
+    const worldData = getH12World();
+    const physics = await PhysicsWorld.create(worldData, VEHICLE_FIXTURE_SPECS);
+    try {
+      const [sx, , sz] = worldData.spawnPoint;
+      expect(physics.isSpawnPositionClear(sx, sz)).toBe(true);
+      const directSpawn = physics.validateSafeOnFootPosition(sx, sz);
+      expect(directSpawn.ok).toBe(true);
+      expect(directSpawn.adjusted).toBe(false);
+
+      // Inside a real campus building collider -> rejected & relocated to clear walkable ground
+      const bld = worldData.buildings.find(
+        (b) => b.bbox.maxX - b.bbox.minX >= 6 && b.bbox.maxZ - b.bbox.minZ >= 6
+      );
+      expect(bld).toBeDefined();
+      const [bx, bz] = bld!.centroid;
+      expect(physics.isSpawnPositionClear(bx, bz)).toBe(false);
+      const recoveredFromBuilding = physics.validateSafeOnFootPosition(bx, bz, 30);
+      expect(recoveredFromBuilding.ok).toBe(true);
+      expect(recoveredFromBuilding.adjusted).toBe(true);
+      expect(
+        physics.isSpawnPositionClear(
+          recoveredFromBuilding.position.x,
+          recoveredFromBuilding.position.z
+        )
+      ).toBe(true);
+
+      // Inside parked vehicle chassis (both motorcycles & sedan) -> rejected & relocated safely
+      for (const vehicleId of ["h12-scooter", "h12-commuter-bike", "h12-sedan"] as const) {
+        const veh = physics.getVehicleState(vehicleId)!;
+        expect(physics.isSpawnPositionClear(veh.position.x, veh.position.z)).toBe(false);
+        const recoveredFromVehicle = physics.validateSafeOnFootPosition(
+          veh.position.x,
+          veh.position.z,
+          12
+        );
+        expect(recoveredFromVehicle.ok).toBe(true);
+        expect(recoveredFromVehicle.adjusted).toBe(true);
+        expect(
+          physics.isSpawnPositionClear(
+            recoveredFromVehicle.position.x,
+            recoveredFromVehicle.position.z
+          )
+        ).toBe(true);
+      }
+    } finally {
+      physics.dispose();
+    }
+  });
+
+  it("PLAY-05 (T038): bounds extreme contact impulses and sanitizes synthetic velocity/NaN spikes on both motorcycles", async () => {
+    const bikeSpecs = [getScooterSpec(), COMMUTER_MOTORCYCLE_SPEC] as const;
+
+    for (const bikeSpec of bikeSpecs) {
+      const { physics, deckY, spec } = await createFlatPadVehicleWorld(bikeSpec, 0, 14, 0);
+      try {
+        // Place a solid parked-obstacle wall + sharp 0.12m curb in path
+        physics.addStaticBoxObstacle(0, deckY + 0.06, 6, 4.0, 0.06, 0.35, 0, 0, "curb");
+        physics.addStaticBoxObstacle(0.18, deckY + 1.0, 0, 1.2, 1.0, 0.6, 0, 0, "wall");
+
+        const veh = physics.getVehicleState(spec.id)!;
+        // High-speed oblique collision into curb + obstacle
+        veh.body.setLinvel({ x: 0, y: 0, z: -22.0 }, true);
+        physics.publishPostStepSnapshots(FIXED_DT);
+
+        let maxUpSpeed = -Infinity;
+        let minDownSpeed = Infinity;
+        let maxAngSpeed = 0;
+        let maxHorizSpeed = 0;
+
+        for (let i = 0; i < 120; i++) {
+          physics.stepVehicles(FIXED_DT, spec.id, 0.6, 0.2, false);
+          physics.stepSimulation(FIXED_DT);
+          const cur = physics.getVehicleState(spec.id)!;
+          const lv = cur.body.linvel();
+          const av = cur.body.angvel();
+
+          expect(Number.isFinite(cur.position.x)).toBe(true);
+          expect(Number.isFinite(cur.position.y)).toBe(true);
+          expect(Number.isFinite(cur.position.z)).toBe(true);
+          expect(Number.isFinite(cur.speedMs)).toBe(true);
+          expect(cur.position.y).toBeGreaterThan(deckY - 0.5);
+
+          maxUpSpeed = Math.max(maxUpSpeed, lv.y);
+          minDownSpeed = Math.min(minDownSpeed, lv.y);
+          maxHorizSpeed = Math.max(maxHorizSpeed, Math.hypot(lv.x, lv.z));
+          maxAngSpeed = Math.max(maxAngSpeed, Math.hypot(av.x, av.y, av.z));
+        }
+
+        expect(maxUpSpeed).toBeLessThanOrEqual(11.55);
+        expect(minDownSpeed).toBeGreaterThanOrEqual(-22.05);
+        expect(maxHorizSpeed).toBeLessThanOrEqual(40.0);
+        expect(maxAngSpeed).toBeLessThanOrEqual(6.55);
+
+        // Synthetic extreme linear + angular impulse spike must be bounded on the very next step
+        veh.body.setLinvel({ x: 80, y: 45, z: -90 }, true);
+        veh.body.setAngvel({ x: 35, y: 25, z: -30 }, true);
+        physics.stepSimulation(FIXED_DT);
+
+        const postSpikeLv = veh.body.linvel();
+        const postSpikeAv = veh.body.angvel();
+        expect(Math.hypot(postSpikeLv.x, postSpikeLv.z)).toBeLessThanOrEqual(
+          Math.max((spec.maxSpeedKmh / 3.6) * 1.45, 36.0) + 0.05
+        );
+        expect(postSpikeLv.y).toBeLessThanOrEqual(11.55);
+        expect(Math.hypot(postSpikeAv.x, postSpikeAv.y, postSpikeAv.z)).toBeLessThanOrEqual(6.55);
+        expect(physics.getVehicleTelemetry(spec.id).contactImpulseClampCount).toBeGreaterThan(0);
+
+        // Synthetic NaN velocity injection recovers cleanly to finite safe state
+        veh.body.setLinvel({ x: Number.NaN, y: Number.POSITIVE_INFINITY, z: 0 }, true);
+        physics.stepSimulation(FIXED_DT);
+        const recovered = physics.getVehicleState(spec.id)!;
+        const recLv = recovered.body.linvel();
+        expect(Number.isFinite(recovered.position.x)).toBe(true);
+        expect(Number.isFinite(recovered.position.y)).toBe(true);
+        expect(Number.isFinite(recovered.position.z)).toBe(true);
+        expect(Number.isFinite(recLv.x)).toBe(true);
+        expect(Number.isFinite(recLv.y)).toBe(true);
+        expect(Number.isFinite(recLv.z)).toBe(true);
+      } finally {
+        physics.dispose();
+      }
+    }
+  });
+
+  it("PLAY-03 & PLAY-07 (T037, T038): dual motorcycles (h12-scooter + h12-commuter-bike) pass acceleration, turning, braking, reverse, curb clearance, and 60 Hz snapshot parity", async () => {
+    const bikeSpecs = [getScooterSpec(), COMMUTER_MOTORCYCLE_SPEC] as const;
+
+    for (const bikeSpec of bikeSpecs) {
+      // 1. Sustained acceleration, turning, braking, reverse, and 60 Hz post-step snapshot parity
+      const { physics, spec } = await createFlatPadVehicleWorld(bikeSpec, 0, 60, 0);
+      try {
+        // Accelerate to >= 30 km/h within 8s
+        let reached30KmhSec: number | null = null;
+        for (let i = 1; i <= 480; i++) {
+          physics.stepVehicles(FIXED_DT, spec.id, 1.0, 0, false);
+          physics.stepSimulation(FIXED_DT);
+          const veh = physics.getVehicleState(spec.id)!;
+          const liveT = veh.body.translation();
+          const liveR = veh.body.rotation();
+          expect(
+            Math.hypot(veh.position.x - liveT.x, veh.position.y - liveT.y, veh.position.z - liveT.z)
+          ).toBeLessThan(1e-5);
+          expect(
+            Math.hypot(
+              veh.quaternion.x - liveR.x,
+              veh.quaternion.y - liveR.y,
+              veh.quaternion.z - liveR.z,
+              veh.quaternion.w - liveR.w
+            )
+          ).toBeLessThan(1e-5);
+
+          if (reached30KmhSec === null && veh.speedMs * 3.6 >= 30) {
+            reached30KmhSec = i * FIXED_DT;
+            break;
+          }
+        }
+        expect(reached30KmhSec).not.toBeNull();
+        expect(reached30KmhSec!).toBeLessThanOrEqual(8.0);
+
+        // Sustained right turn followed by left turn remains upright and responsive
+        const yawBeforeTurn = quatForwardYaw(physics.getVehicleState(spec.id)!.quaternion);
+        for (let i = 0; i < 60; i++) {
+          physics.stepVehicles(FIXED_DT, spec.id, 0.7, 0.85, false);
+          physics.stepSimulation(FIXED_DT);
+          expect(quatUpY(physics.getVehicleState(spec.id)!.quaternion)).toBeGreaterThan(0.85);
+        }
+        const yawAfterRightTurn = quatForwardYaw(physics.getVehicleState(spec.id)!.quaternion);
+        const turnDelta = Math.abs(
+          Math.atan2(
+            Math.sin(yawAfterRightTurn - yawBeforeTurn),
+            Math.cos(yawAfterRightTurn - yawBeforeTurn)
+          )
+        );
+        expect(turnDelta).toBeGreaterThan(0.25);
+
+        // Brake cleanly from >= 30 km/h to standstill without instant reverse snap
+        physics.resetVehicleControlState(spec.id, {
+          x: 0,
+          y: physics.getVehicleState(spec.id)!.position.y,
+          z: 60,
+          yawRad: 0,
+        });
+        for (let i = 0; i < 300; i++) {
+          physics.stepVehicles(FIXED_DT, spec.id, 1.0, 0, false);
+          physics.stepSimulation(FIXED_DT);
+          if (physics.getVehicleState(spec.id)!.speedMs >= 30 / 3.6) break;
+        }
+        const brakeStartZ = physics.getVehicleState(spec.id)!.position.z;
+        let stopDistanceM = 0;
+        let sawInstantReverse = false;
+        for (let i = 0; i < 300; i++) {
+          physics.stepVehicles(FIXED_DT, spec.id, -1.0, 0, false);
+          physics.stepSimulation(FIXED_DT);
+          const cur = physics.getVehicleState(spec.id)!;
+          if (cur.speedMs < -0.1) sawInstantReverse = true;
+          if (cur.speedMs <= 0.15) {
+            stopDistanceM = brakeStartZ - cur.position.z;
+            break;
+          }
+        }
+        expect(sawInstantReverse).toBe(false);
+        expect(stopDistanceM).toBeGreaterThan(3.0);
+        expect(stopDistanceM).toBeLessThanOrEqual(15.0);
+
+        // Controlled reverse after stop
+        for (let i = 0; i < 100; i++) {
+          physics.stepVehicles(FIXED_DT, spec.id, -1.0, 0, false);
+          physics.stepSimulation(FIXED_DT);
+        }
+        expect(physics.getVehicleState(spec.id)!.speedMs).toBeLessThan(-1.5);
+
+        const tel = physics.getVehicleTelemetry(spec.id);
+        expect(tel.ring[tel.ring.length - 1]!.groundedWheels).toBe(2);
+        expect(tel.floorGuardCount).toBe(0);
+        expect(tel.boundaryCorrectionCount).toBe(0);
+        expect(tel.terrainFallbackCount).toBe(0);
+        expect(tel.freeze.suspectedFreeze).toBe(false);
+      } finally {
+        physics.dispose();
+      }
+
+      // 2. Curb clearance (0.05m & 0.10m) on each motorcycle without tunneling or tip-over
+      for (const curbHeightM of [0.05, 0.1]) {
+        const { physics: curbPhys, deckY, spec: curbSpec } = await createFlatPadVehicleWorld(
+          bikeSpec,
+          0,
+          14,
+          0
+        );
+        try {
+          curbPhys.addStaticBoxObstacle(
+            0,
+            deckY + curbHeightM * 0.5,
+            -4,
+            6.0,
+            curbHeightM * 0.5,
+            8.0,
+            0,
+            0,
+            "curb"
+          );
+
+          let minUpY = 1;
+          for (let i = 0; i < 240; i++) {
+            curbPhys.stepVehicles(FIXED_DT, curbSpec.id, 0.85, 0, false);
+            curbPhys.stepSimulation(FIXED_DT);
+            const cur = curbPhys.getVehicleState(curbSpec.id)!;
+            minUpY = Math.min(minUpY, quatUpY(cur.quaternion));
+            expect(cur.position.y).toBeGreaterThan(deckY);
+          }
+
+          const endVeh = curbPhys.getVehicleState(curbSpec.id)!;
+          const curbTel = curbPhys.getVehicleTelemetry(curbSpec.id);
+          expect(endVeh.position.z).toBeLessThan(0);
+          expect(minUpY).toBeGreaterThan(0.75);
+          expect(curbTel.floorGuardCount).toBe(0);
+          expect(curbTel.terrainFallbackCount).toBe(0);
+          expect(curbTel.freeze.suspectedFreeze).toBe(false);
+        } finally {
+          curbPhys.dispose();
+        }
+      }
     }
   });
 });

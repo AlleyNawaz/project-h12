@@ -3,6 +3,7 @@ import {
   getH12World,
   GRAPHICS_PRESETS,
   sampleTerrainHeight,
+  sanitizeGraphicsSettings,
   STORY_NPCS,
   VEHICLE_FIXTURE_SPECS,
   type AccessibilitySettings,
@@ -65,19 +66,29 @@ import { PhysicsWorld } from "./physics/PhysicsWorld";
 import type { FreezeDetectionStatus, VehicleTelemetrySample } from "./physics/VehicleTelemetry";
 import { AtmosphereSystem } from "./sky/AtmosphereSystem";
 import { buildH12World, type BuiltWorld } from "./world/WorldBuilder";
+import { getAssetLoadSummary, type AssetLoadSummary } from "./assets/AssetLoader";
 import { PlayerAvatar } from "./entities/PlayerAvatar";
+import type { RigRenderabilityReport } from "./entities/RiggedCharacter";
 import type { RiderDiagnosticSnapshot } from "./entities/rider/RiderSeatContract";
 import {
   createVehicleVisualRig,
   syncVehicleRig,
   type VehicleVisualRig,
 } from "./entities/VehicleFactory";
-import { NpcAndTrafficSystem } from "./entities/NpcAndTrafficSystem";
+import {
+  NpcAndTrafficSystem,
+  type FocalReadinessResult,
+  type PopulationPipelineReport,
+} from "./entities/NpcAndTrafficSystem";
 import { ActionArenaSystem } from "./arena/ActionArenaSystem";
 import { CameraController, type CameraMode } from "./camera/CameraController";
-import { InputManager } from "./input/InputManager";
+import { InputManager, type InputLifecycleDiagnostics } from "./input/InputManager";
 import { SpatialAudioEngine } from "./audio/SpatialAudioEngine";
-import { PerformanceMonitor, type PerformanceSnapshot } from "./perf/PerformanceMonitor";
+import {
+  PerformanceMonitor,
+  type PerformanceSessionReport,
+  type PerformanceSnapshot,
+} from "./perf/PerformanceMonitor";
 
 export type EngineLifecycleState = "uninitialized" | "ready" | "running" | "paused" | "disposed";
 
@@ -136,9 +147,21 @@ export interface EngineDiagnosticsSummary {
   floorGuardCount: number;
 }
 
+export interface EnginePopulationHudStatus {
+  loadedNearby: number;
+  visibleInView: number;
+  failedCount: number;
+  degradedWarning: string | null;
+}
+
 export interface EngineDebugInspector {
   getOccupancy: () => OccupancySnapshot;
   getRiderDiagnostics: () => RiderDiagnosticSnapshot;
+  getPlayerRenderability: () => RigRenderabilityReport;
+  getPopulationPipelineReport: () => PopulationPipelineReport;
+  getAssetLoadSummary: () => AssetLoadSummary;
+  getPerformanceSessionReport: () => PerformanceSessionReport;
+  getInputLifecycleDiagnostics: () => InputLifecycleDiagnostics;
   getVehicleTelemetry: (vehicleId: string) => {
     ring: readonly VehicleTelemetrySample[];
     freeze: FreezeDetectionStatus;
@@ -195,6 +218,7 @@ export interface EngineHudSnapshot {
   trafficMinimap: Array<[number, number]>;
   settings: SavePayload["settings"];
   performance: PerformanceSnapshot;
+  populationStatus: EnginePopulationHudStatus;
   photoMode: boolean;
   mapOpen: boolean;
   telemetryOpen: boolean;
@@ -205,6 +229,65 @@ export interface H12EngineConfig {
   initialSettings?: Partial<SavePayload["settings"]>;
   onProgress?: (phase: string, fraction: number) => void;
   onHudUpdate?: (snapshot: EngineHudSnapshot) => void;
+  onDeviceLoss?: (reason: string) => void;
+}
+
+function classifyStartupFailureKind(
+  errors: readonly string[],
+  timedOut: boolean,
+  explicitKind?: string | null
+): string {
+  if (explicitKind && explicitKind !== "unknown" && explicitKind !== "disposed") {
+    if (explicitKind === "http_status") return "network";
+    if (explicitKind === "invalid_glb_header") return "decode";
+    return explicitKind;
+  }
+  const combined = errors.join(" | ").toLowerCase();
+  if (
+    combined.includes("html_fallback") ||
+    combined.includes("html fallback") ||
+    combined.includes("text/html") ||
+    combined.includes("<!doctype") ||
+    combined.includes("html payload")
+  ) {
+    return "html_fallback";
+  }
+  if (
+    combined.includes("invalid_rig") ||
+    combined.includes("skinnedmesh") ||
+    combined.includes("skeleton") ||
+    combined.includes("empty mesh")
+  ) {
+    return "invalid_rig";
+  }
+  if (
+    combined.includes("invalid_glb_header") ||
+    combined.includes("magic") ||
+    combined.includes("decode") ||
+    combined.includes("parse")
+  ) {
+    return "decode";
+  }
+  if (
+    combined.includes("failed to fetch") ||
+    combined.includes("http ") ||
+    combined.includes("404") ||
+    combined.includes("500") ||
+    combined.includes("network")
+  ) {
+    return "network";
+  }
+  return timedOut ? "timeout" : "network";
+}
+
+function createCategorizedStartupError(
+  kind: string,
+  message: string
+): Error & { kind: string; category: string } {
+  const err = new Error(message) as Error & { kind: string; category: string };
+  err.kind = kind;
+  err.category = kind;
+  return err;
 }
 
 export class H12Engine {
@@ -249,10 +332,13 @@ export class H12Engine {
   private unsubscribeArena: (() => void) | null = null;
   private unsubscribeOccupancy: (() => void) | null = null;
   private unsubscribeFocusLoss: (() => void) | null = null;
+  private unsubscribeDeviceLoss: (() => void) | null = null;
 
   private rafId: number | null = null;
   private lastFrameTs = 0;
   private hudEmitAccum = 0;
+  private resourceSampleAccum = 0;
+  private lastFocalReadiness: FocalReadinessResult | null = null;
   private onHudUpdate: ((snapshot: EngineHudSnapshot) => void) | null = null;
   private playerEntityId = 0;
   private lastSpeedKmh = 0;
@@ -280,9 +366,16 @@ export class H12Engine {
 
     this.onHudUpdate = config.onHudUpdate ?? null;
     if (config.initialSettings) {
+      const sanitizedGraphics = config.initialSettings.graphics
+        ? sanitizeGraphicsSettings(
+            config.initialSettings.graphics,
+            this.settings.graphics.preset === "custom" ? "high" : this.settings.graphics.preset
+          ).settings
+        : this.settings.graphics;
       this.settings = {
         ...this.settings,
         ...config.initialSettings,
+        graphics: sanitizedGraphics,
       };
     }
 
@@ -293,18 +386,34 @@ export class H12Engine {
     const height = Math.max(240, config.canvas.clientHeight || window.innerHeight);
 
     this.scene = new THREE.Scene();
-    this.renderer = await createUnifiedRenderer(
+    const createdRenderer = await createUnifiedRenderer(
       config.canvas,
       this.settings.graphics,
       width,
       height
     );
+    if (this.getLifecycleState() === "disposed") {
+      createdRenderer.dispose();
+      return;
+    }
+    this.renderer = createdRenderer;
+    this.unsubscribeDeviceLoss = this.renderer.onContextLost((reason) => {
+      if (this.getLifecycleState() === "disposed") return;
+      this.pause();
+      this.input?.clearAllHeldState(true);
+      config.onDeviceLoss?.(reason);
+    });
 
     report("Loading Poly Haven 1K PBR materials and HDRI skies", 0.32);
     this.pbr = createProceduralPbrBundle(this.renderer.capabilities.maxAnisotropy);
 
     report("Booting Rapier3D WebAssembly physics world", 0.52);
-    this.physics = await PhysicsWorld.create(this.worldData, VEHICLE_FIXTURE_SPECS);
+    const createdPhysics = await PhysicsWorld.create(this.worldData, VEHICLE_FIXTURE_SPECS);
+    if (this.getLifecycleState() === "disposed") {
+      createdPhysics.dispose();
+      return;
+    }
+    this.physics = createdPhysics;
 
     report("Constructing H-12 campus district, foliage, and South Ring Arena", 0.72);
     this.atmosphere = new AtmosphereSystem(this.scene, this.settings.graphics);
@@ -319,12 +428,17 @@ export class H12Engine {
       this.vehicleRigs.set(spec.id, rig);
     }
 
-    report("Spawning rigged pedestrians, active traffic, rivals, and audio", 0.88);
+    report("Spawning rigged pedestrians, active traffic, rivals, and audio", 0.84);
+    const initialAtm = this.env.getState();
     this.npcTraffic = new NpcAndTrafficSystem(
       this.scene,
       this.worldData,
       this.settings.graphics.pedestrianCount,
-      this.settings.graphics.trafficCount
+      this.settings.graphics.trafficCount,
+      {
+        initialTimeOfDayHours: initialAtm.timeOfDayHours,
+        initialRainIntensity: initialAtm.rainIntensity,
+      }
     );
     this.arenaVisuals = new ActionArenaSystem(this.scene);
 
@@ -375,9 +489,90 @@ export class H12Engine {
       5.5
     );
 
-    // Sync initial visual frame before loop starts
+    // Sync transforms before awaiting required player & focal NPC GLB readiness (BOOT-03, BOOT-04, VIS-02)
+    this.syncVisuals(1 / 60, this.env.getState());
+    report("Verifying player rig and focal campus cast", 0.92);
+
+    const minFocalPeds = Math.min(4, Math.max(1, this.settings.graphics.pedestrianCount));
+    const [playerReady, focalReadiness] = await Promise.all([
+      Promise.race([
+        this.avatar.waitForRigReady(),
+        new Promise<boolean>((resolve) => {
+          setTimeout(() => resolve(false), 12_000);
+        }),
+      ]),
+      this.npcTraffic.waitForFocalPopulationReady({
+        minStoryNpcs: 2,
+        minPedestrians: minFocalPeds,
+        timeoutMs: 12_000,
+      }),
+    ]);
+
+    if (this.getLifecycleState() === "disposed") {
+      return;
+    }
+
+    this.lastFocalReadiness = focalReadiness;
+
+    const playerReport = this.avatar.getRenderabilityReport();
+    const playerRenderablyValid =
+      playerReady &&
+      playerReport.rigReady &&
+      playerReport.visibleAncestry &&
+      playerReport.skinnedMeshCount > 0 &&
+      playerReport.visibleSkinnedMeshCount > 0 &&
+      playerReport.visibleMeshCount > 0 &&
+      playerReport.hasFiniteWorldBounds &&
+      playerReport.nonZeroScale;
+
+    if (!playerRenderablyValid) {
+      const tel = this.avatar.getRigLoadTelemetry();
+      const errList = tel.errorMessage ? [tel.errorMessage] : focalReadiness.errors;
+      const inferredKind =
+        playerReport.failureReason && playerReady ? "invalid_rig" : tel.errorKind;
+      const kind = classifyStartupFailureKind(errList, tel.state === "loading", inferredKind);
+      const detail =
+        tel.errorMessage ??
+        (playerReport.failureReason
+          ? `Player rig renderability check failed (${playerReport.failureReason})`
+          : `Required player character rig "${tel.modelUrl}" did not finish loading.`);
+      this.dispose();
+      throw createCategorizedStartupError(
+        kind,
+        `Player character rig readiness failed (${tel.modelUrl}): ${detail}`
+      );
+    }
+
+    if (
+      !focalReadiness.ok &&
+      focalReadiness.storyReady === 0 &&
+      focalReadiness.pedestriansReady === 0
+    ) {
+      const kind = classifyStartupFailureKind(
+        focalReadiness.errors,
+        focalReadiness.timedOut,
+        null
+      );
+      const sampleUrls = focalReadiness.failedUrls.slice(0, 3).join(", ") || "character GLBs";
+      const sampleReason = focalReadiness.errors[0] ?? "focal character assets unavailable";
+      this.dispose();
+      throw createCategorizedStartupError(
+        kind,
+        `Required focal campus cast failed to load (${sampleUrls}): ${sampleReason}`
+      );
+    }
+
+    // Re-sync and render the initial live frame AFTER character rigs are mounted (populated frame 0)
     this.syncVisuals(1 / 60, this.env.getState());
     this.renderer.render(this.scene, this.cameraCtrl.camera);
+
+    const initStats = this.renderer.getRenderStats();
+    const perfMem = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory;
+    const initHeapMb =
+      perfMem && typeof perfMem.usedJSHeapSize === "number"
+        ? perfMem.usedJSHeapSize / (1024 * 1024)
+        : null;
+    this.perf.recordResourceSample(initStats, initHeapMb);
 
     report("Ready", 1.0);
     this.state = "ready";
@@ -401,6 +596,22 @@ export class H12Engine {
     const inspector: EngineDebugInspector = {
       getOccupancy: () => this.occupancy.getSnapshot(),
       getRiderDiagnostics: () => this.avatar.getDiagnostics(),
+      getPlayerRenderability: () => this.avatar.getRenderabilityReport(),
+      getPopulationPipelineReport: () =>
+        this.npcTraffic.getPopulationPipelineReport(
+          this.cameraCtrl.camera,
+          this.physics.getPlayerPosition()
+        ),
+      getAssetLoadSummary: () => getAssetLoadSummary(),
+      getPerformanceSessionReport: () =>
+        this.perf.getSessionReport({
+          preset: this.settings.graphics.preset,
+          backend: this.renderer.backend,
+          adapterInfo: this.renderer.capabilities.adapterInfo,
+          resolution: `${this.renderer.domElement.clientWidth || this.renderer.domElement.width}x${this.renderer.domElement.clientHeight || this.renderer.domElement.height}`,
+          dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+        }),
+      getInputLifecycleDiagnostics: () => this.input.getLifecycleDiagnostics(),
       getVehicleTelemetry: (vehicleId: string) =>
         this.physics.getVehicleState(vehicleId) ? this.physics.getVehicleTelemetry(vehicleId) : null,
       getHudSnapshot: () => this.getHudSnapshot(),
@@ -630,6 +841,7 @@ export class H12Engine {
       }
       if (this.activeDialogue) {
         this.activeDialogue = null;
+        this.npcTraffic?.setProtectedConversationActor(null);
         this.emitHudSnapshot();
         return;
       }
@@ -829,6 +1041,17 @@ export class H12Engine {
 
     const frameMs = performance.now() - frameStart;
     this.perf.recordFrame(frameMs, physMs);
+
+    this.resourceSampleAccum += rawDt;
+    if (this.resourceSampleAccum >= 1.0) {
+      this.resourceSampleAccum = 0;
+      const perfMem = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory;
+      const heapMb =
+        perfMem && typeof perfMem.usedJSHeapSize === "number"
+          ? perfMem.usedJSHeapSize / (1024 * 1024)
+          : null;
+      this.perf.recordResourceSample(this.renderer.getRenderStats(), heapMb);
+    }
 
     this.hudEmitAccum += rawDt;
     if (this.hudEmitAccum >= 0.1) {
@@ -1181,6 +1404,7 @@ export class H12Engine {
     }
     const { node: initialNode, index: initialIdx } = this.selectInitialDialogueNode(npc);
     this.activeDialogue = this.buildDialogueStateForNode(npc, initialNode, initialIdx, null);
+    this.npcTraffic.setProtectedConversationActor(`story:${npc.id}`);
     this.emitHudSnapshot();
   }
 
@@ -1190,6 +1414,7 @@ export class H12Engine {
 
     if (choiceId === "__open_canteen_menu") {
       this.activeDialogue = null;
+      this.npcTraffic.setProtectedConversationActor(null);
       this.openFoodMenu("stall_naveed_canteen");
       return;
     }
@@ -1249,6 +1474,7 @@ export class H12Engine {
       };
     } else {
       this.activeDialogue = null;
+      this.npcTraffic.setProtectedConversationActor(null);
     }
     this.emitHudSnapshot();
   }
@@ -1258,6 +1484,7 @@ export class H12Engine {
     const { npc, lineIndex, nodeId, replyText } = this.activeDialogue;
     if (replyText && !nodeId) {
       this.activeDialogue = null;
+      this.npcTraffic.setProtectedConversationActor(null);
       this.emitHudSnapshot();
       return;
     }
@@ -1271,6 +1498,7 @@ export class H12Engine {
         return;
       }
       this.activeDialogue = null;
+      this.npcTraffic.setProtectedConversationActor(null);
       this.emitHudSnapshot();
       return;
     }
@@ -1281,12 +1509,14 @@ export class H12Engine {
       };
     } else {
       this.activeDialogue = null;
+      this.npcTraffic.setProtectedConversationActor(null);
     }
     this.emitHudSnapshot();
   }
 
   public closeDialogue(): void {
     this.activeDialogue = null;
+    this.npcTraffic?.setProtectedConversationActor(null);
     this.emitHudSnapshot();
   }
 
@@ -1777,12 +2007,38 @@ export class H12Engine {
   }
 
   public updateGraphicsSettings(next: GraphicsSettings): void {
-    this.settings = { ...this.settings, graphics: { ...next } };
-    this.renderer.applySettings(next);
-    this.atmosphere.applySettings(this.scene, next);
-    this.world.setVegetationDensity(next.vegetationDensity);
-    this.npcTraffic.setCounts(next.pedestrianCount, next.trafficCount);
+    const sanitized = sanitizeGraphicsSettings(
+      next,
+      next.preset === "custom" ? "high" : next.preset
+    ).settings;
+    this.settings = { ...this.settings, graphics: sanitized };
+    this.renderer.applySettings(sanitized);
+    this.atmosphere.applySettings(this.scene, sanitized);
+    this.world.setVegetationDensity(sanitized.vegetationDensity);
+    this.npcTraffic.setCounts(sanitized.pedestrianCount, sanitized.trafficCount);
     this.emitHudSnapshot();
+  }
+
+  public async retryFailedPopulationAssets(): Promise<FocalReadinessResult> {
+    if (!this.avatar.isRigReady()) {
+      await this.avatar.retryRigLoad();
+    }
+    const res = await this.npcTraffic.retryFailedCharacters();
+    this.lastFocalReadiness = res;
+    if (this.state !== "disposed") {
+      this.syncVisuals(1 / 60, this.env.getState());
+      this.pushNotification(
+        "system",
+        res.ok ? "Campus Cast Restored" : "Character Assets Partially Degraded",
+        res.ok
+          ? `Loaded ${res.storyReady} story cast and ${res.pedestriansReady} focal campus adults.`
+          : `Still missing ${res.failedUrls.length} character model(s). Retry anytime from the HUD.`,
+        res.ok ? "success" : "warning",
+        4.2
+      );
+      this.emitHudSnapshot();
+    }
+    return res;
   }
 
   public updateAudioSettings(next: AudioSettings): void {
@@ -2016,6 +2272,23 @@ export class H12Engine {
       floorGuardCount: vehTel?.floorGuardCount ?? 0,
     };
 
+    const pipelineReport = this.npcTraffic.getPopulationPipelineReport(
+      this.cameraCtrl.camera,
+      pos
+    );
+    const degradedWarning =
+      pipelineReport.failedCount > 0
+        ? `${pipelineReport.failedCount} character model(s) failed to load (${pipelineReport.loadedNearby60m} nearby loaded).`
+        : this.lastFocalReadiness && !this.lastFocalReadiness.ok && pipelineReport.pendingCount > 0
+          ? `Some focal character models are still loading (${pipelineReport.pendingCount} pending).`
+          : null;
+    const populationStatus: EnginePopulationHudStatus = {
+      loadedNearby: pipelineReport.loadedNearby60m,
+      visibleInView: pipelineReport.inCameraFrustum,
+      failedCount: pipelineReport.failedCount,
+      degradedWarning,
+    };
+
     return {
       lifecycle: this.state,
       playerPosition: [
@@ -2065,6 +2338,7 @@ export class H12Engine {
         this.renderer.getRenderStats(),
         this.activeTiles
       ),
+      populationStatus,
       photoMode: this.photoMode,
       mapOpen: this.mapOpen,
       telemetryOpen: this.telemetryOpen,
@@ -2092,6 +2366,8 @@ export class H12Engine {
     this.unsubscribeOccupancy = null;
     this.unsubscribeFocusLoss?.();
     this.unsubscribeFocusLoss = null;
+    this.unsubscribeDeviceLoss?.();
+    this.unsubscribeDeviceLoss = null;
     if (typeof window !== "undefined") {
       delete (window as unknown as { __H12_DIAGNOSTICS__?: EngineDebugInspector })
         .__H12_DIAGNOSTICS__;

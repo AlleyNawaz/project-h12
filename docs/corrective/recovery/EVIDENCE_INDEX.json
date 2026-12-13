@@ -1,0 +1,309 @@
+{
+  "schemaVersion": "1.0.0",
+  "recordedAtIso": "2026-12-13T15:59:00Z",
+  "auditedReview1Sha": "81d7f41526329a047499cf89c0d31b6c2e732960",
+  "auditedRecheck1Sha": "b5203544fc9b1e8fcae8885c25da7282727442aa",
+  "auditedRecheck2Sha": "9adb6972d838b80f04690b015984726302733974",
+  "verifiedCodeSha": "375b86e5fae372d9205018315f23cc2f1e4c9173",
+  "build_sha_runtime": "375b86e5fae3",
+  "asset_manifest_sha256": "4eedbfb83acff4ca0c51e2d6645c68239c8ea137970d107e5d2f50af310b6d86",
+  "asset_manifest_hash_prefix": "4eedbfb83acff4ca",
+  "environment": {
+    "os": "macOS 27.2.1 (26B131)",
+    "browser": "Brave Browser",
+    "version": "159.1.101.63",
+    "backend": "webgpu",
+    "gpu": "apple metal-3",
+    "cpu": "Apple M1 (arm64)",
+    "ram": "8 GB",
+    "resolution": "1440x900 & 1280x720",
+    "dpr": 1,
+    "preset": "high, medium, low"
+  },
+  "results": [
+    {
+      "case_id": "T001",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "node tests/e2e/verify-normal-startup.mjs"
+      ],
+      "assertions": [
+        "Build & Runtime Identity visible on prelaunch without ?h12qa=1 (buildSha=375b86e5fae3, assetManifestHash=4eedbfb83acff4ca)",
+        "High t=0s (msToReady=2816ms): player rigReady=true (10 bound skinned meshes, 10 visible skinned meshes, 17 total meshes, 49 bones), 28 loaded adults within 60m, 17 in opening camera frustum (inCameraFrustum === visible_in_frustum === 17), 8 distinct activities, 0 failed character GLBs",
+        "High t=5s untouched (17:06 Golden Hour): 28 loaded within 60m, 17 in frustum, 0 console/page/HTTP errors"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-normal-high-t0.png",
+        ".qa-artifacts/recovery/recovery-normal-high-t5.png",
+        ".qa-artifacts/recovery/ordinary-startup-report.json"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T002",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [
+        "playwright_route_intercept_html_as_glb_characters"
+      ],
+      "commands": [
+        "node tests/e2e/verify-normal-startup.mjs",
+        "pnpm vitest run tests/asset-readiness.test.ts tests/character-animation.test.ts tests/npc-visibility.test.ts"
+      ],
+      "assertions": [
+        "Injected HTTP 200 text/html HTML-as-GLB response on /assets/models/characters/** blocked gameplay HUD entry and surfaced HTML FALLBACK recovery UI",
+        "Clicking Retry Launch after removing the route intercept recovered cleanly to 28 loaded nearby adults (17 in frustum) with 0 failures"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-html-fallback-error.png",
+        ".qa-artifacts/recovery/recovery-after-retry.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T003",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "node tests/e2e/verify-normal-startup.mjs",
+        "pnpm vitest run tests/save-migration.test.ts tests/input-focus.test.ts tests/audio-hud-ux.test.ts"
+      ],
+      "assertions": [
+        "Double-click New Exploration launched single engine with activeListenerCount === 10 (<= 12)",
+        "Route leave (/play -> / -> /play) + Continue Saved Session restored cleanly at saved coordinates (restoreDeltaM === 0.0m) with 28 loaded nearby adults",
+        "Legacy v1/v2 pedestrianCount=0 save migration clamped to safe focal floor, preserved verbatim __pre_migration_backup, and hasSaveSlot surfaces corrupt, empty-string, and non-string IndexedDB records for categorized invalid_save recovery"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-normal-continue.png",
+        ".qa-artifacts/recovery/recovery-normal-low-720p-t5.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T004",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "node tests/e2e/verify-normal-startup.mjs"
+      ],
+      "assertions": [
+        "Unobstructed forward walk directly reached Bilal Qureshi (clearing prior bush trap) with interactionPrompt='Press E to speak with Bilal Qureshi (Graduate Commuter)'",
+        "Mandatory assertions passed: Bilal Qureshi branching dialogue opened, mounted h12-scooter (Margalla Touring Motorcycle) with visible helmeted seated rider (saddleErrorM=2.34e-11m), drove 20.74m (> 3m), dismounted cleanly, and saved to autosave"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-bilal-approach.png",
+        ".qa-artifacts/recovery/recovery-bilal-dialogue.png",
+        ".qa-artifacts/recovery/recovery-normal-vehicle-ride.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T005",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "pnpm vitest run tests/asset-readiness.test.ts tests/character-animation.test.ts tests/npc-visibility.test.ts"
+      ],
+      "assertions": [
+        "RiggedCharacter load state machine strictly validates SkinnedMesh + skeleton/bone bindings + finite world bounds and rejects unskinned meshes, HTML-as-GLB, truncated headers, and stalled fetches (with AbortController cleanup on dispose)",
+        "Deduplicated retryFailedCharacters evicts each failed template URL once before retrying"
+      ],
+      "artifacts": [],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T006",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "pnpm vitest run tests/character-animation.test.ts tests/npc-visibility.test.ts"
+      ],
+      "assertions": [
+        "Empty THREE.Group or unskinned Mesh with visible=true cannot pass rigValid or visible-human renderability assertions",
+        "Critical opening Story NPC failure (npc_bilal) blocks focal readiness, hides glowing foot ring, and suppresses ghost interaction prompt"
+      ],
+      "artifacts": [],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T007",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "pnpm vitest run tests/npc-schedules.test.ts tests/population-director.test.ts"
+      ],
+      "assertions": [
+        "CampusScheduleSystem initializes directly at 17.1 Golden Hour (zero frame-1 morning_commute exodus) with entranceFadeAlpha=1 for focal adults"
+      ],
+      "artifacts": [],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T008",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "pnpm vitest run tests/npc-visibility.test.ts"
+      ],
+      "assertions": [
+        "12-stage PopulationPipelineReport preserves strict counter invariants including inCameraFrustum === reasonBreakdown.visible_in_frustum and exact failedUrls reporting"
+      ],
+      "artifacts": [],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T009",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "pnpm vitest run tests/npc-visibility.test.ts tests/population-director.test.ts",
+        "node tests/e2e/verify-normal-startup.mjs"
+      ],
+      "assertions": [
+        "High preset (1440x900) loads 44/44 configured rigs with 28 nearby (<= 60m), 17 in opening frustum, and 8 distinct activities"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-normal-high-t0.png",
+        ".qa-artifacts/recovery/recovery-normal-high-t5.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T010",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "pnpm vitest run tests/population-director.test.ts",
+        "node tests/e2e/verify-normal-startup.mjs"
+      ],
+      "assertions": [
+        "Medium (1440x900): 20 nearby / 14 frustum; Low (1280x720): 12 nearby / 10 frustum; protected conversation actor preserved across High -> Low preset downshift"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/recovery-normal-medium-t5.png",
+        ".qa-artifacts/recovery/recovery-normal-low-720p-t5.png"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T011",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "pnpm vitest run tests/population-director.test.ts tests/npc-schedules.test.ts"
+      ],
+      "assertions": [
+        "Focal Knowledge Commons & Transit Plaza adults maintain >= 4 distinct grounded social activities without arrival driveway overlap"
+      ],
+      "artifacts": [],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T012",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [
+        "node tests/e2e/verify-normal-startup.mjs"
+      ],
+      "assertions": [
+        "Ordinary /play without ?h12qa=1 exposes read-only diagnostics (hasDiagnostics=true) with zero QA mutators (hasQaMutators=false) and renders populated adults on High, Medium, Low 720p, and Continue"
+      ],
+      "artifacts": [
+        ".qa-artifacts/recovery/ordinary-startup-report.json"
+      ],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T013-T016",
+      "source": "AUTHORED",
+      "status": "BLOCKED",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [],
+      "assertions": [],
+      "artifacts": [
+        "docs/corrective/ASSET_GAPS.md",
+        "assets-manifests/recovery-world.json"
+      ],
+      "failure_or_blocker": "Commercial photorealistic adult Pakistani character models, skinned cloth garments, motion-capture clips, and native Urdu cultural reviewer signoff are not available without purchase/commission authorization."
+    },
+    {
+      "case_id": "T020+T037-T044",
+      "source": "AUTHORED",
+      "status": "LOCALLY_VERIFIED",
+      "ordinary_launch": false,
+      "qa_mutations": [
+        "verify-motorcycle-p0.mjs and verify-p1-p2-overhaul.mjs use /play?h12qa=1 regression harness"
+      ],
+      "commands": [
+        "node tests/e2e/verify-motorcycle-p0.mjs",
+        "node tests/e2e/verify-p1-p2-overhaul.mjs",
+        "node tests/e2e/verify-rebuild.mjs"
+      ],
+      "assertions": [
+        "Both touring and commuter motorcycles retain 0.000m saddle/wrist/foot IK, 92.4 km/h driving (70.73m), focus recovery (2 -> 24 km/h), 0 floor guards, 0 console/HTTP/page errors",
+        "All 6 missions, 8 cast, cafeteria economy, rain sheltering (16/17), and 10/10 left-hand traffic with 0 deadlocks passed",
+        "Full Vitest suite passed: 20/20 files, 212/212 tests + 4/4 GIS Python tests"
+      ],
+      "artifacts": [],
+      "failure_or_blocker": null
+    },
+    {
+      "case_id": "T051",
+      "source": "AUTHORED",
+      "status": "NOT_RUN",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [],
+      "assertions": [],
+      "artifacts": [],
+      "failure_or_blocker": "Real-time 30-minute mixed-session wall-clock soak has not been executed (never extrapolated from shorter runs)."
+    },
+    {
+      "case_id": "T052",
+      "source": "AUTHORED",
+      "status": "NOT_RUN",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [],
+      "assertions": [],
+      "artifacts": [],
+      "failure_or_blocker": "Safari, Firefox, and mobile browser compatibility matrix not run in this environment (Brave Metal WebGPU verified)."
+    },
+    {
+      "case_id": "GENERATED_MATRIX_24_FAMILIES",
+      "source": "GENERATED",
+      "status": "NOT_RUN",
+      "ordinary_launch": true,
+      "qa_mutations": [],
+      "commands": [],
+      "assertions": [],
+      "artifacts": [],
+      "failure_or_blocker": "Generated parameterized scenario matrix rows remain NOT_RUN until executed by an automated matrix adapter."
+    }
+  ]
+}

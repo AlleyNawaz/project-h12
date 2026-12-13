@@ -6,6 +6,8 @@ import {
   type CharacterAccessoryKind,
   type CharacterActionState,
   type CharacterModelKey,
+  type RigLoadTelemetry,
+  type RigRenderabilityReport,
 } from "./RiggedCharacter";
 import type { MountedSeatTargets, RiderDiagnosticSnapshot } from "./rider/RiderSeatContract";
 
@@ -138,6 +140,18 @@ export class PlayerAvatar {
 
   public waitForRigReady(): Promise<boolean> {
     return this.character.waitForReady();
+  }
+
+  public getRigLoadTelemetry(): RigLoadTelemetry {
+    return this.character.getLoadTelemetry();
+  }
+
+  public getRenderabilityReport(): RigRenderabilityReport {
+    return this.character.getRenderabilityReport();
+  }
+
+  public retryRigLoad(): Promise<boolean> {
+    return this.character.retryLoad();
   }
 
   public getActiveModelUrl(): string {

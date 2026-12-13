@@ -114,6 +114,9 @@ export interface CampusStudentAgent {
   greetingCooldownSec: number;
   entranceFadeAlpha: number;
   targetAnchorId: string;
+  partnerAgentId?: string | null;
+  gazeCooldownSec?: number;
+  attentionDurationSec?: number;
   readonly peacefulOnly: true;
 }
 
@@ -162,6 +165,19 @@ export interface CampusSpineSummary {
   readonly stuckReplanTotal: number;
 }
 
+export interface CampusFocalSightlineSummary {
+  readonly origin: readonly [number, number];
+  readonly radiusM: number;
+  readonly activeLimit: number;
+  readonly activeWindow: ScheduleWindowId;
+  readonly nearbyCount: number;
+  readonly distinctActivities: number;
+  readonly activityCounts: Readonly<Partial<Record<StudentActivity, number>>>;
+  readonly fadeHiddenCount: number;
+  readonly shelteringCount: number;
+  readonly nearbyAgentIds: readonly string[];
+}
+
 export interface CampusScheduleSystemOptions {
   readonly initialTimeOfDayHours?: number;
   readonly initialRainIntensity?: number;
@@ -181,6 +197,8 @@ export const RAIN_RESUME_THRESHOLD = 0.35;
 export const PLAYER_PERSONAL_SPACING_M = 1.35;
 export const PLAYER_SOFT_AVOID_RADIUS_M = 2.45;
 export const PLAYER_GAZE_RANGE_M = 3.5;
+export const PLAYER_GAZE_ATTENTION_DURATION_SEC = 2.5;
+export const PLAYER_GAZE_COOLDOWN_SEC = 10.0;
 export const DEFAULT_GREETING_COOLDOWN_SEC = 24.0;
 export const STUCK_MIN_ADVANCE_M = 0.25;
 export const STUCK_RECOVERY_THRESHOLD_SEC = 10.0;
@@ -300,6 +318,30 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
     radiusM: 4.5,
     isCovered: true,
   },
+  {
+    id: "anchor_arrival_promenade",
+    kind: "society_plaza",
+    label: "Arrival Promenade & Noticeboard Walk",
+    position: [218, 294],
+    radiusM: 6.0,
+    isCovered: false,
+  },
+  {
+    id: "anchor_transit_plaza_chat",
+    kind: "society_plaza",
+    label: "Transit Plaza Social Courtyard",
+    position: [229, 300],
+    radiusM: 5.0,
+    isCovered: false,
+  },
+  {
+    id: "anchor_rain_shelter_commons",
+    kind: "rain_shelter",
+    label: "Knowledge Commons Porch Overhang",
+    position: [214, 304],
+    radiusM: 4.5,
+    isCovered: true,
+  },
 ];
 
 const ANCHOR_BY_ID: ReadonlyMap<string, CampusActivityAnchor> = new Map(
@@ -307,9 +349,24 @@ const ANCHOR_BY_ID: ReadonlyMap<string, CampusActivityAnchor> = new Map(
 );
 
 const RAIN_SHELTER_ANCHORS: readonly CampusActivityAnchor[] =
-  CAMPUS_ACTIVITY_ANCHORS.filter(
-    (anchor) => anchor.kind === "rain_shelter" || anchor.kind === "cafeteria_courtyard"
-  );
+  CAMPUS_ACTIVITY_ANCHORS.filter((anchor) => anchor.kind === "rain_shelter");
+
+const MAX_STUDENTS_PER_RAIN_SHELTER = 8;
+
+const RAIN_SHELTER_SLOT_OFFSETS: readonly (readonly [number, number])[] = [
+  [-1.8, -1.2],
+  [0.0, -1.4],
+  [1.8, -1.2],
+  [-2.4, 0.4],
+  [-0.8, 0.2],
+  [0.8, 0.2],
+  [2.4, 0.4],
+  [-1.8, 1.8],
+  [0.0, 1.8],
+  [1.8, 1.8],
+  [-3.2, -0.6],
+  [3.2, -0.6],
+];
 
 /**
  * Verified exterior spine waypoints used for smooth walkway routing and stuck recovery
@@ -388,6 +445,7 @@ interface ScheduledAssignment {
   readonly routeLoop?: readonly (readonly [number, number])[];
   readonly wantsSeat?: boolean;
   readonly queueIndex?: number;
+  readonly partnerIndex?: number;
 }
 
 interface InternalStudentState {
@@ -557,40 +615,111 @@ function ringOffset(index: number, radiusM: number): [number, number] {
   return [Math.cos(angle) * radiusM, Math.sin(angle) * radiusM];
 }
 
+function buildFocalArrivalPlazaAssignment(studentIndex: number): ScheduledAssignment {
+  // Indices 0..7 always anchor the Arrival Plaza & opening NNW camera sightline
+  // across every schedule window so Low (8), Medium (16), and High (24) presets
+  // immediately display grounded, unobstructed social life (BOOT-08, POP-01..04).
+  if (studentIndex === 0) {
+    return {
+      activity: "conversing",
+      anchorId: "anchor_arrival_promenade",
+      spotOffset: [-1.5, 6.5], // [216.5, 300.5] clear of sedan [216, 304] & Bilal [221.5, 297]
+      partnerIndex: 1,
+    };
+  }
+  if (studentIndex === 1) {
+    return {
+      activity: "conversing",
+      anchorId: "anchor_arrival_promenade",
+      spotOffset: [0.2, 5.6], // [218.2, 299.6] facing stu_01 cleanly (1.92m spacing)
+      partnerIndex: 0,
+    };
+  }
+  if (studentIndex === 2) {
+    return {
+      activity: "commuting",
+      anchorId: "anchor_arrival_promenade",
+      spotOffset: [-5.0, 14.0],
+      routeLoop: [
+        [213, 308],
+        [215, 292],
+        [229, 288],
+        [234, 305],
+        [228, 309],
+      ],
+    };
+  }
+  if (studentIndex === 3) {
+    return {
+      activity: "commuting",
+      anchorId: "anchor_transit_plaza_chat",
+      spotOffset: [0.0, -12.0],
+      routeLoop: [
+        [229, 288],
+        [234, 305],
+        [228, 309],
+        [213, 308],
+        [215, 292],
+      ],
+    };
+  }
+  if (studentIndex === 4) {
+    return {
+      activity: "society_noticeboard",
+      anchorId: "anchor_arrival_promenade",
+      spotOffset: [-4.8, 4.8], // [213.2, 298.8] unobstructed west plaza noticeboard edge
+    };
+  }
+  if (studentIndex === 5) {
+    return {
+      activity: "society_noticeboard",
+      anchorId: "anchor_transit_plaza_chat",
+      spotOffset: [2.4, 0.6], // [231.4, 300.6] unobstructed east plaza showcase edge
+    };
+  }
+  if (studentIndex === 6) {
+    return {
+      activity: "class_change",
+      anchorId: "anchor_academic_kc",
+      spotOffset: [6.0, -14.0],
+      routeLoop: [
+        [220.0, 292.0],
+        [220.8, 257.0],
+        [217.6, 257.0],
+        [217.2, 292.0],
+      ],
+    };
+  }
+  return {
+    activity: "class_change",
+    anchorId: "anchor_academic_ch",
+    spotOffset: [-4.4, 1.0],
+    routeLoop: [
+      [217.6, 257.0],
+      [217.2, 292.0],
+      [220.0, 292.0],
+      [220.8, 257.0],
+    ],
+  };
+}
+
 function buildWindowAssignment(
   studentIndex: number,
   windowId: ScheduleWindowId
 ): ScheduledAssignment {
+  if (studentIndex < 8) {
+    return buildFocalArrivalPlazaAssignment(studentIndex);
+  }
+
   switch (windowId) {
     case "morning_commute": {
-      if (studentIndex < 6) {
-        const laneX = 216 + (studentIndex % 3) * 2.4;
-        const startZ = 266 + studentIndex * 6.5;
-        return {
-          activity: "class_change",
-          anchorId: studentIndex % 2 === 0 ? "anchor_academic_kc" : "anchor_academic_ch",
-          spotOffset: [laneX - 214, startZ - 306],
-          routeLoop: [
-            [laneX, 304],
-            [laneX + 1.5, 282],
-            [221 + (studentIndex % 2) * 1.8, 257],
-            [laneX - 0.8, 284],
-          ],
-        };
-      }
+      // Indices 8..15 (Medium preset): Canteen, Library Steps, Scholar Ave corridor
       if (studentIndex < 10) {
-        const offsetIdx = studentIndex - 6;
-        const startZ = 248 - offsetIdx * 18;
         return {
-          activity: "commuting",
-          anchorId: "anchor_transit_stop",
-          spotOffset: [2.2 + (offsetIdx % 2) * 2.0, startZ - 184],
-          routeLoop: [
-            [213 + offsetIdx * 1.1, 186],
-            [216 + offsetIdx * 0.9, 224],
-            [218 + offsetIdx * 0.8, 260],
-            [217 + offsetIdx * 0.8, 298],
-          ],
+          activity: "cafeteria_seated",
+          anchorId: "anchor_cafeteria_courtyard",
+          spotOffset: [0, 0],
+          wantsSeat: true,
         };
       }
       if (studentIndex < 13) {
@@ -601,36 +730,63 @@ function buildWindowAssignment(
           spotOffset: [-1.4 + studyIdx * 1.7, -0.6 + (studyIdx % 2) * 1.4],
         };
       }
-      if (studentIndex < 15) {
-        return {
-          activity: "cafeteria_seated",
-          anchorId: "anchor_cafeteria_courtyard",
-          spotOffset: [0, 0],
-          wantsSeat: true,
-        };
-      }
-      if (studentIndex < 17) {
+      if (studentIndex === 13) {
         return {
           activity: "cafeteria_queue",
           anchorId: "anchor_cafeteria_courtyard",
           spotOffset: [0, 0],
-          queueIndex: studentIndex - 15,
+          queueIndex: 0,
         };
       }
-      if (studentIndex < 20) {
-        const noticeIdx = studentIndex - 17;
+      if (studentIndex < 16) {
+        const aveIdx = studentIndex - 14;
+        return {
+          activity: "class_change",
+          anchorId: "anchor_academic_ch",
+          spotOffset: [-2.0 + aveIdx * 3.0, -4.0 - aveIdx * 10.0],
+          routeLoop: [
+            [218.5 + aveIdx * 2.2, 256],
+            [217.0 + aveIdx * 1.8, 224],
+            [215.5 + aveIdx * 1.8, 252],
+          ],
+        };
+      }
+      // Indices 16..23 (High preset): Extra Canteen/Plaza, Transit Stop, Sports Lawn
+      if (studentIndex === 16) {
+        return {
+          activity: "cafeteria_queue",
+          anchorId: "anchor_cafeteria_courtyard",
+          spotOffset: [0, 0],
+          queueIndex: 1,
+        };
+      }
+      if (studentIndex === 17) {
         return {
           activity: "society_noticeboard",
           anchorId: "anchor_society_plaza",
-          spotOffset: [-1.6 + noticeIdx * 1.8, -1.2 + (noticeIdx % 2) * 1.8],
+          spotOffset: [-1.2, -0.8],
+        };
+      }
+      if (studentIndex < 20) {
+        const pairIdx = studentIndex - 18;
+        return {
+          activity: "conversing",
+          anchorId: "anchor_transit_plaza_chat",
+          spotOffset: [-0.6 + pairIdx * 1.7, 2.2 - pairIdx * 0.4],
+          partnerIndex: pairIdx === 0 ? 19 : 18,
         };
       }
       if (studentIndex < 22) {
-        const pairIdx = studentIndex - 20;
+        const commIdx = studentIndex - 20;
         return {
-          activity: "conversing",
-          anchorId: "anchor_society_plaza",
-          spotOffset: [7.5 + pairIdx * 1.9, -4.5 + pairIdx * 0.7],
+          activity: "commuting",
+          anchorId: "anchor_transit_stop",
+          spotOffset: [1.5 + commIdx * 2.0, 6 + commIdx * 14],
+          routeLoop: [
+            [213 + commIdx * 1.4, 186],
+            [216 + commIdx * 1.2, 224],
+            [218 + commIdx * 1.0, 258],
+          ],
         };
       }
       const sportIdx = studentIndex - 22;
@@ -648,9 +804,11 @@ function buildWindowAssignment(
     }
 
     case "morning_lectures": {
-      if (studentIndex < 10) {
-        const isCivic = studentIndex >= 5;
-        const localIdx = studentIndex % 5;
+      // Indices 8..16 (9 students): Entrance threshold lecture_dwell (VIS-05 alpha >= 0.45)
+      if (studentIndex < 17) {
+        const dwellIdx = studentIndex - 8;
+        const isCivic = dwellIdx >= 5;
+        const localIdx = dwellIdx % 5;
         const offset = ringOffset(localIdx, 2.0 + (localIdx % 2) * 0.8);
         return {
           activity: "lecture_dwell",
@@ -658,20 +816,12 @@ function buildWindowAssignment(
           spotOffset: [Math.abs(offset[0]) + 0.6, offset[1]],
         };
       }
-      if (studentIndex < 16) {
-        const studyIdx = studentIndex - 10;
+      if (studentIndex < 20) {
+        const studyIdx = studentIndex - 17;
         return {
           activity: "library_study",
           anchorId: "anchor_library_frontage",
-          spotOffset: [-2.2 + (studyIdx % 3) * 1.9, -1.2 + Math.floor(studyIdx / 3) * 1.9],
-        };
-      }
-      if (studentIndex < 20) {
-        const noticeIdx = studentIndex - 16;
-        return {
-          activity: "society_noticeboard",
-          anchorId: "anchor_society_plaza",
-          spotOffset: [-2.0 + noticeIdx * 1.6, -1.0 + (noticeIdx % 2) * 1.8],
+          spotOffset: [-1.8 + studyIdx * 1.9, -0.8 + (studyIdx % 2) * 1.6],
         };
       }
       if (studentIndex < 22) {
@@ -690,13 +840,14 @@ function buildWindowAssignment(
         routeLoop: [
           [213 + lateIdx * 1.5, 186],
           [217 + lateIdx * 1.2, 238],
-          [215 + lateIdx * 1.2, 304],
+          [215 + lateIdx * 1.2, 294],
         ],
       };
     }
 
     case "lunch_rush": {
-      if (studentIndex < 6) {
+      // Indices 8..13 (6 students): Exclusive cafeteria seating (all 6 seats occupied)
+      if (studentIndex < 14) {
         return {
           activity: "cafeteria_seated",
           anchorId: "anchor_cafeteria_courtyard",
@@ -704,33 +855,21 @@ function buildWindowAssignment(
           wantsSeat: true,
         };
       }
-      if (studentIndex < 14) {
+      if (studentIndex < 19) {
         return {
           activity: "cafeteria_queue",
           anchorId: "anchor_cafeteria_courtyard",
           spotOffset: [0, 0],
-          queueIndex: studentIndex - 6,
-        };
-      }
-      if (studentIndex < 18) {
-        const chatIdx = studentIndex - 14;
-        return {
-          activity: "conversing",
-          anchorId: "anchor_society_plaza",
-          spotOffset: [-2.5 + chatIdx * 2.0, 2.5 + (chatIdx % 2) * 1.8],
+          queueIndex: studentIndex - 14,
         };
       }
       if (studentIndex < 21) {
-        const walkIdx = studentIndex - 18;
+        const pairIdx = studentIndex - 19;
         return {
-          activity: "class_change",
-          anchorId: "anchor_academic_kc",
-          spotOffset: [4.0 + walkIdx * 2.0, -14.0 - walkIdx * 8.0],
-          routeLoop: [
-            [217 + walkIdx * 1.5, 305],
-            [221 + walkIdx * 1.2, 258],
-            [215 + walkIdx * 1.5, 312],
-          ],
+          activity: "conversing",
+          anchorId: "anchor_society_plaza",
+          spotOffset: [-1.0 + pairIdx * 1.8, 1.5 - pairIdx * 0.5],
+          partnerIndex: pairIdx === 0 ? 20 : 19,
         };
       }
       if (studentIndex < 23) {
@@ -754,79 +893,7 @@ function buildWindowAssignment(
     }
 
     case "afternoon_campus": {
-      if (studentIndex < 6) {
-        const walkIdx = studentIndex;
-        return {
-          activity: "class_change",
-          anchorId: walkIdx % 2 === 0 ? "anchor_academic_ch" : "anchor_academic_kc",
-          spotOffset: [2.0 + (walkIdx % 3) * 2.1, -6.0 + walkIdx * 4.5],
-          routeLoop: [
-            [222 - (walkIdx % 2) * 2.0, 256],
-            [218 + (walkIdx % 3) * 1.5, 286],
-            [215 + (walkIdx % 2) * 2.0, 306],
-          ],
-        };
-      }
-      if (studentIndex < 11) {
-        const prepIdx = studentIndex - 6;
-        return {
-          activity: "society_noticeboard",
-          anchorId: "anchor_society_plaza",
-          spotOffset: [-2.4 + (prepIdx % 3) * 2.2, -1.6 + Math.floor(prepIdx / 3) * 2.0],
-        };
-      }
-      if (studentIndex < 17) {
-        const sportIdx = studentIndex - 11;
-        const offset = ringOffset(sportIdx, 3.6);
-        return {
-          activity: "sports_pickup",
-          anchorId: "anchor_sports_lawn",
-          spotOffset: offset,
-          routeLoop: [
-            [234 + offset[0], -4 + offset[1]],
-            [234 - offset[1] * 0.7, -4 + offset[0] * 0.7],
-            [234 - offset[0] * 0.8, -4 - offset[1] * 0.8],
-          ],
-        };
-      }
-      if (studentIndex < 20) {
-        const studyIdx = studentIndex - 17;
-        return {
-          activity: "library_study",
-          anchorId: "anchor_library_frontage",
-          spotOffset: [-1.5 + studyIdx * 1.8, -0.5 + (studyIdx % 2) * 1.5],
-        };
-      }
-      if (studentIndex < 22) {
-        return {
-          activity: "cafeteria_seated",
-          anchorId: "anchor_cafeteria_courtyard",
-          spotOffset: [0, 0],
-          wantsSeat: true,
-        };
-      }
-      return {
-        activity: "cafeteria_queue",
-        anchorId: "anchor_cafeteria_courtyard",
-        spotOffset: [0, 0],
-        queueIndex: studentIndex - 22,
-      };
-    }
-
-    case "golden_hour_promenade": {
-      if (studentIndex < 6) {
-        const promIdx = studentIndex;
-        return {
-          activity: "conversing",
-          anchorId: "anchor_society_plaza",
-          spotOffset: [4.5 + (promIdx % 3) * 2.3, -8.0 + Math.floor(promIdx / 3) * 6.0],
-          routeLoop: [
-            [222 + (promIdx % 2) * 2.5, 314],
-            [228 + (promIdx % 2) * 1.8, 298],
-            [220 + (promIdx % 2) * 2.0, 294],
-          ],
-        };
-      }
+      // Indices 8..15 (Medium preset): Canteen seating/queue, Library Steps, Scholar Ave corridor
       if (studentIndex < 10) {
         return {
           activity: "cafeteria_seated",
@@ -843,63 +910,30 @@ function buildWindowAssignment(
           queueIndex: studentIndex - 10,
         };
       }
-      if (studentIndex < 17) {
-        const showIdx = studentIndex - 12;
-        return {
-          activity: "society_noticeboard",
-          anchorId: "anchor_society_plaza",
-          spotOffset: [-2.2 + (showIdx % 3) * 2.1, -1.5 + Math.floor(showIdx / 3) * 2.0],
-        };
-      }
-      if (studentIndex < 20) {
-        const sportIdx = studentIndex - 17;
-        return {
-          activity: "sports_pickup",
-          anchorId: "anchor_sports_lawn",
-          spotOffset: [-2.8 + sportIdx * 2.8, -1.2 + (sportIdx % 2) * 2.4],
-          routeLoop: [
-            [231 + sportIdx * 2, -6],
-            [236 + sportIdx, -1],
-            [233, 2],
-          ],
-        };
-      }
-      const commIdx = studentIndex - 20;
-      return {
-        activity: "commuting",
-        anchorId: "anchor_transit_stop",
-        spotOffset: [-1.5 + commIdx * 1.7, 10 + commIdx * 12],
-        routeLoop: [
-          [217 + commIdx * 1.2, 296],
-          [216 + commIdx * 1.0, 240],
-          [212 + commIdx * 0.9, 185],
-        ],
-      };
-    }
-
-    case "quiet_evening": {
-      if (studentIndex < 10) {
-        const commIdx = studentIndex;
-        return {
-          activity: "commuting",
-          anchorId: "anchor_transit_stop",
-          spotOffset: [-2.0 + (commIdx % 4) * 1.8, 4.0 + Math.floor(commIdx / 4) * 22.0],
-          routeLoop: [
-            [214 + (commIdx % 3) * 1.6, 304],
-            [216 + (commIdx % 3) * 1.4, 244],
-            [212 + (commIdx % 3) * 1.2, 184],
-          ],
-        };
-      }
-      if (studentIndex < 18) {
-        const studyIdx = studentIndex - 10;
+      if (studentIndex < 14) {
+        const studyIdx = studentIndex - 12;
         return {
           activity: "library_study",
           anchorId: "anchor_library_frontage",
-          spotOffset: [-2.8 + (studyIdx % 4) * 1.9, -1.5 + Math.floor(studyIdx / 4) * 2.0],
+          spotOffset: [-1.4 + studyIdx * 2.1, -0.5 + studyIdx * 1.4],
         };
       }
-      if (studentIndex < 21) {
+      if (studentIndex < 16) {
+        const aveIdx = studentIndex - 14;
+        return {
+          activity: "class_change",
+          anchorId: "anchor_academic_ch",
+          spotOffset: [-2.2 + aveIdx * 3.2, -3.0 - aveIdx * 8.0],
+          routeLoop: [
+            [218.5 + aveIdx * 2.0, 258],
+            [216.5 + aveIdx * 1.8, 224],
+            [215.0 + aveIdx * 1.6, 212],
+            [219.0 + aveIdx * 1.6, 250],
+          ],
+        };
+      }
+      // Indices 16..23 (High preset): Canteen, Transit Plaza chat pair, Transit Stop, Sports Lawn (4)
+      if (studentIndex === 16) {
         return {
           activity: "cafeteria_seated",
           anchorId: "anchor_cafeteria_courtyard",
@@ -907,11 +941,167 @@ function buildWindowAssignment(
           wantsSeat: true,
         };
       }
-      const pairIdx = studentIndex - 21;
+      if (studentIndex < 19) {
+        const pairIdx = studentIndex - 17;
+        return {
+          activity: "conversing",
+          anchorId: "anchor_transit_plaza_chat",
+          spotOffset: [-0.5 + pairIdx * 1.7, 2.4 - pairIdx * 0.5],
+          partnerIndex: pairIdx === 0 ? 18 : 17,
+        };
+      }
+      if (studentIndex === 19) {
+        return {
+          activity: "commuting",
+          anchorId: "anchor_transit_stop",
+          spotOffset: [1.5, 10.0],
+          routeLoop: [
+            [213.5, 185],
+            [216.0, 218],
+            [217.5, 246],
+            [214.0, 214],
+          ],
+        };
+      }
+      const sportIdx = studentIndex - 20;
+      const offset = ringOffset(sportIdx, 3.6);
       return {
-        activity: "conversing",
-        anchorId: "anchor_society_plaza",
-        spotOffset: [2.0 + pairIdx * 2.0, 4.0 + (pairIdx % 2) * 1.6],
+        activity: "sports_pickup",
+        anchorId: "anchor_sports_lawn",
+        spotOffset: offset,
+        routeLoop: [
+          [234 + offset[0], -4 + offset[1]],
+          [234 - offset[1] * 0.7, -4 + offset[0] * 0.7],
+          [234 - offset[0] * 0.8, -4 - offset[1] * 0.8],
+        ],
+      };
+    }
+
+    case "golden_hour_promenade": {
+      // Indices 8..15 (Medium preset): Canteen chai seats/queue & Society Plaza chat pair
+      if (studentIndex < 12) {
+        return {
+          activity: "cafeteria_seated",
+          anchorId: "anchor_cafeteria_courtyard",
+          spotOffset: [0, 0],
+          wantsSeat: true,
+        };
+      }
+      if (studentIndex < 14) {
+        return {
+          activity: "cafeteria_queue",
+          anchorId: "anchor_cafeteria_courtyard",
+          spotOffset: [0, 0],
+          queueIndex: studentIndex - 12,
+        };
+      }
+      if (studentIndex < 16) {
+        const pairIdx = studentIndex - 14;
+        return {
+          activity: "conversing",
+          anchorId: "anchor_society_plaza",
+          spotOffset: [-1.2 + pairIdx * 1.8, 0.6 - pairIdx * 0.5],
+          partnerIndex: pairIdx === 0 ? 15 : 14,
+        };
+      }
+      // Indices 16..23 (High preset): Library steps, Scholar Ave commuters, Transit chat, Sports Lawn
+      if (studentIndex < 18) {
+        const studyIdx = studentIndex - 16;
+        return {
+          activity: "library_study",
+          anchorId: "anchor_library_frontage",
+          spotOffset: [-1.4 + studyIdx * 2.2, -0.4 + studyIdx * 1.4],
+        };
+      }
+      if (studentIndex < 20) {
+        const commIdx = studentIndex - 18;
+        return {
+          activity: "commuting",
+          anchorId: "anchor_transit_stop",
+          spotOffset: [-1.0 + commIdx * 2.0, 12 + commIdx * 14],
+          routeLoop: [
+            [217 + commIdx * 1.4, 260],
+            [216 + commIdx * 1.2, 224],
+            [212 + commIdx * 1.0, 185],
+          ],
+        };
+      }
+      if (studentIndex < 22) {
+        const pairIdx = studentIndex - 20;
+        return {
+          activity: "conversing",
+          anchorId: "anchor_transit_plaza_chat",
+          spotOffset: [-0.5 + pairIdx * 1.7, 2.4 - pairIdx * 0.5],
+          partnerIndex: pairIdx === 0 ? 21 : 20,
+        };
+      }
+      const sportIdx = studentIndex - 22;
+      return {
+        activity: "sports_pickup",
+        anchorId: "anchor_sports_lawn",
+        spotOffset: [-2.8 + sportIdx * 3.6, -1.2 + (sportIdx % 2) * 2.4],
+        routeLoop: [
+          [231 + sportIdx * 2, -6],
+          [236 + sportIdx, -1],
+          [233, 2],
+        ],
+      };
+    }
+
+    case "quiet_evening": {
+      // Indices 8..15 (Medium preset): Lit Canteen chai seats/queue & Lit Library Study Steps
+      if (studentIndex < 11) {
+        return {
+          activity: "cafeteria_seated",
+          anchorId: "anchor_cafeteria_courtyard",
+          spotOffset: [0, 0],
+          wantsSeat: true,
+        };
+      }
+      if (studentIndex < 15) {
+        const studyIdx = studentIndex - 11;
+        return {
+          activity: "library_study",
+          anchorId: "anchor_library_frontage",
+          spotOffset: [-2.4 + (studyIdx % 2) * 2.2, -1.2 + Math.floor(studyIdx / 2) * 2.0],
+        };
+      }
+      if (studentIndex === 15) {
+        return {
+          activity: "cafeteria_queue",
+          anchorId: "anchor_cafeteria_courtyard",
+          spotOffset: [0, 0],
+          queueIndex: 0,
+        };
+      }
+      // Indices 16..23 (High preset): Lit Transit Plaza chat pair, Library Study, Scholar Ave commuters
+      if (studentIndex < 18) {
+        const pairIdx = studentIndex - 16;
+        return {
+          activity: "conversing",
+          anchorId: "anchor_transit_plaza_chat",
+          spotOffset: [-0.5 + pairIdx * 1.7, 2.4 - pairIdx * 0.5],
+          partnerIndex: pairIdx === 0 ? 17 : 16,
+        };
+      }
+      if (studentIndex < 21) {
+        const studyIdx = studentIndex - 18;
+        return {
+          activity: "library_study",
+          anchorId: "anchor_library_frontage",
+          spotOffset: [1.6 + (studyIdx % 2) * 1.9, -1.0 + Math.floor(studyIdx / 2) * 1.8],
+        };
+      }
+      const commIdx = studentIndex - 21;
+      return {
+        activity: "commuting",
+        anchorId: "anchor_transit_stop",
+        spotOffset: [-1.4 + commIdx * 1.9, 6.0 + commIdx * 18.0],
+        routeLoop: [
+          [214 + commIdx * 1.6, 268],
+          [216 + commIdx * 1.4, 224],
+          [212 + commIdx * 1.2, 184],
+        ],
       };
     }
   }
@@ -945,12 +1135,17 @@ export class CampusScheduleSystem {
       let destination: [number, number];
       let waypoints: Array<[number, number]> = [];
       let seatReservationId: string | null = null;
+      let reservedSeatFacingYaw: number | null = null;
+      let mealDurationSec = 38 + (i % 6) * 8;
       let activity = assignment.activity;
 
       if (assignment.wantsSeat) {
         const reservedSeat = this.tryReserveSeatInternal(template.id);
         if (reservedSeat) {
           seatReservationId = reservedSeat.seatId;
+          reservedSeatFacingYaw = reservedSeat.facingYawRad;
+          const seatIdx = CAFETERIA_SEAT_SPOTS.findIndex((s) => s.seatId === reservedSeat.seatId);
+          mealDurationSec = 36 + Math.max(0, seatIdx) * 6;
           startPos = [reservedSeat.position[0], reservedSeat.position[1]];
           destination = [reservedSeat.position[0], reservedSeat.position[1]];
         } else {
@@ -998,9 +1193,16 @@ export class CampusScheduleSystem {
       }
 
       const initYaw =
-        waypoints.length > 0
-          ? Math.atan2(waypoints[0]![0] - startPos[0], waypoints[0]![1] - startPos[1])
-          : ((i * 0.75) % (Math.PI * 2)) - Math.PI;
+        reservedSeatFacingYaw !== null
+          ? reservedSeatFacingYaw
+          : waypoints.length > 0
+            ? Math.atan2(waypoints[0]![0] - startPos[0], waypoints[0]![1] - startPos[1])
+            : ((i * 0.75) % (Math.PI * 2)) - Math.PI;
+
+      const partnerAgentId =
+        assignment.partnerIndex !== undefined
+          ? (STUDENT_ROSTER[assignment.partnerIndex]?.id ?? null)
+          : null;
 
       const lodTier = classifyStudentLodTier(
         dist2D(startPos[0], startPos[1], initialPlayerPos[0], initialPlayerPos[1])
@@ -1029,6 +1231,9 @@ export class CampusScheduleSystem {
         greetingCooldownSec: template.greetingCooldownSec,
         entranceFadeAlpha: activity === "lecture_dwell" ? 0.65 : 1.0,
         targetAnchorId: anchor.id,
+        partnerAgentId,
+        gazeCooldownSec: 0,
+        attentionDurationSec: 0,
         peacefulOnly: true,
       };
 
@@ -1046,7 +1251,7 @@ export class CampusScheduleSystem {
         routeCursor: routeLoop.length > 1 ? 1 : 0,
         progressAnchorPos: [startPos[0], startPos[1]],
         dwellTimerSec: 0,
-        mealDurationSec: 38 + (i % 6) * 8,
+        mealDurationSec,
         shelteredUnderCover: anchor.isCovered && activity === "cafeteria_seated",
         replanCooldownSec: 0,
         yieldingTimerSec: 0,
@@ -1055,10 +1260,11 @@ export class CampusScheduleSystem {
       this.states.push(state);
     }
 
+    // Orient initial conversation pairs cleanly toward each other (AI-05)
+    this.orientConversationPairsImmediately();
+
     if (this.raining) {
-      for (const state of this.states) {
-        this.transitionAgentToRainShelter(state);
-      }
+      this.transitionAllAgentsToRainShelters();
     }
   }
 
@@ -1172,6 +1378,7 @@ export class CampusScheduleSystem {
     }
     state.baseActivity = activity;
     state.agent.activity = activity;
+    state.agent.partnerAgentId = null;
     state.routeLoop = [];
     state.agent.destination = [destination[0], destination[1]];
     state.agent.waypoints = [[destination[0], destination[1]]];
@@ -1221,9 +1428,7 @@ export class CampusScheduleSystem {
     }
 
     if (!wasRaining && this.raining) {
-      for (const state of this.states) {
-        this.transitionAgentToRainShelter(state);
-      }
+      this.transitionAllAgentsToRainShelters();
     } else if (wasRaining && !this.raining) {
       for (const state of this.states) {
         state.shelteredUnderCover = false;
@@ -1264,6 +1469,7 @@ export class CampusScheduleSystem {
 
       if (agent.lodTier === "offscreen") {
         this.stepOffscreenAgent(state, safeDt, input.playerPos);
+        agent.entranceFadeAlpha = agent.activity === "lecture_dwell" ? 0.65 : 1.0;
         continue;
       }
 
@@ -1278,7 +1484,38 @@ export class CampusScheduleSystem {
         stuckEvents.push(stuckEvent);
       }
 
-      // Polite gaze & greeting cooldown for near agents
+      // Compute natural non-player goal facing (conversation partner or cafeteria seat)
+      let hasActivePartner = false;
+      let naturalGazeYaw = agent.yawRad;
+
+      if (agent.activity === "conversing" && agent.speedMs < 0.15 && agent.partnerAgentId) {
+        const partner = this.getAgentById(agent.partnerAgentId);
+        if (
+          partner &&
+          partner.activity === "conversing" &&
+          dist2D(agent.position[0], agent.position[1], partner.position[0], partner.position[1]) <= 6.0
+        ) {
+          const partnerYaw = Math.atan2(
+            partner.position[0] - agent.position[0],
+            partner.position[1] - agent.position[1]
+          );
+          agent.yawRad = lerpAngleRad(agent.yawRad, partnerYaw, Math.min(1, safeDt * 6.0));
+          naturalGazeYaw = partnerYaw;
+          hasActivePartner = true;
+        }
+      } else if (agent.activity === "cafeteria_seated" && agent.seatReservationId && agent.speedMs < 0.15) {
+        const seat = CAFETERIA_SEAT_SPOTS.find((s) => s.seatId === agent.seatReservationId);
+        if (seat) {
+          agent.yawRad = lerpAngleRad(agent.yawRad, seat.facingYawRad, Math.min(1, safeDt * 6.0));
+          naturalGazeYaw = seat.facingYawRad;
+        }
+      }
+
+      // Polite gaze acknowledgment with per-agent attention duration & cooldown (AI-06)
+      if ((agent.gazeCooldownSec ?? 0) > 0) {
+        agent.gazeCooldownSec = Math.max(0, (agent.gazeCooldownSec ?? 0) - safeDt);
+      }
+
       if (agent.lodTier === "near") {
         const updatedPlayerDist = dist2D(
           agent.position[0],
@@ -1287,13 +1524,33 @@ export class CampusScheduleSystem {
           input.playerPos[1]
         );
         if (updatedPlayerDist <= PLAYER_GAZE_RANGE_M) {
-          const gazeTarget = Math.atan2(
-            input.playerPos[0] - agent.position[0],
-            input.playerPos[1] - agent.position[1]
-          );
-          agent.gazeYawRad = lerpAngleRad(agent.gazeYawRad, gazeTarget, Math.min(1, safeDt * 7.0));
-          if (agent.speedMs < 0.15) {
-            agent.yawRad = lerpAngleRad(agent.yawRad, gazeTarget, Math.min(1, safeDt * 4.0));
+          let attentionRemaining = agent.attentionDurationSec ?? 0;
+          if (attentionRemaining > 0) {
+            attentionRemaining = Math.max(0, attentionRemaining - safeDt);
+            agent.attentionDurationSec = attentionRemaining;
+            if (attentionRemaining === 0) {
+              agent.gazeCooldownSec = PLAYER_GAZE_COOLDOWN_SEC;
+            }
+          } else if ((agent.gazeCooldownSec ?? 0) <= 0) {
+            attentionRemaining = Math.max(0, PLAYER_GAZE_ATTENTION_DURATION_SEC - safeDt);
+            agent.attentionDurationSec = attentionRemaining;
+          }
+
+          if (attentionRemaining > 0) {
+            const gazeTarget = Math.atan2(
+              input.playerPos[0] - agent.position[0],
+              input.playerPos[1] - agent.position[1]
+            );
+            agent.gazeYawRad = lerpAngleRad(agent.gazeYawRad, gazeTarget, Math.min(1, safeDt * 7.0));
+            if (agent.speedMs < 0.15 && !hasActivePartner && !agent.seatReservationId) {
+              agent.yawRad = lerpAngleRad(agent.yawRad, gazeTarget, Math.min(1, safeDt * 4.0));
+            }
+          } else {
+            agent.gazeYawRad = lerpAngleRad(
+              agent.gazeYawRad,
+              naturalGazeYaw,
+              Math.min(1, safeDt * 4.5)
+            );
           }
 
           if (this.simTimeSec - agent.lastGreetingAtSimSec >= agent.greetingCooldownSec) {
@@ -1309,16 +1566,28 @@ export class CampusScheduleSystem {
             input.onGreeting?.(greetingEvent);
           }
         } else {
-          agent.gazeYawRad = lerpAngleRad(agent.gazeYawRad, agent.yawRad, Math.min(1, safeDt * 4.5));
+          if ((agent.attentionDurationSec ?? 0) > 0) {
+            agent.attentionDurationSec = 0;
+            agent.gazeCooldownSec = Math.max(
+              agent.gazeCooldownSec ?? 0,
+              PLAYER_GAZE_COOLDOWN_SEC * 0.5
+            );
+          }
+          agent.gazeYawRad = lerpAngleRad(
+            agent.gazeYawRad,
+            naturalGazeYaw,
+            Math.min(1, safeDt * 4.5)
+          );
         }
       } else {
-        agent.gazeYawRad = agent.yawRad;
+        agent.attentionDurationSec = 0;
+        agent.gazeYawRad = naturalGazeYaw;
       }
 
-      // Entrance threshold dwell fade without entering walls (NP-07)
+      // Entrance threshold dwell fade without entering walls or vanishing permanently (NP-07, VIS-05)
       if (agent.activity === "lecture_dwell") {
-        const pulse = 0.55 + 0.25 * Math.sin(this.simTimeSec * 0.4 + state.index);
-        agent.entranceFadeAlpha = clamp(pulse, 0.35, 0.9);
+        const pulse = 0.65 + 0.2 * Math.sin(this.simTimeSec * 0.4 + state.index);
+        agent.entranceFadeAlpha = clamp(pulse, 0.45, 0.9);
       } else {
         agent.entranceFadeAlpha = 1.0;
       }
@@ -1367,6 +1636,71 @@ export class CampusScheduleSystem {
     };
   }
 
+  /**
+   * Computes preset-aware focal sightline telemetry around origin for the active
+   * student slice (e.g. Low 8, Medium 16, High 24), including fade-hidden counts.
+   */
+  public getFocalSightlineSummary(
+    origin: readonly [number, number],
+    radiusM = 60.0,
+    activeLimit = this.states.length
+  ): CampusFocalSightlineSummary {
+    const safeRadius = Number.isFinite(radiusM) && radiusM > 0 ? radiusM : 60.0;
+    const clampedLimit = Number.isFinite(activeLimit)
+      ? clamp(Math.floor(activeLimit), 0, this.states.length)
+      : this.states.length;
+    const activityCounts: Partial<Record<StudentActivity, number>> = {};
+    const nearbyAgentIds: string[] = [];
+    let nearbyCount = 0;
+    let fadeHiddenCount = 0;
+    let shelteringCount = 0;
+
+    for (let i = 0; i < clampedLimit; i += 1) {
+      const agent = this.states[i]!.agent;
+      if (agent.entranceFadeAlpha <= 0.08) {
+        fadeHiddenCount += 1;
+        continue;
+      }
+      const d = dist2D(agent.position[0], agent.position[1], origin[0], origin[1]);
+      if (d <= safeRadius) {
+        nearbyCount += 1;
+        nearbyAgentIds.push(agent.id);
+        activityCounts[agent.activity] = (activityCounts[agent.activity] ?? 0) + 1;
+        if (agent.activity === "sheltering_rain") {
+          shelteringCount += 1;
+        }
+      }
+    }
+
+    return {
+      origin: [origin[0], origin[1]],
+      radiusM: safeRadius,
+      activeLimit: clampedLimit,
+      activeWindow: this.activeWindow,
+      nearbyCount,
+      distinctActivities: Object.keys(activityCounts).length,
+      activityCounts,
+      fadeHiddenCount,
+      shelteringCount,
+      nearbyAgentIds,
+    };
+  }
+
+  private orientConversationPairsImmediately(): void {
+    for (const state of this.states) {
+      const agent = state.agent;
+      if (agent.activity !== "conversing" || !agent.partnerAgentId) continue;
+      const partner = this.getAgentById(agent.partnerAgentId);
+      if (!partner) continue;
+      const yaw = Math.atan2(
+        partner.position[0] - agent.position[0],
+        partner.position[1] - agent.position[1]
+      );
+      agent.yawRad = yaw;
+      agent.gazeYawRad = yaw;
+    }
+  }
+
   private tryReserveSeatInternal(
     agentId: string,
     preferredSeatId?: string
@@ -1400,6 +1734,10 @@ export class CampusScheduleSystem {
     agent.scheduleWindow = windowId;
     state.baseAnchorId = anchor.id;
     agent.targetAnchorId = anchor.id;
+    agent.partnerAgentId =
+      assignment.partnerIndex !== undefined
+        ? (STUDENT_ROSTER[assignment.partnerIndex]?.id ?? null)
+        : null;
     state.dwellTimerSec = 0;
 
     if (!assignment.wantsSeat && agent.seatReservationId) {
@@ -1415,6 +1753,8 @@ export class CampusScheduleSystem {
         : this.tryReserveSeatInternal(agent.id);
       if (existingSeat) {
         agent.seatReservationId = existingSeat.seatId;
+        const seatIdx = CAFETERIA_SEAT_SPOTS.findIndex((s) => s.seatId === existingSeat.seatId);
+        state.mealDurationSec = 36 + Math.max(0, seatIdx) * 6;
         targetPos = [existingSeat.position[0], existingSeat.position[1]];
       } else {
         nextActivity = "cafeteria_queue";
@@ -1452,7 +1792,17 @@ export class CampusScheduleSystem {
     agent.blockedDurationSec = 0;
   }
 
-  private transitionAgentToRainShelter(state: InternalStudentState): void {
+  private transitionAllAgentsToRainShelters(): void {
+    const shelterOccupancy = new Map<string, number>();
+    for (const state of this.states) {
+      this.transitionAgentToRainShelter(state, shelterOccupancy);
+    }
+  }
+
+  private transitionAgentToRainShelter(
+    state: InternalStudentState,
+    shelterOccupancy?: Map<string, number>
+  ): void {
     const agent = state.agent;
     const currentAnchor = ANCHOR_BY_ID.get(agent.targetAnchorId);
 
@@ -1472,31 +1822,70 @@ export class CampusScheduleSystem {
       return;
     }
 
-    // Choose nearest covered shelter deterministically
-    let bestShelter = RAIN_SHELTER_ANCHORS[0]!;
-    let bestDist = Number.POSITIVE_INFINITY;
-    for (const shelter of RAIN_SHELTER_ANCHORS) {
-      const d = dist2D(
+    // Choose nearest covered rain shelter with capacity balancing across campus canopies (AI-09)
+    const rankedShelters = RAIN_SHELTER_ANCHORS.map((shelter) => ({
+      shelter,
+      dist: dist2D(
         agent.position[0],
         agent.position[1],
         shelter.position[0],
         shelter.position[1]
-      );
-      if (d < bestDist) {
-        bestDist = d;
-        bestShelter = shelter;
+      ),
+    })).sort((a, b) => a.dist - b.dist);
+
+    const getShelterCount = (shelterId: string): number => {
+      if (shelterOccupancy) {
+        return shelterOccupancy.get(shelterId) ?? 0;
+      }
+      let count = 0;
+      for (const other of this.states) {
+        if (
+          other.index !== state.index &&
+          other.agent.activity === "sheltering_rain" &&
+          other.agent.targetAnchorId === shelterId
+        ) {
+          count += 1;
+        }
+      }
+      return count;
+    };
+
+    const nearestEntry = rankedShelters[0]!;
+    let chosenEntry = nearestEntry;
+    for (const candidate of rankedShelters) {
+      if (
+        candidate.dist <= nearestEntry.dist + 55.0 &&
+        getShelterCount(candidate.shelter.id) < MAX_STUDENTS_PER_RAIN_SHELTER
+      ) {
+        chosenEntry = candidate;
+        break;
       }
     }
+
+    const bestShelter = chosenEntry.shelter;
+    const bestDist = chosenEntry.dist;
 
     if (agent.seatReservationId && bestShelter.id !== "anchor_cafeteria_courtyard") {
       this.releaseSeat(agent.id);
     }
 
-    const huddleOffset = ringOffset(state.index, 1.3 + (state.index % 3) * 0.75);
-    const target: [number, number] = [
-      bestShelter.position[0] + huddleOffset[0],
-      bestShelter.position[1] + huddleOffset[1],
-    ];
+    const slotIdx = getShelterCount(bestShelter.id);
+    if (shelterOccupancy) {
+      shelterOccupancy.set(bestShelter.id, slotIdx + 1);
+    }
+
+    let target: [number, number];
+    if (slotIdx < RAIN_SHELTER_SLOT_OFFSETS.length) {
+      const slotOffset = RAIN_SHELTER_SLOT_OFFSETS[slotIdx]!;
+      target = [bestShelter.position[0] + slotOffset[0], bestShelter.position[1] + slotOffset[1]];
+    } else {
+      const extraIdx = slotIdx - RAIN_SHELTER_SLOT_OFFSETS.length;
+      const angle = (extraIdx * Math.PI) / 6 + 0.25;
+      target = [
+        bestShelter.position[0] + Math.cos(angle) * 4.2,
+        bestShelter.position[1] + Math.sin(angle) * 4.2,
+      ];
+    }
 
     agent.activity = "sheltering_rain";
     agent.targetAnchorId = bestShelter.id;
@@ -1552,6 +1941,8 @@ export class CampusScheduleSystem {
       state.baseActivity = "cafeteria_seated";
       agent.activity = "cafeteria_seated";
       state.dwellTimerSec = 0;
+      const seatIdx = CAFETERIA_SEAT_SPOTS.findIndex((s) => s.seatId === spot.seatId);
+      state.mealDurationSec = 36 + Math.max(0, seatIdx) * 6;
       agent.destination = [spot.position[0], spot.position[1]];
       agent.waypoints = [[spot.position[0], spot.position[1]]];
     }

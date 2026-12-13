@@ -26,6 +26,17 @@ export type OneShotAction =
   | "strike"
   | "dodge";
 
+export interface InputLifecycleDiagnostics {
+  attached: boolean;
+  activeListenerCount: number;
+  actionHandlerCount: number;
+  focusLossListenerCount: number;
+  pointerLockListenerCount: number;
+  keysDownCount: number;
+  awaitingFreshInput: boolean;
+  inputRevision: number;
+}
+
 export class InputManager {
   private keysDown = new Set<string>();
   private bindings: KeyBindings;
@@ -41,6 +52,7 @@ export class InputManager {
   private invertY = false;
   private actionHandlers = new Map<OneShotAction, Array<() => void>>();
   private canvas: HTMLCanvasElement | null = null;
+  private activeCleanups: Array<() => void> = [];
   private pointerLockListeners: Array<(locked: boolean) => void> = [];
   private focusLossListeners: Array<() => void> = [];
 
@@ -48,38 +60,57 @@ export class InputManager {
     this.bindings = { ...bindings };
   }
 
+  private registerListener<K extends keyof WindowEventMap>(
+    target: Window,
+    type: K,
+    listener: (ev: WindowEventMap[K]) => void
+  ): void;
+  private registerListener<K extends keyof DocumentEventMap>(
+    target: Document,
+    type: K,
+    listener: (ev: DocumentEventMap[K]) => void
+  ): void;
+  private registerListener<K extends keyof HTMLElementEventMap>(
+    target: HTMLElement,
+    type: K,
+    listener: (ev: HTMLElementEventMap[K]) => void
+  ): void;
+  private registerListener(
+    target: EventTarget,
+    type: string,
+    listener: EventListener
+  ): void {
+    target.addEventListener(type, listener);
+    this.activeCleanups.push(() => {
+      target.removeEventListener(type, listener);
+    });
+  }
+
   public attach(canvas: HTMLCanvasElement): void {
-    if (this.attached || this.canvas !== null) {
+    if (this.attached || this.canvas !== null || this.activeCleanups.length > 0) {
       this.detach(false);
     }
     this.canvas = canvas;
     this.attached = true;
-    window.addEventListener("keydown", this.onKeyDown);
-    window.addEventListener("keyup", this.onKeyUp);
-    window.addEventListener("blur", this.onBlur);
-    window.addEventListener("pagehide", this.onPageHide);
-    window.addEventListener("gamepaddisconnected", this.onGamepadDisconnected);
-    window.addEventListener("mousemove", this.onMouseMove);
-    window.addEventListener("mouseup", this.onMouseUp);
-    canvas.addEventListener("mousedown", this.onMouseDown);
-    document.addEventListener("pointerlockchange", this.onPointerLockChange);
-    document.addEventListener("visibilitychange", this.onVisibilityChange);
+    this.registerListener(window, "keydown", this.onKeyDown);
+    this.registerListener(window, "keyup", this.onKeyUp);
+    this.registerListener(window, "blur", this.onBlur);
+    this.registerListener(window, "pagehide", this.onPageHide);
+    this.registerListener(window, "gamepaddisconnected", this.onGamepadDisconnected);
+    this.registerListener(window, "mousemove", this.onMouseMove);
+    this.registerListener(window, "mouseup", this.onMouseUp);
+    this.registerListener(canvas, "mousedown", this.onMouseDown);
+    this.registerListener(document, "pointerlockchange", this.onPointerLockChange);
+    this.registerListener(document, "visibilitychange", this.onVisibilityChange);
   }
 
   public detach(clearSubscriptions = false): void {
-    if (this.attached) {
-      window.removeEventListener("keydown", this.onKeyDown);
-      window.removeEventListener("keyup", this.onKeyUp);
-      window.removeEventListener("blur", this.onBlur);
-      window.removeEventListener("pagehide", this.onPageHide);
-      window.removeEventListener("gamepaddisconnected", this.onGamepadDisconnected);
-      window.removeEventListener("mousemove", this.onMouseMove);
-      window.removeEventListener("mouseup", this.onMouseUp);
-      if (this.canvas) {
-        this.canvas.removeEventListener("mousedown", this.onMouseDown);
+    if (this.attached || this.activeCleanups.length > 0) {
+      const cleanups = this.activeCleanups;
+      this.activeCleanups = [];
+      for (const cleanup of cleanups) {
+        cleanup();
       }
-      document.removeEventListener("pointerlockchange", this.onPointerLockChange);
-      document.removeEventListener("visibilitychange", this.onVisibilityChange);
       this.attached = false;
     }
     this.keysDown.clear();
@@ -111,6 +142,23 @@ export class InputManager {
 
   public isAwaitingFreshInput(): boolean {
     return this.awaitingFreshInput;
+  }
+
+  public getLifecycleDiagnostics(): InputLifecycleDiagnostics {
+    let actionHandlerCount = 0;
+    for (const handlers of this.actionHandlers.values()) {
+      actionHandlerCount += handlers.length;
+    }
+    return {
+      attached: this.attached,
+      activeListenerCount: this.activeCleanups.length,
+      actionHandlerCount,
+      focusLossListenerCount: this.focusLossListeners.length,
+      pointerLockListenerCount: this.pointerLockListeners.length,
+      keysDownCount: this.keysDown.size,
+      awaitingFreshInput: this.awaitingFreshInput,
+      inputRevision: this.inputRevision,
+    };
   }
 
   public setBindings(next: KeyBindings): void {
@@ -176,12 +224,25 @@ export class InputManager {
     };
   }
 
-  public clearKeys(): void {
+  /**
+   * Resets all held keys, gamepad axes (via neutral->active gating), mouse drag state,
+   * and accumulated look deltas so focus loss, visibility loss, modal pause, or explicit
+   * recovery can never leave stuck throttle, sprint, strike, or camera spin (`PLAY-04`).
+   */
+  public clearAllHeldState(requireFreshInput = true): void {
     this.keysDown.clear();
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     this.dragging = false;
+    if (requireFreshInput) {
+      this.awaitingFreshInput = true;
+      this.gamepadAwaitingNeutral = true;
+    }
     this.bumpRevision();
+  }
+
+  public clearKeys(): void {
+    this.clearAllHeldState(true);
   }
 
   public sampleAndConsumeLook(): SampledInputState {
@@ -261,13 +322,7 @@ export class InputManager {
   }
 
   private resetInputsForRecovery(): void {
-    this.keysDown.clear();
-    this.lookDeltaX = 0;
-    this.lookDeltaY = 0;
-    this.dragging = false;
-    this.awaitingFreshInput = true;
-    this.gamepadAwaitingNeutral = true;
-    this.bumpRevision();
+    this.clearAllHeldState(true);
   }
 
   private handleFocusLoss(): void {

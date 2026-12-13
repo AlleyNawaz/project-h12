@@ -11,6 +11,7 @@ import {
   ACTION_ARENA_BOUNDS,
   MissionManager,
   PlayerProgression,
+  auditMissionGraph,
   type MissionEvent,
 } from "@h12/gameplay";
 
@@ -681,5 +682,279 @@ describe("MissionManager mechanics: swept checkpoints, photos, rewards, checkpoi
     );
     expect(missions.isCompleted("m06_evening_showcase")).toBe(true);
     expect(missions.hasWorldFlag("showcase_presented_by_zoya")).toBe(true);
+  });
+});
+
+describe("Mission graph invariants & 6-mission lifecycle regression matrix (GAME-03..GAME-08 / T042..T044)", () => {
+  it("audits the 6-mission graph cleanly with zero impossible prerequisites, invalid cast targets, or arena isolation leaks (T042)", () => {
+    const missions = new MissionManager();
+    const audit = missions.auditGraph();
+
+    expect(audit.valid).toBe(true);
+    expect(audit.missionCount).toBe(6);
+    expect(audit.issues).toEqual([]);
+    expect(audit.unreachableMissionIds).toEqual([]);
+    expect(audit.reachableMissionIds).toEqual([
+      "m01_first_ride",
+      "m02_showcase_borrowed_time",
+      "m03_place_worth_drawing",
+      "m04_five_minutes_match",
+      "m05_south_ring_invitation",
+      "m06_evening_showcase",
+    ]);
+
+    // Verify auditMissionGraph catches cyclic prerequisites, missing NPCs, and arena isolation leaks
+    const brokenCatalog: MissionDef[] = MissionDefSchema.array().parse([
+      {
+        id: "broken_cycle",
+        version: 2,
+        chapter: 1,
+        category: "story",
+        title: "Broken Cycle",
+        summary: "Tests cycle detection.",
+        giverNpcId: "npc_nonexistent",
+        prerequisites: ["broken_cycle"],
+        locationPolicy: "campus_peaceful",
+        objectives: [
+          {
+            id: "bad_peaceful_arena",
+            title: "Illegal Arena Event on Campus",
+            hint: "Should be flagged by auditMissionGraph.",
+            type: "arena_event",
+            targetPosition: [220, 0, 300],
+            radiusM: 8,
+            targetNpcId: "npc_missing_target",
+            checkpointIndex: 5,
+            zonePolicy: "action_arena",
+          },
+        ],
+        rewardCredits: 100,
+        repeatable: false,
+      },
+    ]);
+    const brokenAudit = auditMissionGraph(brokenCatalog, STORY_NPCS);
+    expect(brokenAudit.valid).toBe(false);
+    expect(brokenAudit.unreachableMissionIds).toEqual(["broken_cycle"]);
+    const codes = new Set(brokenAudit.issues.map((i) => i.code));
+    expect(codes.has("missing_giver_npc")).toBe(true);
+    expect(codes.has("unknown_prerequisite")).toBe(true);
+    expect(codes.has("missing_target_npc")).toBe(true);
+    expect(codes.has("invalid_checkpoint_index")).toBe(true);
+    expect(codes.has("arena_isolation_violation")).toBe(true);
+    expect(codes.has("peaceful_campus_violation")).toBe(true);
+    expect(codes.has("unreachable_mission")).toBe(true);
+  });
+
+  it("supports offer/decline -> free roam, abandon -> restart, and fail -> retry -> complete across all 6 missions (M01..M06) (T042 / T043)", () => {
+    const missions = new MissionManager();
+    const progression = new PlayerProgression();
+    const completionCounts = new Map<string, number>();
+
+    missions.subscribe((ev) => {
+      if (ev.type === "mission_completed") {
+        completionCounts.set(ev.missionId, (completionCounts.get(ev.missionId) ?? 0) + 1);
+        if (ev.rewardCredits) progression.awardCredits(ev.rewardCredits);
+        if (ev.rewardUnlockId) progression.unlockOutfit(ev.rewardUnlockId);
+      }
+    });
+
+    const exerciseDeclineAbandonFailRetry = (
+      missionId: string,
+      advanceBeforeAbandon?: () => void,
+      advanceBeforeFail?: () => void
+    ): void => {
+      // Offer & decline leaves free roam intact without softlocking
+      expect(missions.offerMission(missionId)).toBe(true);
+      expect(missions.getStatus(missionId)).toBe("offered");
+      expect(missions.declineMission(missionId)).toBe(true);
+      expect(missions.getActiveMission()).toBeNull();
+      expect(missions.getStatus(missionId)).toBe("available");
+
+      // Start -> optionally advance -> abandon -> resets state cleanly back to available
+      expect(missions.startMission(missionId)).toBe(true);
+      advanceBeforeAbandon?.();
+      missions.abandonActiveMission();
+      expect(missions.getActiveMission()).toBeNull();
+      expect(missions.getTimerRemaining()).toBeNull();
+      expect(missions.getStatus(missionId)).toBe("available");
+
+      // Start -> optionally advance -> fail -> retry -> verify active state & timer integrity -> abandon before full completion run
+      expect(missions.startMission(missionId)).toBe(true);
+      advanceBeforeFail?.();
+      expect(missions.failActiveMission("Synthetic test failure")).toBe(true);
+      expect(missions.getStatus(missionId)).toBe("failed");
+      expect(missions.getActiveMission()).toBeNull();
+      expect(missions.retryActiveMission()).toBe(true);
+      expect(missions.getStatus(missionId)).toBe("active");
+      expect(missions.getActiveMission()?.id).toBe(missionId);
+      missions.abandonActiveMission();
+      expect(missions.getStatus(missionId)).toBe("available");
+    };
+
+    // Locked missions (M05, M06) cannot be offered, declined, or started before prerequisites
+    expect(missions.offerMission("m05_south_ring_invitation")).toBe(false);
+    expect(missions.declineMission("m05_south_ring_invitation")).toBe(false);
+    expect(missions.startMission("m05_south_ring_invitation")).toBe(false);
+    expect(missions.offerMission("m06_evening_showcase")).toBe(false);
+    expect(missions.declineMission("m06_evening_showcase")).toBe(false);
+    expect(missions.startMission("m06_evening_showcase")).toBe(false);
+
+    // M01 lifecycle & completion
+    exerciseDeclineAbandonFailRetry("m01_first_ride", () => {
+      expect(missions.notifyNpcInteraction("npc_bilal")).toBe(true);
+    });
+    completeM01(missions);
+    expect(missions.isCompleted("m01_first_ride")).toBe(true);
+
+    // M02 lifecycle & timed completion (verify timer clears cleanly once entering untimed assembly objective)
+    exerciseDeclineAbandonFailRetry("m02_showcase_borrowed_time", () => {
+      expect(missions.notifyNpcInteraction("npc_tariq")).toBe(true);
+    });
+    expect(missions.startMission("m02_showcase_borrowed_time", { startTimedOption: true })).toBe(true);
+    expect(missions.notifyNpcInteraction("npc_tariq")).toBe(true);
+    expect(missions.notifyNpcInteraction("npc_sana")).toBe(true);
+    expect(missions.getActiveObjective()?.id).toBe("m02_return_detour");
+    expect(missions.getTimerRemaining()).toBe(110);
+    missions.tick(5.0, [212, 0, 310], "h12-sedan");
+    expect(missions.getActiveObjective()?.id).toBe("m02_assemble_display");
+    // Advancing off timed return detour onto untimed assembly MUST clear objectiveTimerRemaining
+    expect(missions.getTimerRemaining()).toBeNull();
+    // Waiting 200s on untimed assembly must NOT fail M02
+    missions.tick(200, [218, 0, 314], null);
+    expect(missions.getActiveObjective()?.id).toBe("m02_assemble_display");
+    expect(missions.notifyNpcInteraction("npc_tariq")).toBe(true);
+    expect(missions.isCompleted("m02_showcase_borrowed_time")).toBe(true);
+
+    // M03 lifecycle & completion
+    exerciseDeclineAbandonFailRetry("m03_place_worth_drawing", () => {
+      expect(missions.notifyNpcInteraction("npc_amina")).toBe(true);
+    });
+    completeM03(missions);
+    expect(missions.isCompleted("m03_place_worth_drawing")).toBe(true);
+
+    // M04 lifecycle & completion
+    exerciseDeclineAbandonFailRetry("m04_five_minutes_match", () => {
+      expect(missions.notifyNpcInteraction("npc_hira")).toBe(true);
+    });
+    completeM04(missions, false);
+    expect(missions.isCompleted("m04_five_minutes_match")).toBe(true);
+
+    // M05 lifecycle, strict arena isolation, ordered swept checkpoints & completion
+    exerciseDeclineAbandonFailRetry("m05_south_ring_invitation");
+    expect(missions.startMission("m05_south_ring_invitation")).toBe(true);
+    // Campus position must NEVER advance M05 action_arena objectives
+    missions.tick(0.016, [224, 0, 311], "h12-hatch");
+    expect(missions.getActiveObjective()?.id).toBe("m05_travel_quarry");
+    // Explicit inActionArena: false also blocks even if coordinates are inside quarry
+    missions.tick(0.016, [-318, 0, 358], "h12-hatch", { inActionArena: false });
+    expect(missions.getActiveObjective()?.id).toBe("m05_travel_quarry");
+    // Inside South Ring Quarry Arena advances cleanly
+    missions.tick(0.016, [-318, 0, 358], "h12-hatch");
+    expect(missions.getActiveObjective()?.id).toBe("m05_faraz_briefing");
+    // Briefing blocked if caller explicitly reports outside arena
+    expect(missions.notifyNpcInteraction("npc_faraz", { inActionArena: false })).toBe(false);
+    expect(missions.notifyNpcInteraction("npc_faraz", { inActionArena: true })).toBe(true);
+    expect(missions.getActiveObjective()?.id).toBe("m05_gate_east_ramp");
+
+    // Out-of-order crossing of Gate 2 or Gate 3 while Gate 1 is active must NOT advance
+    missions.tick(0.016, [-275, 0, 452], "h12-hatch", { inActionArena: true });
+    missions.tick(0.016, [-368, 0, 382], "h12-hatch", { inActionArena: true });
+    expect(missions.getActiveObjective()?.id).toBe("m05_gate_east_ramp");
+
+    // Fast single-tick swept crossings across Gate 1 -> Gate 2 -> Gate 3 advance strictly in order
+    missions.tick(0.05, [-256, 0, 392], "h12-hatch", {
+      prevPlayerPos: [-282, 0, 392],
+      inActionArena: true,
+    });
+    expect(missions.getActiveObjective()?.id).toBe("m05_gate_south_hairpin");
+    missions.tick(0.05, [-275, 0, 464], "h12-hatch", {
+      prevPlayerPos: [-275, 0, 438],
+      inActionArena: true,
+    });
+    expect(missions.getActiveObjective()?.id).toBe("m05_gate_west_finish");
+    missions.tick(0.05, [-368, 0, 368], "h12-hatch", {
+      prevPlayerPos: [-368, 0, 396],
+      inActionArena: true,
+    });
+    expect(missions.getActiveObjective()?.id).toBe("m05_optional_sparring");
+
+    // Arena event rejected when playerPos is on peaceful campus
+    expect(
+      missions.notifyArenaEvent("sparring_completed", { playerPos: [224, 0, 311] })
+    ).toBe(false);
+    expect(
+      missions.notifyArenaEvent("sparring_completed", {
+        inActionArena: true,
+        playerPos: [-320, 0, 412],
+      })
+    ).toBe(true);
+    expect(missions.isCompleted("m05_south_ring_invitation")).toBe(true);
+
+    // M06 lifecycle & completion
+    exerciseDeclineAbandonFailRetry("m06_evening_showcase", () => {
+      expect(missions.notifyNpcInteraction("npc_zoya")).toBe(true);
+    });
+    expect(missions.startMission("m06_evening_showcase")).toBe(true);
+    expect(missions.notifyNpcInteraction("npc_zoya")).toBe(true);
+    missions.tick(0.016, [216, 0, 312], null);
+    missions.tick(0.016, [222, 0, 260], null);
+    expect(missions.skipActivePresentation()).toBe(true);
+    expect(missions.isCompleted("m06_evening_showcase")).toBe(true);
+
+    // Verify all 6 completed exactly once, with idempotent rewards & flags preserved across save/reload
+    for (const mission of MISSION_CATALOG) {
+      expect(completionCounts.get(mission.id)).toBe(1);
+      expect(missions.isRewardClaimed(mission.id)).toBe(true);
+      expect(missions.startMission(mission.id)).toBe(false);
+      if (mission.worldConsequenceFlag) {
+        expect(missions.hasWorldFlag(mission.worldConsequenceFlag)).toBe(true);
+      }
+    }
+
+    const totalExpectedCredits = 120 + 180 + 320 + 280 + 260 + 400 + 500;
+    expect(progression.getCredits()).toBe(totalExpectedCredits);
+
+    // Snapshot round-trip (even with tampered stale failed/suspended/active IDs pointing at completed missions)
+    const snap = missions.exportSnapshot();
+    const restored = new MissionManager();
+    const restoredCompletions: MissionEvent[] = [];
+    restored.subscribe((ev) => {
+      if (ev.type === "mission_completed") restoredCompletions.push(ev);
+    });
+    restored.restoreSnapshot({
+      ...snap,
+      activeMissionId: "m01_first_ride",
+      failedMissionId: "m02_showcase_borrowed_time",
+      suspendedMissionId: "m05_south_ring_invitation",
+    });
+
+    expect(restored.getActiveMission()).toBeNull();
+    expect(restored.getStatus("m01_first_ride")).toBe("completed");
+    expect(restored.getStatus("m02_showcase_borrowed_time")).toBe("completed");
+    expect(restored.getStatus("m05_south_ring_invitation")).toBe("completed");
+    expect(restored.retryActiveMission()).toBe(false);
+    expect(restored.resumeSuspendedMission()).toBe(false);
+    for (const mission of MISSION_CATALOG) {
+      expect(restored.isRewardClaimed(mission.id)).toBe(true);
+      expect(restored.startMission(mission.id)).toBe(false);
+    }
+    expect(restoredCompletions).toEqual([]);
+  });
+
+  it("prioritizes the currently active mission over an unrelated stale failed mission on retryActiveMission", () => {
+    const missions = new MissionManager();
+    // Fail M02 first
+    expect(missions.startMission("m02_showcase_borrowed_time")).toBe(true);
+    expect(missions.failActiveMission("Left plaza")).toBe(true);
+    expect(missions.getStatus("m02_showcase_borrowed_time")).toBe("failed");
+
+    // Start M01 and advance past Bilal's briefing, then call retryActiveMission()
+    expect(missions.startMission("m01_first_ride")).toBe(true);
+    expect(missions.notifyNpcInteraction("npc_bilal")).toBe(true);
+    expect(missions.getActiveObjective()?.id).toBe("m01_mount_motorcycle");
+
+    expect(missions.retryActiveMission()).toBe(true);
+    expect(missions.getActiveMission()?.id).toBe("m01_first_ride");
+    expect(missions.getActiveObjective()?.id).toBe("m01_talk_bilal");
   });
 });

@@ -29,6 +29,7 @@ export interface PauseDrawerProps {
   onLoad: () => Promise<void>;
   onExportSave: () => string;
   onImportSave: (raw: string) => { ok: boolean; error?: string };
+  onExportDiagnostics?: () => string | null;
   onRecover: () => void;
   onToggleFullscreen: () => void;
   onTeleportToArena?: () => void;
@@ -209,7 +210,11 @@ const LIGHTING_PRESETS: readonly LightingPresetOption[] = [
 export function PauseDrawer(props: PauseDrawerProps) {
   const { open, onClose, keyBindings, onUpdateKeyBindings } = props;
   const [tab, setTab] = useState<DrawerTab>("play");
-  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveBusy, setSaveBusy] = useState<"saving" | "loading" | "importing" | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<{
+    text: string;
+    tone: "ok" | "error" | "info";
+  } | null>(null);
   const [wardrobeMessage, setWardrobeMessage] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
   const [graphicsMessage, setGraphicsMessage] = useState<string | null>(null);
   const [rebindNotice, setRebindNotice] = useState<{
@@ -279,42 +284,109 @@ export function PauseDrawer(props: PauseDrawerProps) {
   const duplicateActions = findDuplicateKeyBindingActions(props.keyBindings);
 
   const handleSave = async () => {
+    if (saveBusy !== null) return;
+    setSaveBusy("saving");
+    setSaveFeedback({ tone: "info", text: "Saving progress to local IndexedDB..." });
     try {
       await props.onSave();
-      setSaveMessage("Progress stored locally in IndexedDB.");
-    } catch {
-      setSaveMessage("Local IndexedDB storage is unavailable in this browser session.");
+      setSaveFeedback({ tone: "ok", text: "Progress stored locally in IndexedDB." });
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Local IndexedDB storage is unavailable in this browser session.";
+      setSaveFeedback({ tone: "error", text: `Save failed: ${detail}` });
+    } finally {
+      setSaveBusy(null);
     }
   };
 
   const handleLoad = async () => {
+    if (saveBusy !== null) return;
+    setSaveBusy("loading");
+    setSaveFeedback({ tone: "info", text: "Verifying and loading saved session..." });
     try {
       await props.onLoad();
-      setSaveMessage("Loaded saved session.");
-    } catch {
-      setSaveMessage("No saved session found or save checksum could not be verified.");
+      setSaveFeedback({ tone: "ok", text: "Loaded saved session." });
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "No saved session found or save checksum could not be verified.";
+      setSaveFeedback({ tone: "error", text: `Load failed: ${detail}` });
+    } finally {
+      setSaveBusy(null);
     }
   };
 
   const handleExportDownload = () => {
-    const json = props.onExportSave();
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "project-h12-save.json";
-    a.click();
-    URL.revokeObjectURL(url);
-    setSaveMessage("Downloaded verified save JSON.");
+    try {
+      const json = props.onExportSave();
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "project-h12-save.json";
+      a.click();
+      URL.revokeObjectURL(url);
+      setSaveFeedback({ tone: "ok", text: "Downloaded verified save JSON." });
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Could not export save JSON.";
+      setSaveFeedback({ tone: "error", text: `Export failed: ${detail}` });
+    }
+  };
+
+  const handleExportDiagnostics = () => {
+    if (!props.onExportDiagnostics) return;
+    try {
+      const json = props.onExportDiagnostics();
+      if (!json) {
+        setSaveFeedback({
+          tone: "error",
+          text: "Runtime diagnostics are currently unavailable.",
+        });
+        return;
+      }
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "project-h12-diagnostics.json";
+      a.click();
+      URL.revokeObjectURL(url);
+      setSaveFeedback({ tone: "ok", text: "Downloaded runtime diagnostics JSON." });
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Could not export runtime diagnostics.";
+      setSaveFeedback({ tone: "error", text: `Diagnostics export failed: ${detail}` });
+    }
   };
 
   const handleImportSubmit = () => {
-    const res = props.onImportSave(importText);
-    if (res.ok) {
-      setSaveMessage("Imported and restored verified save data.");
-      setImportText("");
-    } else {
-      setSaveMessage(res.error ?? "Import failed.");
+    if (saveBusy !== null) return;
+    setSaveBusy("importing");
+    try {
+      const res = props.onImportSave(importText);
+      if (res.ok) {
+        setSaveFeedback({ tone: "ok", text: "Imported and restored verified save data." });
+        setImportText("");
+      } else {
+        setSaveFeedback({
+          tone: "error",
+          text: `Import failed: ${res.error ?? "Invalid save envelope."}`,
+        });
+      }
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message.trim().length > 0 ? err.message : "Import failed.";
+      setSaveFeedback({ tone: "error", text: `Import failed: ${detail}` });
+    } finally {
+      setSaveBusy(null);
     }
   };
 
@@ -432,20 +504,22 @@ export function PauseDrawer(props: PauseDrawerProps) {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <button
                   type="button"
-                  onClick={handleSave}
-                  className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                  disabled={saveBusy !== null}
+                  onClick={() => void handleSave()}
+                  className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-50`}
                 >
-                  Save Progress Locally
+                  {saveBusy === "saving" ? "Saving Progress..." : "Save Progress Locally"}
                   <span className="mt-0.5 block text-xs text-[#c8c2b6]">
                     Writes checksum-verified state to IndexedDB
                   </span>
                 </button>
                 <button
                   type="button"
-                  onClick={handleLoad}
-                  className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                  disabled={saveBusy !== null}
+                  onClick={() => void handleLoad()}
+                  className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-50`}
                 >
-                  Load Saved Progress
+                  {saveBusy === "loading" ? "Loading Saved Progress..." : "Load Saved Progress"}
                   <span className="mt-0.5 block text-xs text-[#c8c2b6]">
                     Restores position, credits, outfits, and quests
                   </span>
@@ -490,26 +564,49 @@ export function PauseDrawer(props: PauseDrawerProps) {
                 </button>
               </div>
 
-              {saveMessage && (
+              {saveFeedback && (
                 <p
-                  role="status"
-                  aria-live="polite"
-                  className="rounded border border-[#d4923a]/40 bg-[#262119] px-3.5 py-2 text-sm text-[#f3efe6]"
+                  role={saveFeedback.tone === "error" ? "alert" : "status"}
+                  aria-live={saveFeedback.tone === "error" ? "assertive" : "polite"}
+                  className={`rounded border px-3.5 py-2 text-sm ${
+                    saveFeedback.tone === "error"
+                      ? "border-[#df7857]/70 bg-[#281b17] text-[#f7d8cf]"
+                      : saveFeedback.tone === "ok"
+                        ? "border-[#6da364]/55 bg-[#1b241a] text-[#e4f0e1]"
+                        : "border-[#d4923a]/45 bg-[#262119] text-[#f3efe6]"
+                  }`}
                 >
-                  {saveMessage}
+                  <span className="mr-1.5 font-mono text-xs font-semibold">
+                    {saveFeedback.tone === "error"
+                      ? "[ERROR]"
+                      : saveFeedback.tone === "ok"
+                        ? "[OK]"
+                        : "[BUSY]"}
+                  </span>
+                  {saveFeedback.text}
                 </p>
               )}
 
               <div className="space-y-2 border-t border-[#f3efe6]/12 pt-4">
-                <h3 className="text-sm font-semibold text-[#f3efe6]">Save File Backup & Import</h3>
+                <h3 className="text-sm font-semibold text-[#f3efe6]">Save File Backup, Import & Diagnostics</h3>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={saveBusy !== null}
                     onClick={handleExportDownload}
-                    className={`min-h-[38px] cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                    className={`min-h-[38px] cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-45`}
                   >
                     Download JSON Backup
                   </button>
+                  {props.onExportDiagnostics && (
+                    <button
+                      type="button"
+                      onClick={handleExportDiagnostics}
+                      className={`min-h-[38px] cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium text-[#e4ddd0] ${motionClass} hover:border-[#d4923a] hover:text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                    >
+                      Export Diagnostics JSON
+                    </button>
+                  )}
                 </div>
                 <label htmlFor="h12-save-import" className="block pt-2 text-xs text-[#d4cec2]">
                   Paste validated JSON save envelope to import:
@@ -517,18 +614,19 @@ export function PauseDrawer(props: PauseDrawerProps) {
                 <textarea
                   id="h12-save-import"
                   rows={3}
+                  disabled={saveBusy !== null}
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
                   placeholder='{"payload":{...},"checksum":"..."}'
-                  className="w-full rounded border border-[#f3efe6]/20 bg-[#101210] p-2 font-mono text-xs text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
+                  className="w-full rounded border border-[#f3efe6]/20 bg-[#101210] p-2 font-mono text-xs text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-55"
                 />
                 <button
                   type="button"
-                  disabled={importText.trim().length === 0}
+                  disabled={saveBusy !== null || importText.trim().length === 0}
                   onClick={handleImportSubmit}
                   className={`min-h-[38px] cursor-pointer rounded bg-[#495b45] px-3 py-1.5 text-xs font-semibold text-[#f3efe6] ${motionClass} hover:bg-[#576c52] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45`}
                 >
-                  Verify and Import Save
+                  {saveBusy === "importing" ? "Importing Save..." : "Verify and Import Save"}
                 </button>
               </div>
 

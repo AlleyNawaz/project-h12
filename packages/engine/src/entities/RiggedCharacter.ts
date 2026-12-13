@@ -56,6 +56,52 @@ export type CharacterModelKey = keyof typeof CHARACTER_MODEL_URLS;
 
 export type CharacterTemplateLoader = (modelUrl: string) => Promise<THREE.Group>;
 
+export type RigLoadState = "unloaded" | "loading" | "ready" | "failed";
+
+export type RigLoadErrorKind =
+  | "network"
+  | "http_status"
+  | "html_fallback"
+  | "invalid_glb_header"
+  | "decode"
+  | "invalid_rig"
+  | "disposed"
+  | "unknown";
+
+export interface RigLoadTelemetry {
+  readonly state: RigLoadState;
+  readonly modelUrl: string;
+  readonly mountedModelUrl: string | null;
+  readonly generation: number;
+  readonly attempts: number;
+  readonly startedAtMs: number | null;
+  readonly finishedAtMs: number | null;
+  readonly errorKind: RigLoadErrorKind | null;
+  readonly errorMessage: string | null;
+}
+
+export interface RigRenderabilityReport {
+  readonly rigReady: boolean;
+  readonly loadState: RigLoadState;
+  readonly modelUrl: string;
+  readonly meshCount: number;
+  readonly skinnedMeshCount: number;
+  readonly visibleMeshCount: number;
+  readonly visibleSkinnedMeshCount: number;
+  readonly boneCount: number;
+  readonly visibleAncestry: boolean;
+  readonly hasFiniteWorldBounds: boolean;
+  readonly nonZeroScale: boolean;
+  readonly worldBoundsMin: [number, number, number] | null;
+  readonly worldBoundsMax: [number, number, number] | null;
+  readonly failureReason: string | null;
+}
+
+export interface CharacterGazeOffset {
+  readonly yawRad?: number;
+  readonly pitchRad?: number;
+}
+
 type RigBoneKey =
   | "hips"
   | "abdomen"
@@ -144,9 +190,172 @@ interface MountedAccessorySlot {
   readonly materials: THREE.Material[];
 }
 
+interface LoadedTemplateEntry {
+  readonly scene: THREE.Group;
+  readonly attempts: number;
+}
+
+interface TemplateCacheSlot {
+  readonly url: string;
+  readonly promise: Promise<LoadedTemplateEntry>;
+  readonly abortController: AbortController;
+  settled: boolean;
+  refCount: number;
+}
+
+class RigLoadError extends Error {
+  public readonly kind: RigLoadErrorKind;
+  public readonly attempts: number;
+  public readonly statusCode?: number;
+
+  public constructor(
+    kind: RigLoadErrorKind,
+    message: string,
+    attempts = 1,
+    statusCode?: number
+  ) {
+    super(message);
+    this.name = "RigLoadError";
+    this.kind = kind;
+    this.attempts = attempts;
+    this.statusCode = statusCode;
+  }
+}
+
+const GLB_MAGIC_0 = 0x67; // 'g'
+const GLB_MAGIC_1 = 0x6c; // 'l'
+const GLB_MAGIC_2 = 0x54; // 'T'
+const GLB_MAGIC_3 = 0x46; // 'F'
+const GLB_MIN_BYTE_LENGTH = 20;
+const MAX_TRANSIENT_FETCH_RETRIES = 2;
+const FETCH_RETRY_BASE_DELAY_MS = 25;
+const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
+const BOUNDS_REFRESH_INTERVAL_S = 0.5;
+const STATIONARY_SPEED_THRESHOLD_MS = 0.14;
+const GOLDEN_ANGLE_RAD = 2.399963229728653;
+const TAU = Math.PI * 2;
+
 const sharedLoader = new GLTFLoader();
-const templateCache = new Map<string, Promise<THREE.Group>>();
+const templateCache = new Map<string, TemplateCacheSlot>();
 let customTemplateLoader: CharacterTemplateLoader | null = null;
+let characterFetchTimeoutMs = DEFAULT_FETCH_TIMEOUT_MS;
+let nextCharacterInstanceSeq = 0;
+
+function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function hashStringDeterministic(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function looksLikeHtmlPayload(bytes: Uint8Array): boolean {
+  const sampleLen = Math.min(bytes.length, 160);
+  let start = 0;
+  if (sampleLen >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    start = 3;
+  }
+  let text = "";
+  for (let i = start; i < sampleLen; i++) {
+    text += String.fromCharCode(bytes[i]!);
+  }
+  const trimmed = text.trimStart().toLowerCase();
+  return (
+    trimmed.startsWith("<!doctype html") ||
+    trimmed.startsWith("<!doctype") ||
+    trimmed.startsWith("<html") ||
+    trimmed.startsWith("<head") ||
+    trimmed.startsWith("<body") ||
+    trimmed.startsWith("<!--") ||
+    trimmed.startsWith("<script") ||
+    trimmed.startsWith("<title")
+  );
+}
+
+function assertValidGlbBuffer(arrayBuffer: ArrayBuffer, modelUrl = "<buffer>", attempts = 1): void {
+  const bytes = new Uint8Array(arrayBuffer);
+  if (looksLikeHtmlPayload(bytes)) {
+    throw new RigLoadError(
+      "html_fallback",
+      `HTML payload returned instead of binary GLB for "${modelUrl}"`,
+      attempts
+    );
+  }
+  if (bytes.byteLength < GLB_MIN_BYTE_LENGTH) {
+    throw new RigLoadError(
+      "invalid_glb_header",
+      `GLB buffer for "${modelUrl}" is too short (${bytes.byteLength} bytes; expected >= ${GLB_MIN_BYTE_LENGTH})`,
+      attempts
+    );
+  }
+  if (
+    bytes[0] !== GLB_MAGIC_0 ||
+    bytes[1] !== GLB_MAGIC_1 ||
+    bytes[2] !== GLB_MAGIC_2 ||
+    bytes[3] !== GLB_MAGIC_3
+  ) {
+    throw new RigLoadError(
+      "invalid_glb_header",
+      `Invalid GLB magic header for "${modelUrl}" (expected "glTF", got 0x${bytes[0]!.toString(16).padStart(2, "0")}${bytes[1]!.toString(16).padStart(2, "0")}${bytes[2]!.toString(16).padStart(2, "0")}${bytes[3]!.toString(16).padStart(2, "0")})`,
+      attempts
+    );
+  }
+}
+
+function classifyLoadError(error: unknown): {
+  kind: RigLoadErrorKind;
+  message: string;
+  attempts: number;
+} {
+  if (error instanceof RigLoadError) {
+    return {
+      kind: error.kind,
+      message: error.message,
+      attempts: error.attempts,
+    };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = message.toLowerCase();
+  let kind: RigLoadErrorKind = "unknown";
+  if (lower.includes("html") || lower.includes("<!doctype")) {
+    kind = "html_fallback";
+  } else if (lower.includes("glb") && (lower.includes("header") || lower.includes("magic") || lower.includes("short"))) {
+    kind = "invalid_glb_header";
+  } else if (lower.includes("invalid rig") || lower.includes("skinweight") || lower.includes("bounding box")) {
+    kind = "invalid_rig";
+  } else if (lower.includes("http ") || lower.includes("status 4") || lower.includes("status 5")) {
+    kind = "http_status";
+  } else if (
+    lower.includes("network") ||
+    lower.includes("failed to fetch") ||
+    lower.includes("econn") ||
+    lower.includes("etimedout") ||
+    lower.includes("enotfound")
+  ) {
+    kind = "network";
+  } else if (lower.includes("decode") || lower.includes("parse") || lower.includes("gltf") || lower.includes("json")) {
+    kind = "decode";
+  }
+  return { kind, message, attempts: 1 };
+}
 
 /**
  * Installs a custom async GLB template loader (primarily for Node/Vitest real-GLB testing).
@@ -154,10 +363,31 @@ let customTemplateLoader: CharacterTemplateLoader | null = null;
  */
 export function setCharacterTemplateLoader(loader: CharacterTemplateLoader | null): void {
   customTemplateLoader = loader;
-  templateCache.clear();
+  clearCharacterTemplateCache();
+}
+
+export function setCharacterFetchTimeoutForTests(timeoutMs: number | null): void {
+  characterFetchTimeoutMs =
+    timeoutMs !== null && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : DEFAULT_FETCH_TIMEOUT_MS;
+}
+
+export function evictCharacterTemplateCache(modelUrl: string): void {
+  const existing = templateCache.get(modelUrl);
+  if (!existing) return;
+  if (!existing.settled) {
+    existing.abortController.abort();
+  }
+  templateCache.delete(modelUrl);
 }
 
 export function clearCharacterTemplateCache(): void {
+  for (const slot of templateCache.values()) {
+    if (!slot.settled) {
+      slot.abortController.abort();
+    }
+  }
   templateCache.clear();
 }
 
@@ -165,19 +395,30 @@ export function clearCharacterTemplateCache(): void {
  * Parses an in-memory `.glb` ArrayBuffer using the engine's shared `GLTFLoader` instance.
  */
 export function parseCharacterGlbBuffer(arrayBuffer: ArrayBuffer): Promise<THREE.Group> {
+  try {
+    assertValidGlbBuffer(arrayBuffer);
+  } catch (err) {
+    return Promise.reject(err);
+  }
   return new Promise<THREE.Group>((resolve, reject) => {
     sharedLoader.parse(
       arrayBuffer,
       "",
       (gltf) => resolve(gltf.scene),
-      (err) => reject(err instanceof Error ? err : new Error(String(err)))
+      (err) =>
+        reject(
+          new RigLoadError(
+            "decode",
+            `GLB decode error: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
     );
   });
 }
 
 // Desired relaxed downward arm directions in character rest space (+X left, +Y up, +Z forward)
-const RELAXED_ARM_DIR_L = new THREE.Vector3(0.28, -0.958, 0.05).normalize();
-const RELAXED_ARM_DIR_R = new THREE.Vector3(-0.28, -0.958, 0.05).normalize();
+const RELAXED_ARM_DIR_L = new THREE.Vector3(0.12, -0.99, 0.04).normalize();
+const RELAXED_ARM_DIR_R = new THREE.Vector3(-0.12, -0.99, 0.04).normalize();
 const IDENTITY_QUAT = new THREE.Quaternion();
 
 // Calibrated pelvis elevation above seatAnchor saddle leather surface so pelvis/thigh underside rests cleanly on saddle
@@ -243,6 +484,21 @@ function isMountedState(state: CharacterActionState): state is RiderSeatPoseKind
   return state === "ride_motorcycle" || state === "seated_driver";
 }
 
+function hasNonZeroWorldScale(obj: THREE.Object3D): boolean {
+  const te = obj.matrixWorld.elements;
+  const sx = Math.hypot(te[0]!, te[1]!, te[2]!);
+  const sy = Math.hypot(te[4]!, te[5]!, te[6]!);
+  const sz = Math.hypot(te[8]!, te[9]!, te[10]!);
+  return (
+    Number.isFinite(sx) &&
+    Number.isFinite(sy) &&
+    Number.isFinite(sz) &&
+    sx > 1e-5 &&
+    sy > 1e-5 &&
+    sz > 1e-5
+  );
+}
+
 function isHeadMesh(mesh: THREE.Mesh): boolean {
   if (HEAD_MESH_REGEX.test(mesh.name)) return true;
   if (Array.isArray(mesh.material)) {
@@ -280,6 +536,7 @@ function sanitizeTemplateSkinnedMeshes(template: THREE.Group): void {
     const siAttr = obj.geometry.getAttribute("skinIndex");
     if (swAttr && siAttr) {
       const bones = obj.skeleton?.bones ?? [];
+      const maxBoneIdx = Math.max(0, bones.length - 1);
       const hipsIdx = Math.max(
         0,
         bones.findIndex((b) => normalizeBoneName(b.name) === "hips")
@@ -292,10 +549,49 @@ function sanitizeTemplateSkinnedMeshes(template: THREE.Group): void {
         const z = swAttr.getZ(i);
         const w = swAttr.getW(i);
         const sum = x + y + z + w;
-        if (!Number.isFinite(sum) || sum < 1e-4) {
+        const invalidWeight =
+          !Number.isFinite(x) ||
+          !Number.isFinite(y) ||
+          !Number.isFinite(z) ||
+          !Number.isFinite(w) ||
+          x < 0 ||
+          y < 0 ||
+          z < 0 ||
+          w < 0 ||
+          !Number.isFinite(sum) ||
+          sum < 1e-4;
+        if (invalidWeight) {
           siAttr.setXYZW(i, hipsIdx, 0, 0, 0);
           swAttr.setXYZW(i, 1, 0, 0, 0);
           repaired = true;
+        } else if (bones.length > 0) {
+          const ix = siAttr.getX(i);
+          const iy = siAttr.getY(i);
+          const iz = siAttr.getZ(i);
+          const iw = siAttr.getW(i);
+          if (
+            !Number.isFinite(ix) ||
+            ix < 0 ||
+            ix > maxBoneIdx ||
+            !Number.isFinite(iy) ||
+            iy < 0 ||
+            iy > maxBoneIdx ||
+            !Number.isFinite(iz) ||
+            iz < 0 ||
+            iz > maxBoneIdx ||
+            !Number.isFinite(iw) ||
+            iw < 0 ||
+            iw > maxBoneIdx
+          ) {
+            siAttr.setXYZW(
+              i,
+              Number.isFinite(ix) ? clamp(Math.round(ix), 0, maxBoneIdx) : hipsIdx,
+              Number.isFinite(iy) ? clamp(Math.round(iy), 0, maxBoneIdx) : 0,
+              Number.isFinite(iz) ? clamp(Math.round(iz), 0, maxBoneIdx) : 0,
+              Number.isFinite(iw) ? clamp(Math.round(iw), 0, maxBoneIdx) : 0
+            );
+            repaired = true;
+          }
         }
       }
 
@@ -319,26 +615,391 @@ function sanitizeTemplateSkinnedMeshes(template: THREE.Group): void {
   });
 }
 
-function loadCharacterTemplate(modelUrl: string): Promise<THREE.Group> {
-  const existing = templateCache.get(modelUrl);
-  if (existing) return existing;
+function isBoundSkinnedMeshWithValidSkeleton(mesh: THREE.SkinnedMesh): boolean {
+  const posAttr = mesh.geometry?.getAttribute("position");
+  const swAttr = mesh.geometry?.getAttribute("skinWeight");
+  const siAttr = mesh.geometry?.getAttribute("skinIndex");
+  if (!posAttr || posAttr.count === 0) return false;
+  if (!swAttr || !siAttr || swAttr.count !== posAttr.count || siAttr.count !== posAttr.count) {
+    return false;
+  }
+  const skeleton = mesh.skeleton;
+  if (!skeleton || !Array.isArray(skeleton.bones) || skeleton.bones.length < 4) {
+    return false;
+  }
+  if (!Array.isArray(skeleton.boneInverses) || skeleton.boneInverses.length !== skeleton.bones.length) {
+    return false;
+  }
+  for (let i = 0; i < skeleton.bones.length; i += 1) {
+    if (!(skeleton.bones[i] instanceof THREE.Bone)) {
+      return false;
+    }
+  }
+  if (!mesh.bindMatrix || !mesh.bindMatrixInverse) return false;
+  const bm = mesh.bindMatrix.elements;
+  const bmi = mesh.bindMatrixInverse.elements;
+  for (let i = 0; i < 16; i += 1) {
+    if (!Number.isFinite(bm[i]) || !Number.isFinite(bmi[i])) return false;
+  }
+  return true;
+}
 
-  const rawPromise = customTemplateLoader
-    ? customTemplateLoader(modelUrl)
-    : sharedLoader.loadAsync(modelUrl).then((gltf) => gltf.scene);
+/**
+ * Validates a decoded character template before caching/mounting (`GPU-01`):
+ * requires >= 1 bound SkinnedMesh with valid skeleton/bone bindings, finite non-empty
+ * bounding box (`height > 0.1`), and valid repaired skinWeights on every SkinnedMesh.
+ */
+function validateCharacterTemplate(template: THREE.Group, modelUrl: string, attempts: number): void {
+  let meshCount = 0;
+  let skinnedMeshCount = 0;
+  let invalidSkinWeightCount = 0;
+  let missingSkinAttrCount = 0;
+  let invalidSkeletonCount = 0;
+  const boundBoneSet = new Set<THREE.Bone>();
+
+  template.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      meshCount += 1;
+    }
+    if (obj instanceof THREE.SkinnedMesh) {
+      skinnedMeshCount += 1;
+      const skeleton = obj.skeleton;
+      const skeletonBones = skeleton?.bones ?? [];
+      const hasValidInverses =
+        Boolean(skeleton) &&
+        Array.isArray(skeleton.boneInverses) &&
+        skeleton.boneInverses.length === skeletonBones.length;
+      const allRealBones =
+        skeletonBones.length >= 4 &&
+        skeletonBones.every((b) => b instanceof THREE.Bone);
+      if (!allRealBones || !hasValidInverses) {
+        invalidSkeletonCount += 1;
+      } else {
+        for (const b of skeletonBones) {
+          boundBoneSet.add(b);
+        }
+      }
+      const posAttr = obj.geometry.getAttribute("position");
+      const swAttr = obj.geometry.getAttribute("skinWeight");
+      const siAttr = obj.geometry.getAttribute("skinIndex");
+      if (
+        !posAttr ||
+        !swAttr ||
+        !siAttr ||
+        posAttr.count === 0 ||
+        swAttr.count !== posAttr.count ||
+        siAttr.count !== posAttr.count
+      ) {
+        missingSkinAttrCount += 1;
+      } else {
+        for (let i = 0; i < swAttr.count; i++) {
+          const x = swAttr.getX(i);
+          const y = swAttr.getY(i);
+          const z = swAttr.getZ(i);
+          const w = swAttr.getW(i);
+          const sum = x + y + z + w;
+          if (!Number.isFinite(sum) || sum < 1e-4) {
+            invalidSkinWeightCount += 1;
+            break;
+          }
+        }
+      }
+    }
+  });
+
+  if (meshCount < 1 || skinnedMeshCount < 1) {
+    throw new RigLoadError(
+      "invalid_rig",
+      `Invalid rig "${modelUrl}": decoded scene contains ${meshCount} meshes and ${skinnedMeshCount} SkinnedMeshes (requires >= 1 SkinnedMesh)`,
+      attempts
+    );
+  }
+
+  if (invalidSkeletonCount > 0 || missingSkinAttrCount > 0 || boundBoneSet.size < 6) {
+    throw new RigLoadError(
+      "invalid_rig",
+      `Invalid rig "${modelUrl}": missing valid bound skeleton/skinning attributes (boundBones=${boundBoneSet.size}, badSkeletons=${invalidSkeletonCount}, missingSkinAttrs=${missingSkinAttrCount})`,
+      attempts
+    );
+  }
+
+  const allBoundBones = [...boundBoneSet];
+  const hasBoneAlias = (key: RigBoneKey): boolean => {
+    const aliases = BONE_ALIASES[key];
+    return allBoundBones.some((b) => {
+      const norm = normalizeBoneName(b.name);
+      return aliases.some((alias) => norm === alias);
+    });
+  };
+
+  const hasHips = hasBoneAlias("hips");
+  const hasSpineOrHead =
+    hasBoneAlias("torso") || hasBoneAlias("chest") || hasBoneAlias("abdomen") || hasBoneAlias("head");
+  const hasArm = hasBoneAlias("upperArmL") || hasBoneAlias("upperArmR");
+  const hasLeg = hasBoneAlias("upperLegL") || hasBoneAlias("upperLegR");
+  if (!hasHips || !hasSpineOrHead || !hasArm || !hasLeg) {
+    throw new RigLoadError(
+      "invalid_rig",
+      `Invalid rig "${modelUrl}": missing core humanoid bone bindings on bound SkinnedMesh skeleton (hips=${hasHips}, upperBody=${hasSpineOrHead}, arms=${hasArm}, legs=${hasLeg})`,
+      attempts
+    );
+  }
+
+  if (invalidSkinWeightCount > 0) {
+    throw new RigLoadError(
+      "invalid_rig",
+      `Invalid rig "${modelUrl}": SkinnedMesh retains invalid skinWeight values after repair`,
+      attempts
+    );
+  }
+
+  template.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(template);
+  const height = box.max.y - box.min.y;
+  const finiteBounds =
+    !box.isEmpty() &&
+    Number.isFinite(box.min.x) &&
+    Number.isFinite(box.min.y) &&
+    Number.isFinite(box.min.z) &&
+    Number.isFinite(box.max.x) &&
+    Number.isFinite(box.max.y) &&
+    Number.isFinite(box.max.z);
+
+  if (!finiteBounds || !Number.isFinite(height) || height <= 0.1) {
+    throw new RigLoadError(
+      "invalid_rig",
+      `Invalid rig "${modelUrl}": bounding box is empty, non-finite, or height <= 0.1m (height=${height})`,
+      attempts
+    );
+  }
+}
+
+async function fetchGlbArrayBufferWithBoundedTimeout(
+  modelUrl: string,
+  outerSignal: AbortSignal,
+  timeoutMs: number,
+  attempt: number
+): Promise<ArrayBuffer> {
+  if (outerSignal.aborted) {
+    throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
+  }
+  const attemptController = new AbortController();
+  let timedOut = false;
+  let activeResponse: Response | null = null;
+
+  let rejectOnAbort: ((err: Error) => void) | null = null;
+  const abortPromise = new Promise<never>((_, reject) => {
+    rejectOnAbort = reject;
+  });
+
+  const triggerAbort = () => {
+    if (!attemptController.signal.aborted) {
+      attemptController.abort();
+    }
+    try {
+      const body = activeResponse?.body;
+      if (body && !body.locked && typeof body.cancel === "function") {
+        void Promise.resolve(body.cancel()).catch(() => {
+          // Ignore async stream cancellation errors on locked or closed responses
+        });
+      }
+    } catch {
+      // Ignore synchronous stream cancel errors on synthetic or locked responses
+    }
+    if (outerSignal.aborted) {
+      rejectOnAbort?.(
+        new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt)
+      );
+    } else if (timedOut) {
+      rejectOnAbort?.(
+        new RigLoadError("network", `Timed out after ${timeoutMs}ms fetching "${modelUrl}"`, attempt)
+      );
+    }
+  };
+
+  const onOuterAbort = () => triggerAbort();
+  outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    triggerAbort();
+  }, timeoutMs);
+
+  try {
+    const response = await Promise.race([
+      globalThis.fetch(modelUrl, { signal: attemptController.signal }),
+      abortPromise,
+    ]);
+    activeResponse = response;
+
+    if (!response.ok) {
+      throw new RigLoadError(
+        "http_status",
+        `HTTP ${response.status} fetching "${modelUrl}"`,
+        attempt,
+        response.status
+      );
+    }
+
+    const rawContentType = response.headers?.get?.("content-type") ?? "";
+    const contentType = rawContentType.toLowerCase();
+    if (contentType.includes("text/html") || contentType.includes("application/xhtml")) {
+      throw new RigLoadError(
+        "html_fallback",
+        `Received HTML fallback (content-type: "${rawContentType}") instead of binary GLB for "${modelUrl}"`,
+        attempt
+      );
+    }
+    if (contentType.includes("application/json")) {
+      throw new RigLoadError(
+        "invalid_glb_header",
+        `Received JSON response (content-type: "${rawContentType}") instead of binary GLB for "${modelUrl}"`,
+        attempt
+      );
+    }
+
+    return await Promise.race([response.arrayBuffer(), abortPromise]);
+  } catch (err) {
+    if (err instanceof RigLoadError) {
+      throw err;
+    }
+    if (outerSignal.aborted) {
+      throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
+    }
+    if (timedOut) {
+      throw new RigLoadError(
+        "network",
+        `Timed out after ${timeoutMs}ms fetching "${modelUrl}"`,
+        attempt
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outerSignal.removeEventListener("abort", onOuterAbort);
+  }
+}
+
+async function fetchCharacterGlbWithRetry(
+  modelUrl: string,
+  signal: AbortSignal
+): Promise<LoadedTemplateEntry> {
+  const maxAttempts = 1 + MAX_TRANSIENT_FETCH_RETRIES;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal.aborted) {
+      throw new RigLoadError("disposed", `Character fetch cancelled for "${modelUrl}"`, attempt);
+    }
+    let arrayBuffer: ArrayBuffer;
+    try {
+      arrayBuffer = await fetchGlbArrayBufferWithBoundedTimeout(
+        modelUrl,
+        signal,
+        characterFetchTimeoutMs,
+        attempt
+      );
+    } catch (err) {
+      if (err instanceof RigLoadError) {
+        if (err.kind === "disposed" || err.kind === "html_fallback" || err.kind === "invalid_glb_header") {
+          throw err;
+        }
+        if (err.kind === "http_status") {
+          const status = err.statusCode ?? 0;
+          const isTransient = status >= 500 || status === 408 || status === 429;
+          if (isTransient && attempt < maxAttempts && !signal.aborted) {
+            await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt, signal);
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (attempt < maxAttempts && !signal.aborted) {
+        await delayMs(FETCH_RETRY_BASE_DELAY_MS * attempt, signal);
+        continue;
+      }
+      if (err instanceof RigLoadError) {
+        throw err;
+      }
+      throw new RigLoadError(
+        "network",
+        `Network error fetching "${modelUrl}" after ${attempt} attempts: ${err instanceof Error ? err.message : String(err)}`,
+        attempt
+      );
+    }
+
+    assertValidGlbBuffer(arrayBuffer, modelUrl, attempt);
+
+    try {
+      const scene = await parseCharacterGlbBuffer(arrayBuffer);
+      return { scene, attempts: attempt };
+    } catch (err) {
+      if (err instanceof RigLoadError) {
+        throw new RigLoadError(err.kind, err.message, attempt, err.statusCode);
+      }
+      throw new RigLoadError(
+        "decode",
+        `Failed decoding GLB "${modelUrl}": ${err instanceof Error ? err.message : String(err)}`,
+        attempt
+      );
+    }
+  }
+
+  throw new RigLoadError("unknown", `Exhausted retries fetching "${modelUrl}"`, maxAttempts);
+}
+
+function acquireCharacterTemplateSlot(modelUrl: string): TemplateCacheSlot {
+  const existing = templateCache.get(modelUrl);
+  if (existing) {
+    existing.refCount += 1;
+    return existing;
+  }
+
+  const abortController = new AbortController();
+  let rawPromise: Promise<LoadedTemplateEntry>;
+  if (customTemplateLoader) {
+    rawPromise = customTemplateLoader(modelUrl).then((scene) => ({ scene, attempts: 1 }));
+  } else if (typeof globalThis.fetch === "function") {
+    rawPromise = fetchCharacterGlbWithRetry(modelUrl, abortController.signal);
+  } else {
+    rawPromise = sharedLoader.loadAsync(modelUrl).then((gltf) => ({
+      scene: gltf.scene,
+      attempts: 1,
+    }));
+  }
+
+  const slot: TemplateCacheSlot = {
+    url: modelUrl,
+    promise: Promise.resolve({ scene: new THREE.Group(), attempts: 0 }),
+    abortController,
+    settled: false,
+    refCount: 1,
+  };
 
   const loadPromise = rawPromise
-    .then((scene) => {
-      sanitizeTemplateSkinnedMeshes(scene);
-      return scene;
+    .then((entry) => {
+      sanitizeTemplateSkinnedMeshes(entry.scene);
+      validateCharacterTemplate(entry.scene, modelUrl, entry.attempts);
+      slot.settled = true;
+      return entry;
     })
     .catch((error: unknown) => {
-      templateCache.delete(modelUrl);
+      slot.settled = true;
+      if (templateCache.get(modelUrl) === slot) {
+        templateCache.delete(modelUrl);
+      }
       throw error;
     });
 
-  templateCache.set(modelUrl, loadPromise);
-  return loadPromise;
+  (slot as { promise: Promise<LoadedTemplateEntry> }).promise = loadPromise;
+  templateCache.set(modelUrl, slot);
+  return slot;
+}
+
+function releaseCharacterTemplateSlot(slot: TemplateCacheSlot | null): void {
+  if (!slot) return;
+  slot.refCount = Math.max(0, slot.refCount - 1);
+  if (slot.refCount === 0 && !slot.settled && templateCache.get(slot.url) === slot) {
+    slot.abortController.abort();
+    templateCache.delete(slot.url);
+  }
 }
 
 function cloneAndTuneMaterial(source: THREE.Material): THREE.Material {
@@ -533,10 +1194,19 @@ export class RiggedCharacter {
   public readonly root = new THREE.Group();
 
   private readonly targetHeightM: number;
+  private readonly instanceSeq: number;
+  private readonly phaseOffsetRad: number;
+  private readonly cadenceScale: number;
   private currentModelUrl: string;
   private mountedModelUrl: string | null = null;
+  private loadState: RigLoadState = "unloaded";
   private loadGeneration = 0;
+  private loadAttempts = 0;
+  private loadStartedAtMs: number | null = null;
+  private loadFinishedAtMs: number | null = null;
+  private lastLoadErrorKind: RigLoadErrorKind | null = null;
   private loadingInFlight = false;
+  private activeTemplateSlot: TemplateCacheSlot | null = null;
   private lastSwapError: string | null = null;
   private readyWaiters: Array<(ready: boolean) => void> = [];
   private disposed = false;
@@ -544,6 +1214,7 @@ export class RiggedCharacter {
   private modelWrapper: THREE.Group | null = null;
   private instanceMaterials: THREE.Material[] = [];
   private allMeshes: THREE.Mesh[] = [];
+  private totalBoneCount = 0;
   private headMeshSet = new Set<THREE.Mesh>();
   private firstPersonHeadHidden = false;
   private readonly restHeadScale = new THREE.Vector3(1, 1, 1);
@@ -577,16 +1248,24 @@ export class RiggedCharacter {
   private gaitPhase = 0;
   private idleTime = 0;
   private stateTime = 0;
+  private boundsRefreshAccumS = 0;
   private smoothedSpeedMs = 0;
   private smoothedMountedDynPitch = 0;
+  private smoothedGazeYawRad = 0;
+  private smoothedGazePitchRad = 0;
   private dodgeDirection: 1 | -1 = 1;
   private lastMountedTargets: MountedSeatTargets | null = null;
 
   public constructor(modelUrl: string, targetHeightM = 1.78) {
     this.targetHeightM = clamp(targetHeightM, 1.0, 2.4);
+    this.instanceSeq = ++nextCharacterInstanceSeq;
+    const urlHash = hashStringDeterministic(modelUrl);
+    this.phaseOffsetRad =
+      ((this.instanceSeq * GOLDEN_ANGLE_RAD + (urlHash % 997) * 0.017) % TAU + TAU) % TAU;
+    this.cadenceScale = 0.92 + ((this.instanceSeq * 0.61803398875) % 1) * 0.16;
     this.currentModelUrl = modelUrl;
     this.root.name = "RiggedCharacterRoot";
-    this.beginLoad(modelUrl);
+    this.beginLoad(modelUrl, false);
   }
 
   public isLoaded(): boolean {
@@ -595,6 +1274,28 @@ export class RiggedCharacter {
 
   public isReady(): boolean {
     return this.modelWrapper !== null && !this.disposed;
+  }
+
+  public getLoadState(): RigLoadState {
+    return this.loadState;
+  }
+
+  public getLoadTelemetry(): RigLoadTelemetry {
+    return {
+      state: this.loadState,
+      modelUrl: this.currentModelUrl,
+      mountedModelUrl: this.mountedModelUrl,
+      generation: this.loadGeneration,
+      attempts: this.loadAttempts,
+      startedAtMs: this.loadStartedAtMs,
+      finishedAtMs: this.loadFinishedAtMs,
+      errorKind: this.lastLoadErrorKind,
+      errorMessage: this.lastSwapError,
+    };
+  }
+
+  public getPhaseOffsetRad(): number {
+    return this.phaseOffsetRad;
   }
 
   public getModelUrl(): string {
@@ -625,6 +1326,149 @@ export class RiggedCharacter {
     });
   }
 
+  /**
+   * Clears any failed template cache entry for `currentModelUrl` (unless `skipCacheEvict`
+   * is passed for coordinated batch retries) and restarts rig loading cleanly.
+   */
+  public retryLoad(options?: { skipCacheEvict?: boolean }): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    if (!options?.skipCacheEvict) {
+      evictCharacterTemplateCache(this.currentModelUrl);
+    }
+    this.beginLoad(this.currentModelUrl, true);
+    return this.waitForReady();
+  }
+
+  /**
+   * Strict renderability audit verifying load readiness, mesh/bone counts, ancestor visibility,
+   * non-zero world scale, and finite non-degenerate world bounds (`VIS-03`, `VIS-04`, `VIS-08`).
+   */
+  public getRenderabilityReport(): RigRenderabilityReport {
+    this.root.updateWorldMatrix(true, true);
+
+    const rigReady = this.isReady();
+    const visibleAncestry = this.computeVisibleAncestry();
+
+    const rootScaleValid = hasNonZeroWorldScale(this.root);
+    const wrapperScaleValid = this.modelWrapper ? hasNonZeroWorldScale(this.modelWrapper) : true;
+    const nonZeroScale = rootScaleValid && wrapperScaleValid;
+
+    let meshCount = 0;
+    let skinnedMeshCount = 0;
+    let visibleMeshCount = 0;
+    let visibleSkinnedMeshCount = 0;
+    const liveBoundBones = new Set<THREE.Bone>();
+    let worldBoundsMin: [number, number, number] | null = null;
+    let worldBoundsMax: [number, number, number] | null = null;
+    let hasFiniteWorldBounds = false;
+
+    if (rigReady) {
+      scratchBoxA.makeEmpty();
+      this.root.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const posAttr = obj.geometry?.getAttribute("position");
+        if (!posAttr || posAttr.count === 0) return;
+
+        meshCount += 1;
+        let locallyVisible = true;
+        let cur: THREE.Object3D | null = obj;
+        while (cur && cur !== this.root) {
+          if (!cur.visible) {
+            locallyVisible = false;
+            break;
+          }
+          cur = cur.parent;
+        }
+        const meshVis = visibleAncestry && locallyVisible;
+        if (meshVis) {
+          visibleMeshCount += 1;
+        }
+
+        if (obj instanceof THREE.SkinnedMesh && isBoundSkinnedMeshWithValidSkeleton(obj)) {
+          skinnedMeshCount += 1;
+          for (const b of obj.skeleton.bones) {
+            liveBoundBones.add(b);
+          }
+          if (meshVis) {
+            visibleSkinnedMeshCount += 1;
+          }
+          if (locallyVisible && nonZeroScale) {
+            obj.computeBoundingBox();
+            if (obj.boundingBox && !obj.boundingBox.isEmpty()) {
+              scratchBoxB.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
+              scratchBoxA.union(scratchBoxB);
+            }
+            expandSkinnedMeshBounds(obj, SKINNED_BOUNDS_MARGIN_M);
+          }
+        }
+      });
+
+      if (
+        nonZeroScale &&
+        skinnedMeshCount > 0 &&
+        !scratchBoxA.isEmpty() &&
+        Number.isFinite(scratchBoxA.min.x) &&
+        Number.isFinite(scratchBoxA.min.y) &&
+        Number.isFinite(scratchBoxA.min.z) &&
+        Number.isFinite(scratchBoxA.max.x) &&
+        Number.isFinite(scratchBoxA.max.y) &&
+        Number.isFinite(scratchBoxA.max.z)
+      ) {
+        scratchBoxA.getSize(scratchVecC);
+        if (
+          Number.isFinite(scratchVecC.x) &&
+          Number.isFinite(scratchVecC.y) &&
+          Number.isFinite(scratchVecC.z) &&
+          scratchVecC.lengthSq() > 1e-6
+        ) {
+          hasFiniteWorldBounds = true;
+          worldBoundsMin = [scratchBoxA.min.x, scratchBoxA.min.y, scratchBoxA.min.z];
+          worldBoundsMax = [scratchBoxA.max.x, scratchBoxA.max.y, scratchBoxA.max.z];
+        }
+      }
+    }
+
+    let failureReason: string | null = null;
+    if (this.disposed) {
+      failureReason = "disposed";
+    } else if (this.loadState === "failed") {
+      failureReason = this.lastLoadErrorKind ? `load_failed:${this.lastLoadErrorKind}` : "load_failed";
+    } else if (this.loadState === "loading" && !rigReady) {
+      failureReason = "loading";
+    } else if (!rigReady) {
+      failureReason = "unloaded";
+    } else if (meshCount === 0 || skinnedMeshCount === 0) {
+      failureReason = meshCount === 0 ? "no_meshes" : "no_skinned_meshes";
+    } else if (!visibleAncestry) {
+      failureReason = "hidden_ancestor";
+    } else if (!nonZeroScale) {
+      failureReason = "zero_scale";
+    } else if (visibleSkinnedMeshCount === 0) {
+      failureReason = "no_visible_skinned_meshes";
+    } else if (visibleMeshCount === 0) {
+      failureReason = "no_visible_meshes";
+    } else if (!hasFiniteWorldBounds) {
+      failureReason = "invalid_world_bounds";
+    }
+
+    return {
+      rigReady,
+      loadState: this.loadState,
+      modelUrl: this.getModelUrl(),
+      meshCount,
+      skinnedMeshCount,
+      visibleMeshCount,
+      visibleSkinnedMeshCount,
+      boneCount: liveBoundBones.size,
+      visibleAncestry,
+      hasFiniteWorldBounds,
+      nonZeroScale,
+      worldBoundsMin,
+      worldBoundsMax,
+      failureReason,
+    };
+  }
+
   public resetActionTimer(): void {
     this.stateTime = 0;
     this.dodgeDirection = this.dodgeDirection === 1 ? -1 : 1;
@@ -644,8 +1488,9 @@ export class RiggedCharacter {
     ) {
       return;
     }
+    const isSameUrl = newModelUrl === this.currentModelUrl;
     this.currentModelUrl = newModelUrl;
-    this.beginLoad(newModelUrl);
+    this.beginLoad(newModelUrl, isSameUrl);
   }
 
   /**
@@ -704,31 +1549,50 @@ export class RiggedCharacter {
 
   /**
    * Advances on-foot procedural skeletal animation with smooth damped blending across
-   * idle, walk, run, jump, crouch, wave, punch, dodge, and knocked-down states.
+   * idle, walk, run, jump, crouch, wave, punch, dodge, social, and knocked-down states.
    */
   public update(
     dt: number,
     speedMs: number,
     grounded: boolean,
     crouching: boolean,
-    actionOverride?: CharacterActionState | null
+    actionOverride?: CharacterActionState | null,
+    gazeOffset?: CharacterGazeOffset | null
   ): void {
     if (this.disposed) return;
     const clampedDt = clamp(dt, 0, 0.1);
     const safeSpeed = Number.isFinite(speedMs) ? Math.max(0, speedMs) : 0;
+    const effectiveTargetSpeed = safeSpeed < STATIONARY_SPEED_THRESHOLD_MS ? 0 : safeSpeed;
 
     const exitingMounted = isMountedState(this.activeState);
     this.lastMountedTargets = null;
 
     if (exitingMounted) {
       // Clear vehicle speed & gait phase immediately so vehicle velocity never bleeds into on-foot walk/run (RI-08)
-      this.smoothedSpeedMs = safeSpeed;
+      this.smoothedSpeedMs = effectiveTargetSpeed;
       this.gaitPhase = 0;
     } else {
-      // Smooth locomotion speed for fluid acceleration/deceleration transitions
-      const speedBlend = 1 - Math.exp(-12 * clampedDt);
-      this.smoothedSpeedMs += (safeSpeed - this.smoothedSpeedMs) * speedBlend;
+      // Smooth locomotion speed with crisp deceleration so legs settle cleanly when stopping (ANM-02)
+      const accelRate = effectiveTargetSpeed < this.smoothedSpeedMs ? 16 : 12;
+      const speedBlend = clampedDt > 0 ? 1 - Math.exp(-accelRate * clampedDt) : 1;
+      this.smoothedSpeedMs += (effectiveTargetSpeed - this.smoothedSpeedMs) * speedBlend;
+      if (effectiveTargetSpeed === 0 && this.smoothedSpeedMs < 0.02) {
+        this.smoothedSpeedMs = 0;
+      }
     }
+
+    // Smooth optional head/neck gaze glance offset without rotating whole body (ANM-06, ANM-07)
+    const targetGazeYaw =
+      gazeOffset?.yawRad !== undefined && Number.isFinite(gazeOffset.yawRad)
+        ? clamp(gazeOffset.yawRad, -0.95, 0.95)
+        : 0;
+    const targetGazePitch =
+      gazeOffset?.pitchRad !== undefined && Number.isFinite(gazeOffset.pitchRad)
+        ? clamp(gazeOffset.pitchRad, -0.45, 0.45)
+        : 0;
+    const gazeBlend = clampedDt > 0 ? 1 - Math.exp(-8 * clampedDt) : 1;
+    this.smoothedGazeYawRad += (targetGazeYaw - this.smoothedGazeYawRad) * gazeBlend;
+    this.smoothedGazePitchRad += (targetGazePitch - this.smoothedGazePitchRad) * gazeBlend;
 
     const resolvedState = this.resolveState(
       this.smoothedSpeedMs,
@@ -736,7 +1600,8 @@ export class RiggedCharacter {
       crouching,
       actionOverride
     );
-    if (resolvedState !== this.activeState) {
+    const stateChanged = resolvedState !== this.activeState;
+    if (stateChanged) {
       this.activeState = resolvedState;
       this.stateTime = 0;
     }
@@ -744,16 +1609,20 @@ export class RiggedCharacter {
     this.idleTime += clampedDt;
     this.stateTime += clampedDt;
 
-    // Stride frequency matched directly to ground speed (freq = speedMs * 2.15)
+    // Stride frequency matched directly to ground speed; strictly frozen when speedMs < 0.14 (ANM-02)
     if (
-      safeSpeed > 0.12 &&
+      safeSpeed >= STATIONARY_SPEED_THRESHOLD_MS &&
+      this.smoothedSpeedMs >= STATIONARY_SPEED_THRESHOLD_MS &&
       grounded &&
+      resolvedState !== "idle" &&
       resolvedState !== "down" &&
       resolvedState !== "sit_bench" &&
+      resolvedState !== "converse" &&
+      resolvedState !== "wave" &&
       !isMountedState(resolvedState)
     ) {
-      const freq = safeSpeed * 2.15;
-      this.gaitPhase = (this.gaitPhase + clampedDt * freq) % (Math.PI * 2);
+      const freq = this.smoothedSpeedMs * 2.15;
+      this.gaitPhase = (this.gaitPhase + clampedDt * freq) % TAU;
     }
 
     if (!this.modelWrapper) return;
@@ -774,7 +1643,15 @@ export class RiggedCharacter {
           ? 1 - Math.exp(-blendRate * clampedDt)
           : 1;
     this.applyBlendedPose(alpha);
-    this.applyFirstPersonHeadVisibility();
+    if (this.firstPersonHeadHidden) {
+      this.applyFirstPersonHeadVisibility();
+    }
+
+    this.boundsRefreshAccumS += clampedDt;
+    if (stateChanged || exitingMounted || this.boundsRefreshAccumS >= BOUNDS_REFRESH_INTERVAL_S) {
+      this.boundsRefreshAccumS = 0;
+      this.refreshSkinnedMeshBounds();
+    }
   }
 
   /**
@@ -942,8 +1819,18 @@ export class RiggedCharacter {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    const wasInFlight = this.loadingInFlight;
     this.loadGeneration += 1;
     this.loadingInFlight = false;
+    releaseCharacterTemplateSlot(this.activeTemplateSlot);
+    this.activeTemplateSlot = null;
+    this.loadState = "unloaded";
+    this.mountedModelUrl = null;
+    if (wasInFlight) {
+      this.lastLoadErrorKind = "disposed";
+      this.lastSwapError = "Character disposed before rig load completed";
+      this.loadFinishedAtMs = Date.now();
+    }
     this.lastMountedTargets = null;
     this.desiredAccessories = [];
     this.mountedAccessoriesDirty = false;
@@ -980,8 +1867,8 @@ export class RiggedCharacter {
 
   private applyFirstPersonHeadVisibility(): void {
     if (!this.modelWrapper) return;
-    for (const mesh of this.allMeshes) {
-      mesh.visible = this.headMeshSet.has(mesh) ? !this.firstPersonHeadHidden : true;
+    for (const mesh of this.headMeshSet) {
+      mesh.visible = !this.firstPersonHeadHidden;
     }
 
     const helmetSlot = this.mountedAccessories.get("helmet");
@@ -1012,28 +1899,71 @@ export class RiggedCharacter {
     if (!grounded) return "jump";
     if (crouching) return "crouch";
     if (speedMs >= 5.2) return "run";
-    if (speedMs > 0.22) return "walk";
+    if (speedMs >= STATIONARY_SPEED_THRESHOLD_MS) return "walk";
     return "idle";
   }
 
-  private beginLoad(modelUrl: string): void {
+  private refreshSkinnedMeshBounds(): void {
+    if (!this.modelWrapper) return;
+    this.root.updateMatrixWorld(true);
+    for (const mesh of this.allMeshes) {
+      if (mesh instanceof THREE.SkinnedMesh) {
+        expandSkinnedMeshBounds(mesh, SKINNED_BOUNDS_MARGIN_M);
+      }
+    }
+  }
+
+  private beginLoad(modelUrl: string, accumulateAttempts: boolean): void {
     const generation = ++this.loadGeneration;
+    const baseAttempts = accumulateAttempts ? this.loadAttempts : 0;
+    releaseCharacterTemplateSlot(this.activeTemplateSlot);
+    this.activeTemplateSlot = null;
+
     this.loadingInFlight = true;
-    loadCharacterTemplate(modelUrl)
-      .then((template) => {
+    this.loadStartedAtMs = Date.now();
+    this.loadFinishedAtMs = null;
+    this.loadAttempts = baseAttempts + 1;
+    if (this.modelWrapper === null) {
+      this.loadState = "loading";
+    }
+
+    const slot = acquireCharacterTemplateSlot(modelUrl);
+    this.activeTemplateSlot = slot;
+
+    slot.promise
+      .then((entry) => {
+        if (this.activeTemplateSlot === slot) {
+          releaseCharacterTemplateSlot(slot);
+          this.activeTemplateSlot = null;
+        }
         if (this.disposed || generation !== this.loadGeneration) return;
-        this.mountTemplate(template);
+        this.mountTemplate(entry.scene);
         this.mountedModelUrl = modelUrl;
         this.currentModelUrl = modelUrl;
+        this.loadState = "ready";
+        this.loadAttempts = baseAttempts + entry.attempts;
+        this.loadFinishedAtMs = Date.now();
+        this.lastLoadErrorKind = null;
         this.lastSwapError = null;
         this.loadingInFlight = false;
         this.resolveReadyWaiters(true);
       })
       .catch((error: unknown) => {
+        if (this.activeTemplateSlot === slot) {
+          releaseCharacterTemplateSlot(slot);
+          this.activeTemplateSlot = null;
+        }
         if (this.disposed || generation !== this.loadGeneration) return;
-        this.lastSwapError = error instanceof Error ? error.message : String(error);
-        if (this.mountedModelUrl !== null) {
+        const classified = classifyLoadError(error);
+        this.loadAttempts = baseAttempts + classified.attempts;
+        this.loadFinishedAtMs = Date.now();
+        this.lastLoadErrorKind = classified.kind;
+        this.lastSwapError = classified.message;
+        if (this.modelWrapper !== null && this.mountedModelUrl !== null) {
           this.currentModelUrl = this.mountedModelUrl;
+          this.loadState = "ready";
+        } else {
+          this.loadState = "failed";
         }
         this.loadingInFlight = false;
         console.warn(`[RiggedCharacter] Failed to load "${modelUrl}":`, error);
@@ -1071,6 +2001,7 @@ export class RiggedCharacter {
     }
     this.instanceMaterials = [];
     this.allMeshes = [];
+    this.totalBoneCount = 0;
     this.headMeshSet.clear();
     this.bindings.clear();
     this.restQuaternions.clear();
@@ -1263,6 +2194,7 @@ export class RiggedCharacter {
 
     this.instanceMaterials = newMaterials;
     this.allMeshes = allMeshes;
+    this.totalBoneCount = allBones.length;
     this.headMeshSet = headMeshSet;
     this.modelWrapper = wrapper;
     this.hipsCurrentOffsetM.set(0, 0, 0);
@@ -1281,6 +2213,9 @@ export class RiggedCharacter {
       this.applyBlendedPose(1.0);
       this.applyFirstPersonHeadVisibility();
     }
+
+    // Refresh SkinnedMesh bounds after initial pose snap so frustum bounds reflect live pose (GPU-03, VIS-08)
+    this.refreshSkinnedMeshBounds();
   }
 
   private resolveAccessoryHostBinding(kind: CharacterAccessoryKind): BoneBinding | null {
@@ -1655,8 +2590,8 @@ export class RiggedCharacter {
       scratchVecB.sub(scratchVecA);
       if (scratchVecB.lengthSq() > 1e-6) {
         scratchVecB.normalize();
-        // If exported in T-pose / A-pose (arm pointing outward instead of downward), drop naturally beside hip
-        if (scratchVecB.y > -0.75) {
+        // Drop T-pose or A-pose outward arms cleanly to natural hanging posture beside hips
+        if (scratchVecB.y > -0.96) {
           this.armDropCharL.setFromUnitVectors(scratchVecB, RELAXED_ARM_DIR_L);
         }
       }
@@ -1670,7 +2605,7 @@ export class RiggedCharacter {
       scratchVecB.sub(scratchVecA);
       if (scratchVecB.lengthSq() > 1e-6) {
         scratchVecB.normalize();
-        if (scratchVecB.y > -0.75) {
+        if (scratchVecB.y > -0.96) {
           this.armDropCharR.setFromUnitVectors(scratchVecB, RELAXED_ARM_DIR_R);
         }
       }
@@ -1682,13 +2617,13 @@ export class RiggedCharacter {
     for (const binding of this.bindings.values()) {
       binding.targetDeltaChar.copy(IDENTITY_QUAT);
     }
-    // Natural relaxed shoulder slope & hanging arms as baseline
-    this.setEulerDelta("shoulderL", 0, 0, -0.06);
-    this.setEulerDelta("shoulderR", 0, 0, 0.06);
+    // Natural relaxed shoulder slope & hanging arms with soft ~0.16 rad elbow bend as baseline
+    this.setEulerDelta("shoulderL", 0, 0, -0.04);
+    this.setEulerDelta("shoulderR", 0, 0, 0.04);
     this.setArmPose("L", 0, 0, 0);
     this.setArmPose("R", 0, 0, 0);
-    this.setElbowFlex("L", 0.14);
-    this.setElbowFlex("R", 0.14);
+    this.setElbowFlex("L", 0.16);
+    this.setElbowFlex("R", 0.16);
   }
 
   private setEulerDelta(key: RigBoneKey, rx: number, ry: number, rz: number): void {
@@ -1840,6 +2775,36 @@ export class RiggedCharacter {
       case "carry_sketchbook":
         this.composeCarrySketchbookPose(speedMs);
         break;
+    }
+
+    // Apply optional additive neck/head gaze glance offset without rotating whole body (ANM-06, ANM-07)
+    if (
+      state !== "down" &&
+      !isMountedState(state) &&
+      (Math.abs(this.smoothedGazeYawRad) > 1e-5 || Math.abs(this.smoothedGazePitchRad) > 1e-5)
+    ) {
+      const neckBinding = this.bindings.get("neck");
+      if (neckBinding) {
+        scratchEuler.set(
+          this.smoothedGazePitchRad * 0.35,
+          this.smoothedGazeYawRad * 0.35,
+          0,
+          "YXZ"
+        );
+        scratchQuatA.setFromEuler(scratchEuler);
+        neckBinding.targetDeltaChar.premultiply(scratchQuatA);
+      }
+      const headBinding = this.bindings.get("head");
+      if (headBinding) {
+        scratchEuler.set(
+          this.smoothedGazePitchRad * 0.65,
+          this.smoothedGazeYawRad * 0.65,
+          0,
+          "YXZ"
+        );
+        scratchQuatA.setFromEuler(scratchEuler);
+        headBinding.targetDeltaChar.premultiply(scratchQuatA);
+      }
     }
 
     // Keep upper-leg poses strictly uniform in upright character space on both man_* (UpperLeg under Hips)
@@ -2148,8 +3113,11 @@ export class RiggedCharacter {
       this.applyWorldSpaceCharOrientation("footR", scratchQuatRootWorld, 0.1, -0.06, 0);
     }
 
-    this.applyFirstPersonHeadVisibility();
+    if (this.firstPersonHeadHidden) {
+      this.applyFirstPersonHeadVisibility();
+    }
     this.root.updateMatrixWorld(true);
+    this.refreshSkinnedMeshBounds();
   }
 
   private applyBindingImmediate(key: RigBoneKey): void {
@@ -2164,49 +3132,59 @@ export class RiggedCharacter {
   }
 
   private composeIdlePose(): void {
-    const t = this.idleTime;
-    const breath = Math.sin(t * 1.9);
-    const sway = Math.sin(t * 0.7);
-    const headGlanceY = Math.sin(t * 0.55) * 0.13 + Math.sin(t * 0.23) * 0.06;
-    const headGlanceX = Math.sin(t * 0.9) * 0.03;
+    // Deterministic per-instance phase & cadence offset prevents crowds from breathing in lockstep (ANM-06)
+    const t = this.idleTime * this.cadenceScale + this.phaseOffsetRad;
+    const breath = Math.sin(t * 1.75);
+    const weightShift = Math.sin(t * 0.58);
+    const headGlanceY = Math.sin(t * 0.48) * 0.11 + Math.sin(t * 0.21 + 1.1) * 0.05;
+    const headGlanceX = Math.sin(t * 0.78) * 0.025;
 
-    this.hipsTargetOffsetM.set(sway * 0.012, breath * 0.005, 0);
-    this.setEulerDelta("hips", 0, sway * 0.02, sway * 0.015);
-    this.setEulerDelta("abdomen", breath * 0.01, -sway * 0.015, -sway * 0.01);
-    this.setEulerDelta("torso", breath * 0.014, 0, 0);
-    this.setEulerDelta("chest", breath * 0.022, 0, 0);
-    this.setEulerDelta("neck", -breath * 0.01, headGlanceY * 0.35, 0);
-    this.setEulerDelta("head", headGlanceX, headGlanceY * 0.65, Math.sin(t * 0.42) * 0.025);
+    this.hipsTargetOffsetM.set(
+      weightShift * 0.015,
+      breath * 0.0045 - Math.abs(weightShift) * 0.003,
+      0
+    );
+    this.setEulerDelta("hips", 0.005, weightShift * 0.022, weightShift * 0.016);
+    this.setEulerDelta("abdomen", breath * 0.01, -weightShift * 0.016, -weightShift * 0.011);
+    this.setEulerDelta("torso", breath * 0.015, -weightShift * 0.006, -weightShift * 0.005);
+    this.setEulerDelta("chest", breath * 0.02, 0, 0);
+    this.setEulerDelta("shoulderL", 0, 0, -0.04 + breath * 0.012);
+    this.setEulerDelta("shoulderR", 0, 0, 0.04 - breath * 0.012);
+    this.setEulerDelta("neck", -breath * 0.009, headGlanceY * 0.35, 0);
+    this.setEulerDelta("head", headGlanceX, headGlanceY * 0.65, Math.sin(t * 0.38) * 0.022);
 
-    this.setArmPose("L", breath * 0.02, 0, 0.02 + breath * 0.015);
-    this.setArmPose("R", -breath * 0.02, 0, 0.02 + breath * 0.015);
-    this.setElbowFlex("L", 0.15 + breath * 0.02);
-    this.setElbowFlex("R", 0.15 + breath * 0.02);
+    // Relaxed natural arms hanging beside hips with soft ~0.16 rad elbow bend
+    this.setArmPose("L", breath * 0.018 + weightShift * 0.012, 0.02, 0.008 + breath * 0.008);
+    this.setArmPose("R", -breath * 0.016 - weightShift * 0.012, -0.02, 0.008 + breath * 0.008);
+    this.setElbowFlex("L", 0.16 + breath * 0.018);
+    this.setElbowFlex("R", 0.16 - breath * 0.014);
 
-    this.setEulerDelta("upperLegL", 0.02, 0.03, 0.02);
-    this.setEulerDelta("upperLegR", -0.02, -0.03, -0.02);
-    this.setKneeFlex("L", 0.04);
-    this.setKneeFlex("R", 0.04);
+    // Grounded natural standing stance with subtle weight-shift knee softness (no leg cycling)
+    this.setEulerDelta("upperLegL", 0.015, 0.025, 0.018);
+    this.setEulerDelta("upperLegR", -0.015, -0.025, -0.018);
+    this.setKneeFlex("L", 0.035 + Math.max(0, weightShift) * 0.022);
+    this.setKneeFlex("R", 0.035 + Math.max(0, -weightShift) * 0.022);
   }
 
   private composeLocomotionPose(speedMs: number): void {
     const phase = this.gaitPhase;
     const s = Math.sin(phase);
     const runBlend = clamp((speedMs - 4.2) / 3.4, 0, 1);
-    const moveAmp = clamp(speedMs / 3.8, 0.28, 1.0);
+    // Smooth amplitude ramp from 0 at stationary threshold (0.14 m/s) up to full walk/run stride (ANM-02)
+    const moveAmp = clamp((speedMs - STATIONARY_SPEED_THRESHOLD_MS) / 2.9, 0, 1);
 
     // Inverted-pendulum hip bounce (peaks at mid-stance, dips at heel-strike) + subtle pelvis twist
-    const bounceAmp = lerp(0.026 * moveAmp, 0.064, runBlend);
-    const baseDrop = lerp(0.012 * moveAmp, 0.044, runBlend);
+    const bounceAmp = lerp(0.025 * moveAmp, 0.064, runBlend);
+    const baseDrop = lerp(0.011 * moveAmp, 0.044, runBlend);
     this.hipsTargetOffsetM.set(
-      s * lerp(0.014 * moveAmp, 0.022, runBlend),
+      s * lerp(0.013 * moveAmp, 0.022, runBlend),
       Math.cos(phase * 2) * bounceAmp - baseDrop,
       0
     );
 
     const hipsYaw = -s * lerp(0.075 * moveAmp, 0.14, runBlend);
-    const hipsRoll = s * lerp(0.028 * moveAmp, 0.048, runBlend);
-    this.setEulerDelta("hips", lerp(0.02, 0.06, runBlend), hipsYaw, hipsRoll);
+    const hipsRoll = s * lerp(0.026 * moveAmp, 0.048, runBlend);
+    this.setEulerDelta("hips", lerp(0.018 * moveAmp, 0.06, runBlend), hipsYaw, hipsRoll);
 
     // Progressive forward torso lean while sprinting + counter-rotation against pelvis
     const forwardLean = lerp(0.045 * moveAmp, 0.26, runBlend);
@@ -2220,7 +3198,7 @@ export class RiggedCharacter {
     this.setEulerDelta("head", -forwardLean * 0.48, -counterYaw * 0.4, 0);
 
     // Opposing thigh swing (negative X rotates leg forward toward +Z)
-    const thighAmp = lerp(0.52 * moveAmp, 0.92, runBlend);
+    const thighAmp = lerp(0.54 * moveAmp, 0.92, runBlend);
     this.setEulerDelta("upperLegL", -s * thighAmp, 0, 0);
     this.setEulerDelta("upperLegR", s * thighAmp, 0, 0);
 
@@ -2228,27 +3206,33 @@ export class RiggedCharacter {
     const swingRecoveryL = Math.max(0, Math.cos(phase + 0.35));
     const swingRecoveryR = Math.max(0, -Math.cos(phase + 0.35));
     const kneePeak = lerp(0.84 * moveAmp, 1.48, runBlend);
-    const stanceSoftL = 0.05 + Math.max(0, -s) * 0.08;
-    const stanceSoftR = 0.05 + Math.max(0, s) * 0.08;
+    const stanceSoftL = 0.04 + Math.max(0, -s) * 0.08 * moveAmp;
+    const stanceSoftR = 0.04 + Math.max(0, s) * 0.08 * moveAmp;
     this.setKneeFlex("L", stanceSoftL + swingRecoveryL * kneePeak);
     this.setKneeFlex("R", stanceSoftR + swingRecoveryR * kneePeak);
 
     // Ankle dorsiflexion on heel-strike & push-off plantarflexion
     const ankleAmp = lerp(0.18 * moveAmp, 0.28, runBlend);
-    this.setEulerDelta("footL", -s * ankleAmp + swingRecoveryL * 0.14, 0, 0);
-    this.setEulerDelta("footR", s * ankleAmp + swingRecoveryR * 0.14, 0, 0);
+    this.setEulerDelta("footL", -s * ankleAmp + swingRecoveryL * 0.14 * moveAmp, 0, 0);
+    this.setEulerDelta("footR", s * ankleAmp + swingRecoveryR * 0.14 * moveAmp, 0, 0);
 
-    // Opposing arm swing with natural elbow bend (deeper pump while sprinting)
+    // Opposing arm counter-swing hanging naturally beside torso with relaxed elbow bend
     const armAmp = lerp(0.46 * moveAmp, 0.94, runBlend);
-    const armOutward = lerp(0.05, 0.11, runBlend);
+    const armOutward = lerp(0.016, 0.06, runBlend);
     const forwardBias = runBlend * 0.12;
     this.setArmPose("L", s * armAmp - forwardBias, 0, armOutward);
     this.setArmPose("R", -s * armAmp - forwardBias, 0, armOutward);
 
-    const baseElbow = lerp(0.28 * moveAmp + 0.1, 1.24, runBlend);
-    const elbowDyn = lerp(0.22 * moveAmp, 0.34, runBlend);
-    this.setElbowFlex("L", baseElbow + Math.max(0, -s) * elbowDyn - Math.max(0, s) * 0.1);
-    this.setElbowFlex("R", baseElbow + Math.max(0, s) * elbowDyn - Math.max(0, -s) * 0.1);
+    const baseElbow = lerp(0.16 + 0.2 * moveAmp, 1.18, runBlend);
+    const elbowDyn = lerp(0.2 * moveAmp, 0.34, runBlend);
+    this.setElbowFlex(
+      "L",
+      baseElbow + Math.max(0, -s) * elbowDyn - Math.max(0, s) * 0.08 * moveAmp
+    );
+    this.setElbowFlex(
+      "R",
+      baseElbow + Math.max(0, s) * elbowDyn - Math.max(0, -s) * 0.08 * moveAmp
+    );
   }
 
   private composeJumpPose(): void {
@@ -2452,96 +3436,104 @@ export class RiggedCharacter {
   }
 
   private composeSitBenchPose(): void {
-    const t = this.idleTime;
-    const breath = Math.sin(t * 1.7);
-    const sway = Math.sin(t * 0.55);
-    const glanceY = Math.sin(t * 0.45) * 0.2;
+    const t = this.idleTime * this.cadenceScale + this.phaseOffsetRad;
+    const breath = Math.sin(t * 1.65);
+    const sway = Math.sin(t * 0.48);
+    const glanceY = Math.sin(t * 0.4) * 0.16;
 
-    // Lower pelvis to natural courtyard bench height (~0.48 m) with grounded feet
-    const benchDropY = -(this.restHipsHeightM - 0.48);
-    this.hipsTargetOffsetM.set(sway * 0.014, benchDropY + breath * 0.004, -0.05);
-    this.setEulerDelta("hips", -0.04, sway * 0.03, sway * 0.015);
-    this.setEulerDelta("abdomen", 0.05 + breath * 0.01, -sway * 0.02, -sway * 0.01);
-    this.setEulerDelta("torso", 0.06 + breath * 0.014, 0, 0);
+    // Grounded pelvis drop at courtyard bench height (~0.47 m) with anchored root so feet never slide
+    const benchDropY = -(this.restHipsHeightM - 0.47);
+    this.hipsTargetOffsetM.set(0, benchDropY, -0.05);
+    this.setEulerDelta("hips", -0.03, 0, 0);
+    this.setEulerDelta("abdomen", 0.04 + breath * 0.01, sway * 0.02, sway * 0.012);
+    this.setEulerDelta("torso", 0.055 + breath * 0.014, -sway * 0.01, -sway * 0.008);
     this.setEulerDelta("chest", 0.03 + breath * 0.018, 0, 0);
-    this.setEulerDelta("neck", -0.04, glanceY * 0.45, 0);
-    this.setEulerDelta("head", -0.04 + Math.sin(t * 0.8) * 0.025, glanceY * 0.55, Math.sin(t * 0.35) * 0.03);
+    this.setEulerDelta("neck", -0.035, glanceY * 0.42, 0);
+    this.setEulerDelta(
+      "head",
+      -0.035 + Math.sin(t * 0.72) * 0.02,
+      glanceY * 0.58,
+      Math.sin(t * 0.32) * 0.025
+    );
 
-    // Bent seated knees (~85 deg thigh forward, ~85 deg shin back -> feet flat on pavement)
-    this.setEulerDelta("upperLegL", -1.46, 0.09, 0.06);
-    this.setEulerDelta("upperLegR", -1.46, -0.09, -0.06);
-    this.setKneeFlex("L", 1.48);
-    this.setKneeFlex("R", 1.48);
+    // Relaxed seated knee/ankle alignment with level planted feet (zero sliding)
+    this.setEulerDelta("upperLegL", -1.48, 0.07, 0.05);
+    this.setEulerDelta("upperLegR", -1.48, -0.07, -0.05);
+    this.setKneeFlex("L", 1.5);
+    this.setKneeFlex("R", 1.5);
     this.setEulerDelta("footL", 0.02, 0.04, 0);
     this.setEulerDelta("footR", 0.02, -0.04, 0);
 
     // Relaxed forearms resting naturally above lap/thighs
-    this.setArmPose("L", -0.46 + breath * 0.015, 0.14, 0.08);
-    this.setArmPose("R", -0.44 - breath * 0.015, -0.14, 0.08);
-    this.setElbowFlex("L", 0.92 + breath * 0.02);
-    this.setElbowFlex("R", 0.88 - breath * 0.02);
+    this.setArmPose("L", -0.44 + breath * 0.012, 0.12, 0.04);
+    this.setArmPose("R", -0.42 - breath * 0.012, -0.12, 0.04);
+    this.setElbowFlex("L", 0.9 + breath * 0.018);
+    this.setElbowFlex("R", 0.86 - breath * 0.018);
   }
 
   private composePhoneGlancePose(speedMs: number): void {
-    const t = this.idleTime;
-    if (speedMs > 0.22) {
+    const t = this.idleTime * this.cadenceScale + this.phaseOffsetRad;
+    if (speedMs >= STATIONARY_SPEED_THRESHOLD_MS) {
       this.composeLocomotionPose(Math.min(speedMs, 3.2));
     } else {
       this.composeIdlePose();
     }
 
-    // Gentle downward gaze toward phone held in right hand
-    this.setEulerDelta("neck", 0.2 + Math.sin(t * 1.1) * 0.02, -0.08, -0.03);
+    // Gentle downward tilt toward phone held comfortably near chest
+    this.setEulerDelta("neck", 0.18 + Math.sin(t * 0.95) * 0.018, -0.07, -0.025);
     this.setEulerDelta(
       "head",
-      0.3 + Math.sin(t * 0.9) * 0.03,
-      -0.14 + Math.sin(t * 0.6) * 0.04,
-      -0.05
+      0.26 + Math.sin(t * 0.8) * 0.022,
+      -0.12 + Math.sin(t * 0.52) * 0.03,
+      -0.04
     );
 
-    // Right forearm raised casually toward chest/eye sightline
-    this.setEulerDelta("shoulderR", 0, 0.05, 0.03);
-    this.setArmPose("R", -0.64 + Math.sin(t * 1.3) * 0.02, -0.22, 0.1);
-    this.setElbowFlex("R", 1.72 + Math.sin(t * 1.6) * 0.03);
-    this.setEulerDelta("handR", -0.18, 0.14, 0.08);
+    // Right forearm held comfortably near chest/sternum without outward elbow splay
+    this.setEulerDelta("shoulderR", 0, 0.04, 0.02);
+    this.setArmPose("R", -0.58 + Math.sin(t * 1.1) * 0.015, -0.24, 0.06);
+    this.setElbowFlex("R", 1.68 + Math.sin(t * 1.3) * 0.025);
+    this.setEulerDelta("handR", -0.16, 0.12, 0.06);
   }
 
   private composeConversePose(): void {
-    const t = this.idleTime;
-    const weight = Math.sin(t * 0.65);
-    const gestureR = Math.max(0, Math.sin(t * 2.1));
-    const gestureL = Math.max(0, Math.sin(t * 1.45 + 0.9));
-    const nod = Math.sin(t * 2.4) * 0.05;
+    const t = this.idleTime * this.cadenceScale + this.phaseOffsetRad;
+    const breath = Math.sin(t * 1.7);
+    const weight = Math.sin(t * 0.52);
 
-    this.hipsTargetOffsetM.set(weight * 0.02, Math.sin(t * 1.8) * 0.005, 0);
-    this.setEulerDelta("hips", 0.01, 0.12 + weight * 0.04, weight * 0.02);
-    this.setEulerDelta("abdomen", 0.02, -0.04 + weight * 0.02, -weight * 0.015);
-    this.setEulerDelta("torso", 0.025, -0.05 + gestureR * 0.03, 0);
-    this.setEulerDelta("chest", 0.02, -0.03 + gestureR * 0.025, 0);
-    this.setEulerDelta("neck", nod * 0.4, 0.04 + Math.sin(t * 0.7) * 0.06, 0);
-    this.setEulerDelta(
-      "head",
-      nod * 0.7 - 0.02,
-      0.06 + Math.sin(t * 0.7) * 0.08,
-      Math.sin(t * 0.55) * 0.04
-    );
+    // Periodic listening nod clusters + natural gaze micro-turns instead of metronomic waving
+    const nodEnvelope = Math.max(0, Math.sin(t * 0.72 + 1.2));
+    const nod = Math.sin(t * 3.2) * 0.055 * nodEnvelope;
+    const gazeYaw = 0.04 + Math.sin(t * 0.55) * 0.07 + Math.sin(t * 0.23) * 0.035;
+    const gazeRoll = Math.sin(t * 0.42) * 0.035;
+
+    // Restrained single-hand emphasis cadence (right hand gestures calmly while left stays mostly relaxed)
+    const gestureR = Math.pow(Math.max(0, Math.sin(t * 1.45)), 1.6);
+    const leftRestShift = Math.max(0, Math.sin(t * 0.68 + 2.4)) * 0.16;
+
+    this.hipsTargetOffsetM.set(weight * 0.016, breath * 0.004, 0);
+    this.setEulerDelta("hips", 0.008, 0.08 + weight * 0.035, weight * 0.018);
+    this.setEulerDelta("abdomen", 0.016 + breath * 0.008, -0.03 + weight * 0.018, -weight * 0.012);
+    this.setEulerDelta("torso", 0.02 + breath * 0.01, -0.03 + gestureR * 0.025, 0);
+    this.setEulerDelta("chest", 0.016 + breath * 0.012, -0.02 + gestureR * 0.02, 0);
+    this.setEulerDelta("neck", nod * 0.42, gazeYaw * 0.4, 0);
+    this.setEulerDelta("head", nod * 0.68 - 0.015, gazeYaw * 0.6, gazeRoll);
 
     // Relaxed standing conversational stance
-    this.setEulerDelta("upperLegL", -0.04, 0.06, 0.03);
-    this.setEulerDelta("upperLegR", 0.05, -0.08, -0.03);
-    this.setKneeFlex("L", 0.07);
-    this.setKneeFlex("R", 0.05);
+    this.setEulerDelta("upperLegL", -0.03, 0.05, 0.025);
+    this.setEulerDelta("upperLegR", 0.04, -0.06, -0.025);
+    this.setKneeFlex("L", 0.06);
+    this.setKneeFlex("R", 0.045);
 
-    // Expressive alternating conversational hand gestures at chest/waist level
-    this.setArmPose("L", -0.34 - gestureL * 0.22, 0.14, 0.14 + gestureL * 0.06);
-    this.setElbowFlex("L", 0.95 + gestureL * 0.32);
-    this.setArmPose("R", -0.42 - gestureR * 0.26, -0.16, 0.16 + gestureR * 0.07);
-    this.setElbowFlex("R", 1.12 + gestureR * 0.34);
+    // Left arm stays mostly relaxed/poised; right hand provides restrained single-hand cadence at waist/chest level
+    this.setArmPose("L", -0.14 - leftRestShift * 0.18, 0.08, 0.03 + leftRestShift * 0.03);
+    this.setElbowFlex("L", 0.42 + leftRestShift * 0.24);
+    this.setArmPose("R", -0.36 - gestureR * 0.18, -0.14, 0.05 + gestureR * 0.045);
+    this.setElbowFlex("R", 1.08 + gestureR * 0.22);
   }
 
   private composeCarrySketchbookPose(speedMs: number): void {
-    const t = this.idleTime;
-    if (speedMs > 0.22) {
+    const t = this.idleTime * this.cadenceScale + this.phaseOffsetRad;
+    if (speedMs >= STATIONARY_SPEED_THRESHOLD_MS) {
       this.composeLocomotionPose(Math.min(speedMs, 3.8));
     } else {
       this.composeIdlePose();
@@ -2549,7 +3541,7 @@ export class RiggedCharacter {
 
     // Left forearm tucked snugly cradling architecture sketchbook folio at hip/rib height
     this.setEulerDelta("shoulderL", 0, -0.04, -0.04);
-    this.setArmPose("L", -0.24 + Math.sin(t * 1.5) * 0.015, 0.14, 0.08);
+    this.setArmPose("L", -0.24 + Math.sin(t * 1.5) * 0.015, 0.14, 0.05);
     this.setElbowFlex("L", 1.38 + Math.sin(t * 1.5) * 0.02);
     this.setEulerDelta("handL", 0.08, -0.12, -0.06);
   }

@@ -294,14 +294,251 @@ function sampleRoadPoint(road: WorldRoad, fraction: number): RoadSample | null {
   return null;
 }
 
+/**
+ * Normalize and merge an array of static geometries sharing the same material into a single
+ * indexed/non-indexed BufferGeometry, disposing all source geometries afterward.
+ */
+function mergeStaticGeometries(geos: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  const valid: THREE.BufferGeometry[] = [];
+  for (const g of geos) {
+    const pos = g.getAttribute("position");
+    if (!pos || pos.count === 0) {
+      g.dispose();
+      continue;
+    }
+    valid.push(g);
+  }
+  if (valid.length === 0) return null;
+  if (valid.length === 1) return valid[0]!;
+
+  const hasMixedIndex =
+    valid.some((g) => g.index !== null) && valid.some((g) => g.index === null);
+  const prepared: THREE.BufferGeometry[] = [];
+  const tempToDispose: THREE.BufferGeometry[] = [];
+
+  for (const src of valid) {
+    const work = hasMixedIndex && src.index !== null ? src.toNonIndexed() : src;
+    if (work !== src) tempToDispose.push(work);
+
+    if (!work.getAttribute("normal")) {
+      work.computeVertexNormals();
+    }
+    if (!work.getAttribute("uv")) {
+      const count = work.getAttribute("position").count;
+      work.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attrName of Object.keys(work.attributes)) {
+      if (attrName !== "position" && attrName !== "normal" && attrName !== "uv") {
+        work.deleteAttribute(attrName);
+      }
+    }
+    prepared.push(work);
+  }
+
+  const merged = mergeGeometries(prepared, false);
+  for (const g of tempToDispose) g.dispose();
+  for (const g of valid) g.dispose();
+  return merged ?? null;
+}
+
+/** Clone a primitive BufferGeometry and bake a local/world matrix directly into its vertices. */
+function cloneTransformedGeo(
+  src: THREE.BufferGeometry,
+  matrix: THREE.Matrix4
+): THREE.BufferGeometry {
+  const cloned = src.clone();
+  cloned.applyMatrix4(matrix);
+  return cloned;
+}
+
+/** Compute 2D point-to-segment distance in XZ meters. */
+function distanceToSegmentXZ(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const abLenSq = abx * abx + abz * abz;
+  if (abLenSq < 1e-6) return Math.hypot(px - ax, pz - az);
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / abLenSq));
+  return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+}
+
+/**
+ * Build a terrain-conforming circular travertine paver deck with planar [0..1] UVs matching
+ * `pbr.travertinePlaza` (16x16 repeat) so sloping roads never slice diagonally through a flat slab.
+ */
+function buildTerrainConformingPlazaDisc(
+  centerX: number,
+  centerZ: number,
+  radiusM: number,
+  yOffsetM: number,
+  radialRings: number,
+  angularSegs: number
+): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+
+  // Center vertex (index 0)
+  pos.push(centerX, sampleTerrainHeight(centerX, centerZ) + yOffsetM, centerZ);
+  uv.push(0.5, 0.5);
+
+  for (let r = 1; r <= radialRings; r++) {
+    const rad = (r / radialRings) * radiusM;
+    for (let s = 0; s < angularSegs; s++) {
+      const theta = (s / angularSegs) * Math.PI * 2;
+      const dx = Math.cos(theta) * rad;
+      const dz = Math.sin(theta) * rad;
+      const wx = centerX + dx;
+      const wz = centerZ + dz;
+      pos.push(wx, sampleTerrainHeight(wx, wz) + yOffsetM, wz);
+      uv.push(0.5 + dx / (2 * radiusM), 0.5 + dz / (2 * radiusM));
+    }
+  }
+
+  // Inner fan (CCW looking down from +Y)
+  for (let s = 0; s < angularSegs; s++) {
+    const next = (s + 1) % angularSegs;
+    idx.push(0, 1 + next, 1 + s);
+  }
+
+  // Concentric rings
+  for (let r = 1; r < radialRings; r++) {
+    const innerStart = 1 + (r - 1) * angularSegs;
+    const outerStart = 1 + r * angularSegs;
+    for (let s = 0; s < angularSegs; s++) {
+      const next = (s + 1) % angularSegs;
+      const i0 = innerStart + s;
+      const i1 = innerStart + next;
+      const o0 = outerStart + s;
+      const o1 = outerStart + next;
+      idx.push(i0, i1, o1, i0, o1, o0);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Build a recessed terrain-conforming stone perimeter apron curb ring around the Arrival Plaza,
+ * cleanly gapped where the drop-off lane enters/exits so road curbs meet the plaza border flush.
+ */
+function buildPlazaPerimeterApronCurb(
+  centerX: number,
+  centerZ: number,
+  innerRadiusM: number,
+  outerRadiusM: number,
+  innerBaseOffsetM: number,
+  topOffsetM: number,
+  outerSkirtOffsetM: number,
+  angularSegs: number,
+  shouldSkipMidpoint: (mx: number, mz: number) => boolean
+): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+
+  for (let s = 0; s < angularSegs; s++) {
+    const t0 = (s / angularSegs) * Math.PI * 2;
+    const t1 = ((s + 1) / angularSegs) * Math.PI * 2;
+    const tm = (t0 + t1) * 0.5;
+    const midR = (innerRadiusM + outerRadiusM) * 0.5;
+    const mx = centerX + Math.cos(tm) * midR;
+    const mz = centerZ + Math.sin(tm) * midR;
+    if (shouldSkipMidpoint(mx, mz)) continue;
+
+    const c0 = Math.cos(t0);
+    const s0 = Math.sin(t0);
+    const c1 = Math.cos(t1);
+    const s1 = Math.sin(t1);
+
+    const i0x = centerX + c0 * innerRadiusM;
+    const i0z = centerZ + s0 * innerRadiusM;
+    const i1x = centerX + c1 * innerRadiusM;
+    const i1z = centerZ + s1 * innerRadiusM;
+    const o0x = centerX + c0 * outerRadiusM;
+    const o0z = centerZ + s0 * outerRadiusM;
+    const o1x = centerX + c1 * outerRadiusM;
+    const o1z = centerZ + s1 * outerRadiusM;
+
+    const i0H = sampleTerrainHeight(i0x, i0z);
+    const i1H = sampleTerrainHeight(i1x, i1z);
+    const o0H = sampleTerrainHeight(o0x, o0z);
+    const o1H = sampleTerrainHeight(o1x, o1z);
+
+    const v0 = (s / angularSegs) * 44;
+    const v1 = ((s + 1) / angularSegs) * 44;
+
+    // Top coping face (+Y normal)
+    const topBase = pos.length / 3;
+    pos.push(
+      i0x, i0H + topOffsetM, i0z,
+      i1x, i1H + topOffsetM, i1z,
+      o1x, o1H + topOffsetM, o1z,
+      o0x, o0H + topOffsetM, o0z
+    );
+    norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    uv.push(0, v0, 0, v1, 0.4, v1, 0.4, v0);
+    idx.push(topBase, topBase + 1, topBase + 2, topBase, topBase + 2, topBase + 3);
+
+    // Inner step face (inward normal toward plaza center)
+    const inNx = -Math.cos(tm);
+    const inNz = -Math.sin(tm);
+    const inBase = pos.length / 3;
+    pos.push(
+      i0x, i0H + innerBaseOffsetM, i0z,
+      i1x, i1H + innerBaseOffsetM, i1z,
+      i1x, i1H + topOffsetM, i1z,
+      i0x, i0H + topOffsetM, i0z
+    );
+    norm.push(inNx, 0, inNz, inNx, 0, inNz, inNx, 0, inNz, inNx, 0, inNz);
+    uv.push(v0, 0, v1, 0, v1, 0.15, v0, 0.15);
+    idx.push(inBase, inBase + 1, inBase + 2, inBase, inBase + 2, inBase + 3);
+
+    // Outer foundation skirt (outward normal away from plaza center)
+    const outNx = Math.cos(tm);
+    const outNz = Math.sin(tm);
+    const outBase = pos.length / 3;
+    pos.push(
+      o0x, o0H + outerSkirtOffsetM, o0z,
+      o1x, o1H + outerSkirtOffsetM, o1z,
+      o1x, o1H + topOffsetM, o1z,
+      o0x, o0H + topOffsetM, o0z
+    );
+    norm.push(outNx, 0, outNz, outNx, 0, outNz, outNx, 0, outNz, outNx, 0, outNz);
+    uv.push(v0, 0, v1, 0, v1, 0.25, v0, 0.25);
+    idx.push(outBase, outBase + 2, outBase + 1, outBase, outBase + 3, outBase + 2);
+  }
+
+  if (pos.length === 0) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  return geo;
+}
+
 /** Build a terrain-conforming flat ribbon geometry along a 2D polyline with metric arc-length UVs. */
 function buildPolylineRibbon(
-  points: [number, number][],
+  rawPoints: [number, number][],
   width: number,
   yOffset: number,
   uvLengthScale: number
 ): THREE.BufferGeometry | null {
-  if (points.length < 2) return null;
+  if (rawPoints.length < 2) return null;
+  const points = subdividePolyline(rawPoints, 10);
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
@@ -840,13 +1077,20 @@ export function buildH12World(
 
   const [sx, , sz] = worldData.spawnPoint;
   const protectedZones: ClearanceZone[] = [
-    { x: sx, z: sz, radius: 4.5 }, // Spawn
+    { x: sx, z: sz, radius: 5.5 }, // Spawn
+    { x: 221.5, z: 297.0, radius: 6.5 }, // Bilal Qureshi Transit Plaza
+    { x: 225.0, z: 303.5, radius: 4.5 }, // Parked Commuter Motorcycle
+    { x: 227.5, z: 300.5, radius: 4.8 }, // Parked Touring Motorcycle
+    { x: 226.0, z: 294.0, radius: 4.8 }, // Transit Bike Bay North
+    { x: 229.5, z: 295.5, radius: 4.5 }, // Transit Bike Bay East
     { x: 218.0, z: 314.0, radius: 3.2 }, // Tariq
     { x: 206.0, z: 294.0, radius: 3.2 }, // Hamza
-    { x: 198.0, z: 318.0, radius: 3.2 }, // Bilal
+    { x: 192.0, z: 304.0, radius: 3.2 }, // Amina Rauf
+    { x: 205.5, z: 324.5, radius: 3.5 }, // Naveed Ansari
     { x: -10.0, z: 266.0, radius: 3.2 }, // Dr. Saima
     { x: -202.0, z: 194.0, radius: 3.2 }, // Zara
-    { x: 216.0, z: 304.0, radius: 4.6 }, // Parked Touring Sedan
+    { x: 220.4, z: 307.8, radius: 4.8 }, // Parked Touring Sedan
+    { x: 216.0, z: 304.0, radius: 4.6 }, // Arrival Bay Drop-off Apron
     { x: 212.0, z: 178.0, radius: 5.0 }, // Parked Electric Shuttle
     { x: -12.0, z: 256.0, radius: 4.4 }, // Parked Sport Hatch
     { x: -128.0, z: -118.0, radius: 3.0 }, // Parked E-Scooter
@@ -855,6 +1099,10 @@ export function buildH12World(
     { x: 252.0, z: 296.0, radius: 5.4 }, // Shop Columns
     { x: 256.0, z: 276.0, radius: 5.4 }, // Shop Balcony
   ];
+
+  // Generous pedestrian plaza corridor covering spawn, opening sightline, Bilal's Transit Plaza & motorcycles
+  const isInArrivalTransitCorridor = (x: number, z: number): boolean =>
+    x >= 214.0 && x <= 234.0 && z >= 288.0 && z <= 316.0;
 
   const isPointInsidePolygon = (px: number, pz: number, poly: [number, number][]): boolean => {
     let inside = false;
@@ -954,19 +1202,25 @@ export function buildH12World(
 
   // ---------------------------------------------------------------------------
   // 3. Central Knowledge Commons & Civic Hall Travertine Arrival Plaza
+  //    Terrain-conforming paver deck + recessed perimeter stone apron border (ART-04)
   // ---------------------------------------------------------------------------
-  const plazaY = sampleTerrainHeight(sx, sz) + 0.05;
-  const plazaGeo = trackGeo(new THREE.CylinderGeometry(22, 23, 0.35, 32));
+  const plazaCenterX = sx - 6;
+  const plazaCenterZ = sz;
+  const plazaRadiusM = 22.2;
+  const plazaGeo = trackGeo(
+    buildTerrainConformingPlazaDisc(plazaCenterX, plazaCenterZ, plazaRadiusM, 0.052, 10, 48)
+  );
   const plazaMesh = new THREE.Mesh(plazaGeo, pbr.travertinePlaza);
   plazaMesh.name = "H12_ArrivalPlaza";
-  plazaMesh.position.set(sx - 6, plazaY - 0.12, sz);
   plazaMesh.receiveShadow = true;
   root.add(plazaMesh);
 
   // Architectural stone planter centerpiece on the south side of the arrival plaza (clear of parked sedan)
+  const planterX = sx - 14;
+  const planterZ = sz + 11;
   const planterGeo = trackGeo(new THREE.CylinderGeometry(3.0, 3.4, 0.65, 24));
   const planterMesh = new THREE.Mesh(planterGeo, pbr.concrete);
-  planterMesh.position.set(sx - 14, plazaY + 0.28, sz + 11);
+  planterMesh.position.set(planterX, sampleTerrainHeight(planterX, planterZ) + 0.3, planterZ);
   planterMesh.castShadow = true;
   planterMesh.receiveShadow = true;
   root.add(planterMesh);
@@ -983,6 +1237,25 @@ export function buildH12World(
   const mainRoadGeos: THREE.BufferGeometry[] = [];
   const minorRoadGeos: THREE.BufferGeometry[] = [];
   const curbGeos: THREE.BufferGeometry[] = [];
+
+  const arrivalBayRoad = worldData.roads.find((r) => r.id === "road_1213442936") ?? null;
+  const plazaApronCurb = buildPlazaPerimeterApronCurb(
+    plazaCenterX,
+    plazaCenterZ,
+    plazaRadiusM - 0.32,
+    plazaRadiusM + 0.48,
+    0.045,
+    0.082,
+    -0.14,
+    48,
+    (mx, mz) => {
+      if (!arrivalBayRoad || arrivalBayRoad.points.length < 2) return false;
+      const [ax, az] = arrivalBayRoad.points[0]!;
+      const [bx, bz] = arrivalBayRoad.points[arrivalBayRoad.points.length - 1]!;
+      return distanceToSegmentXZ(mx, mz, ax, az, bx, bz) < arrivalBayRoad.width * 0.5 + 0.42;
+    }
+  );
+  if (plazaApronCurb) curbGeos.push(plazaApronCurb);
 
   for (const r of worldData.roads) {
     roadById.set(r.id, r);
@@ -1003,6 +1276,28 @@ export function buildH12World(
       const rightCurb = buildCurbStripGeometry(r.points, curbOffset, 0.22, 0.14, 0.06);
       if (leftCurb) curbGeos.push(leftCurb);
       if (rightCurb) curbGeos.push(rightCurb);
+    } else if (r.id === "road_1213442936" && r.points.length >= 2) {
+      // Recessed stone transit apron border & north drop-off bay cap along Knowledge Commons arrival lane
+      const apronOffset = r.width * 0.5 + 0.17;
+      const leftApron = buildCurbStripGeometry(r.points, -apronOffset, 0.34, 0.056, 0.05);
+      const rightApron = buildCurbStripGeometry(r.points, apronOffset, 0.34, 0.056, 0.05);
+      if (leftApron) curbGeos.push(leftApron);
+      if (rightApron) curbGeos.push(rightApron);
+
+      const [ax, az] = r.points[0]!;
+      const [bx, bz] = r.points[1]!;
+      const segLen = Math.hypot(bx - ax, bz - az) || 1;
+      const dirX = (bx - ax) / segLen;
+      const dirZ = (bz - az) / segLen;
+      const rightX = -dirZ;
+      const rightZ = dirX;
+      const capHalfSpan = r.width * 0.5 + 0.34;
+      const capPoints: [number, number][] = [
+        [ax - rightX * capHalfSpan, az - rightZ * capHalfSpan],
+        [ax + rightX * capHalfSpan, az + rightZ * capHalfSpan],
+      ];
+      const northCap = buildCurbStripGeometry(capPoints, 0.21, 0.42, 0.056, 0.05);
+      if (northCap) curbGeos.push(northCap);
     }
 
     // Place curved street lamp coordinates along primary avenues & vertical slice collectors
@@ -1082,13 +1377,12 @@ export function buildH12World(
     }
   }
   if (curbGeos.length > 0) {
-    const mergedCurbs = mergeGeometries(curbGeos, false);
-    for (const g of curbGeos) g.dispose();
+    const mergedCurbs = mergeStaticGeometries(curbGeos);
     if (mergedCurbs) {
       trackGeo(mergedCurbs);
       const curbMesh = new THREE.Mesh(mergedCurbs, pbr.concrete);
       curbMesh.name = "H12_RaisedCurbs";
-      curbMesh.castShadow = true;
+      curbMesh.castShadow = false;
       curbMesh.receiveShadow = true;
       roadGroup.add(curbMesh);
     }
@@ -1161,8 +1455,9 @@ export function buildH12World(
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Sports Pitches (8) & Animated Campus Reflection Pond (1)
+  // 5. Sports Pitches (8, batched) & Animated Campus Reflection Pond (1)
   // ---------------------------------------------------------------------------
+  const pitchGeos: THREE.BufferGeometry[] = [];
   for (const p of worldData.sportsPitches) {
     const shape = new THREE.Shape();
     p.polygon.forEach(([x, z], idx) => {
@@ -1170,13 +1465,19 @@ export function buildH12World(
       else shape.lineTo(x, -z);
     });
     shape.closePath();
-    const g = trackGeo(new THREE.ShapeGeometry(shape));
+    const g = new THREE.ShapeGeometry(shape);
     g.rotateX(-Math.PI / 2);
     const y = sampleTerrainHeight(p.centroid[0], p.centroid[1]) + 0.07;
     g.translate(0, y, 0);
-    const mesh = new THREE.Mesh(g, pbr.sportsTurf);
-    mesh.receiveShadow = true;
-    root.add(mesh);
+    pitchGeos.push(g);
+  }
+  const mergedPitches = mergeStaticGeometries(pitchGeos);
+  if (mergedPitches) {
+    trackGeo(mergedPitches);
+    const pitchMesh = new THREE.Mesh(mergedPitches, pbr.sportsTurf);
+    pitchMesh.name = "H12_SportsPitches";
+    pitchMesh.receiveShadow = true;
+    root.add(pitchMesh);
   }
 
   for (const w of worldData.waterBodies) {
@@ -1215,66 +1516,107 @@ export function buildH12World(
   };
 
   const landmarkBuildingIds = new Set(worldData.landmarks.map((lm) => lm.buildingId));
-  const solarPanelGeo = trackGeo(new THREE.BoxGeometry(8.5, 0.25, 4.8));
-  const hvacGeo = trackGeo(new THREE.BoxGeometry(3.4, 1.5, 2.8));
-  const columnGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.46, 5.2, 10));
-  const awningSlabGeo = trackGeo(new THREE.BoxGeometry(7.4, 0.28, 3.2));
-  const awningTrimGeo = trackGeo(new THREE.BoxGeometry(7.6, 0.14, 3.36));
-  const awningPierGeo = trackGeo(new THREE.BoxGeometry(0.26, 4.1, 0.26));
+  const solarPanelGeo = new THREE.BoxGeometry(8.5, 0.25, 4.8);
+  const hvacGeo = new THREE.BoxGeometry(3.4, 1.5, 2.8);
+  const columnGeo = new THREE.CylinderGeometry(0.42, 0.46, 5.2, 10);
+  const awningSlabGeo = new THREE.BoxGeometry(7.4, 0.28, 3.2);
+  const awningTrimGeo = new THREE.BoxGeometry(7.6, 0.14, 3.36);
+  const awningPierGeo = new THREE.BoxGeometry(0.26, 4.1, 0.26);
+
+  interface TileStaticBucket {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    geos: THREE.BufferGeometry[];
+  }
+  const tileStaticBuckets = new Map<string, Map<string, TileStaticBucket>>();
+  const pushTileStaticGeo = (
+    tileId: string,
+    bucketKey: string,
+    material: THREE.Material,
+    geo: THREE.BufferGeometry,
+    castShadow: boolean,
+    receiveShadow: boolean
+  ): void => {
+    let perTile = tileStaticBuckets.get(tileId);
+    if (!perTile) {
+      perTile = new Map();
+      tileStaticBuckets.set(tileId, perTile);
+    }
+    let bucket = perTile.get(bucketKey);
+    if (!bucket) {
+      bucket = { material, castShadow, receiveShadow, geos: [] };
+      perTile.set(bucketKey, bucket);
+    }
+    bucket.geos.push(geo);
+  };
+
+  const bakeMatrix = new THREE.Matrix4();
+  const bakePos = new THREE.Vector3();
+  const bakeQuat = new THREE.Quaternion();
+  const bakeEuler = new THREE.Euler();
+  const bakeScale = new THREE.Vector3(1, 1, 1);
+  const awningParentMatrix = new THREE.Matrix4();
+  const awningLocalMatrix = new THREE.Matrix4();
 
   for (const b of worldData.buildings) {
     const tileG = getTileGroup(b.centroid[0], b.centroid[1]);
+    const tileId = tileG.name;
     const { wallGeo, plinthGeo, corniceParapetGeo, roofGeo } = buildBuildingGeometries(b);
-    trackGeo(wallGeo);
-    trackGeo(plinthGeo);
-    trackGeo(corniceParapetGeo);
-    trackGeo(roofGeo);
 
-    const wallMesh = new THREE.Mesh(wallGeo, materialForStyle(b.style, pbr));
-    wallMesh.castShadow = true;
-    wallMesh.receiveShadow = true;
-    tileG.add(wallMesh);
-
-    const plinthMesh = new THREE.Mesh(plinthGeo, plinthMaterialForStyle(b.style, pbr));
-    plinthMesh.castShadow = true;
-    plinthMesh.receiveShadow = true;
-    tileG.add(plinthMesh);
-
-    const roofMesh = new THREE.Mesh(roofGeo, pbr.roofGravel);
-    roofMesh.receiveShadow = true;
-    tileG.add(roofMesh);
-
-    const corniceMesh = new THREE.Mesh(corniceParapetGeo, pbr.concrete);
-    corniceMesh.castShadow = true;
-    corniceMesh.receiveShadow = true;
-    tileG.add(corniceMesh);
+    pushTileStaticGeo(tileId, `wall_${b.style}`, materialForStyle(b.style, pbr), wallGeo, true, true);
+    const plinthMat = plinthMaterialForStyle(b.style, pbr);
+    const plinthKey = plinthMat === pbr.travertine ? "travertine_solid" : "concreteDark_solid";
+    pushTileStaticGeo(tileId, plinthKey, plinthMat, plinthGeo, true, true);
+    pushTileStaticGeo(tileId, "roof_gravel", pbr.roofGravel, roofGeo, false, true);
+    pushTileStaticGeo(tileId, "cornice_concrete", pbr.concrete, corniceParapetGeo, true, true);
 
     // Authentic NUST H-12 rooftop solar arrays & HVAC penthouses when centroid sits on solid roof
     const baseY = sampleTerrainHeight(b.centroid[0], b.centroid[1]);
     const roofY = baseY + b.height + 0.1;
     if (b.areaM2 > 450 && isPointInsidePolygon(b.centroid[0], b.centroid[1], b.footprint)) {
-      const solar = new THREE.Mesh(solarPanelGeo, pbr.roofSolar);
-      solar.position.set(b.centroid[0], roofY + 0.45, b.centroid[1]);
-      solar.rotation.x = 0.22;
-      solar.castShadow = true;
-      tileG.add(solar);
+      bakePos.set(b.centroid[0], roofY + 0.45, b.centroid[1]);
+      bakeEuler.set(0.22, 0, 0);
+      bakeQuat.setFromEuler(bakeEuler);
+      bakeMatrix.compose(bakePos, bakeQuat, bakeScale);
+      pushTileStaticGeo(
+        tileId,
+        "roof_solar",
+        pbr.roofSolar,
+        cloneTransformedGeo(solarPanelGeo, bakeMatrix),
+        false,
+        true
+      );
 
       if (isPointInsidePolygon(b.centroid[0] + 6, b.centroid[1] - 4, b.footprint)) {
-        const hvac = new THREE.Mesh(hvacGeo, pbr.concreteDark);
-        hvac.position.set(b.centroid[0] + 6, roofY + 0.75, b.centroid[1] - 4);
-        hvac.castShadow = true;
-        tileG.add(hvac);
+        bakePos.set(b.centroid[0] + 6, roofY + 0.75, b.centroid[1] - 4);
+        bakeQuat.identity();
+        bakeMatrix.compose(bakePos, bakeQuat, bakeScale);
+        pushTileStaticGeo(
+          tileId,
+          "concreteDark_solid",
+          pbr.concreteDark,
+          cloneTransformedGeo(hvacGeo, bakeMatrix),
+          true,
+          true
+        );
       }
     }
 
     // Colonnade portico accents on Civic Hall & Knowledge Commons
     if (b.style === "civic-colonnade" || b.role === "library") {
+      bakeQuat.identity();
       for (let c = -2; c <= 2; c++) {
-        const col = new THREE.Mesh(columnGeo, pbr.travertine);
-        col.position.set(b.bbox.maxX + 1.4, baseY + 2.6, b.centroid[1] + c * 4.8);
-        col.castShadow = true;
-        col.receiveShadow = true;
-        tileG.add(col);
+        bakePos.set(b.bbox.maxX + 1.4, baseY + 2.6, b.centroid[1] + c * 4.8);
+        bakeMatrix.compose(bakePos, bakeQuat, bakeScale);
+        pushTileStaticGeo(
+          tileId,
+          "travertine_solid",
+          pbr.travertine,
+          cloneTransformedGeo(columnGeo, bakeMatrix),
+          true,
+          true
+        );
       }
     }
 
@@ -1312,39 +1654,52 @@ export function buildH12World(
       }
 
       if (bestEdge) {
-        const awningGroup = new THREE.Group();
-        awningGroup.name = `Awning_${b.id}`;
         const awningY = sampleTerrainHeight(bestEdge.mx, bestEdge.mz);
-        awningGroup.position.set(
-          bestEdge.mx + bestEdge.nx * 1.45,
-          awningY,
-          bestEdge.mz + bestEdge.nz * 1.45
-        );
-        awningGroup.rotation.y = Math.atan2(bestEdge.nx, bestEdge.nz);
+        bakePos.set(bestEdge.mx + bestEdge.nx * 1.45, awningY, bestEdge.mz + bestEdge.nz * 1.45);
+        bakeEuler.set(0, Math.atan2(bestEdge.nx, bestEdge.nz), 0);
+        bakeQuat.setFromEuler(bakeEuler);
+        awningParentMatrix.compose(bakePos, bakeQuat, bakeScale);
 
-        const slab = new THREE.Mesh(awningSlabGeo, pbr.concreteDark);
-        slab.position.set(0, 3.65, 0);
-        slab.castShadow = true;
-        slab.receiveShadow = true;
+        const pushAwningPart = (
+          bucketKey: string,
+          mat: THREE.Material,
+          partGeo: THREE.BufferGeometry,
+          lx: number,
+          ly: number,
+          lz: number
+        ): void => {
+          awningLocalMatrix.makeTranslation(lx, ly, lz);
+          bakeMatrix.multiplyMatrices(awningParentMatrix, awningLocalMatrix);
+          pushTileStaticGeo(tileId, bucketKey, mat, cloneTransformedGeo(partGeo, bakeMatrix), true, true);
+        };
 
-        const trim = new THREE.Mesh(awningTrimGeo, pbr.travertine);
-        trim.position.set(0, 3.84, 0);
-        trim.castShadow = true;
-        trim.receiveShadow = true;
-
-        const leftPier = new THREE.Mesh(awningPierGeo, pbr.travertine);
-        leftPier.position.set(-3.1, 1.55, 1.25);
-        leftPier.castShadow = true;
-        leftPier.receiveShadow = true;
-
-        const rightPier = new THREE.Mesh(awningPierGeo, pbr.travertine);
-        rightPier.position.set(3.1, 1.55, 1.25);
-        rightPier.castShadow = true;
-        rightPier.receiveShadow = true;
-
-        awningGroup.add(slab, trim, leftPier, rightPier);
-        tileG.add(awningGroup);
+        pushAwningPart("concreteDark_solid", pbr.concreteDark, awningSlabGeo, 0, 3.65, 0);
+        pushAwningPart("travertine_solid", pbr.travertine, awningTrimGeo, 0, 3.84, 0);
+        pushAwningPart("travertine_solid", pbr.travertine, awningPierGeo, -3.1, 1.55, 1.25);
+        pushAwningPart("travertine_solid", pbr.travertine, awningPierGeo, 3.1, 1.55, 1.25);
       }
+    }
+  }
+
+  solarPanelGeo.dispose();
+  hvacGeo.dispose();
+  columnGeo.dispose();
+  awningSlabGeo.dispose();
+  awningTrimGeo.dispose();
+  awningPierGeo.dispose();
+
+  for (const [tileId, perTile] of tileStaticBuckets) {
+    const tileEntry = tileGroups.get(tileId);
+    if (!tileEntry) continue;
+    for (const [bucketKey, bucket] of perTile) {
+      const merged = mergeStaticGeometries(bucket.geos);
+      if (!merged) continue;
+      trackGeo(merged);
+      const mesh = new THREE.Mesh(merged, bucket.material);
+      mesh.name = `${tileId}_${bucketKey}`;
+      mesh.castShadow = bucket.castShadow;
+      mesh.receiveShadow = bucket.receiveShadow;
+      tileEntry.group.add(mesh);
     }
   }
 
@@ -1407,7 +1762,7 @@ export function buildH12World(
     padMesh.position.set(sb.x, groundY - 0.22, sb.z);
     padMesh.rotation.y = sb.rotY;
     padMesh.receiveShadow = true;
-    padMesh.castShadow = true;
+    padMesh.castShadow = false;
     tileG.add(padMesh);
 
     if (typeof window !== "undefined") {
@@ -1623,18 +1978,16 @@ export function buildH12World(
   });
 
   // ---------------------------------------------------------------------------
-  // 7b. Instanced Ornamental GLB Shrubs (~46 Framing Plazas, Medians & Courtyards)
+  // 7b. Instanced Ornamental GLB Shrubs (~42 Framing Plazas, Medians & Courtyards)
+  //     Arrival Plaza, Bilal's Transit Plaza, parked motorcycles & opening sightline kept clear (PLAY-01)
   // ---------------------------------------------------------------------------
   const shrubCoords: ReadonlyArray<[number, number, number]> = [
-    // Knowledge Commons Plaza & vertical slice park overlook (18)
+    // Knowledge Commons Plaza outer lawn & vertical slice park overlook (14; walkway & transit bay clear)
     [205.5, 320.0, 1.0],
     [209.5, 327.0, 0.92],
     [215.0, 323.5, 1.05],
     [198.5, 328.5, 0.96],
     [207.5, 330.5, 1.08],
-    [209.5, 297.0, 0.94],
-    [219.5, 293.0, 1.02],
-    [229.0, 298.5, 0.95],
     [236.5, 305.0, 1.06],
     [239.0, 314.0, 0.98],
     [238.5, 321.5, 1.04],
@@ -1644,7 +1997,6 @@ export function buildH12World(
     [249.5, 282.5, 1.02],
     [250.0, 270.0, 0.94],
     [237.5, 286.5, 1.08],
-    [232.0, 289.0, 0.95],
     // Scholar Avenue central landscaped median islands (14)
     [98.0, 192.0, 1.06],
     [72.0, 178.0, 0.96],
@@ -1681,6 +2033,9 @@ export function buildH12World(
   const bush1Placements: InstancePlacement[] = [];
   const bush2Placements: InstancePlacement[] = [];
   shrubCoords.forEach(([x, z, scale], idx) => {
+    if (isInArrivalTransitCorridor(x, z) || !isClearOfZones(x, z, protectedZones, 0.5)) {
+      return;
+    }
     const placement: InstancePlacement = {
       x,
       y: sampleTerrainHeight(x, z) - 0.06,
@@ -1714,10 +2069,11 @@ export function buildH12World(
           for (const g of lampGeos) g.dispose();
           return;
         }
-        for (let partIdx = 0; partIdx < lampGeos.length; partIdx++) {
-          const geo = trackGeo(lampGeos[partIdx]!);
+        const mergedLampGeo = mergeStaticGeometries(lampGeos);
+        if (mergedLampGeo) {
+          const geo = trackGeo(mergedLampGeo);
           const lampInst = new THREE.InstancedMesh(geo, pbr.lampMetal, curvedLampPlacements.length);
-          lampInst.name = `H12_StreetLamp_Curved_${partIdx}`;
+          lampInst.name = "H12_StreetLamp_Curved_0";
           lampInst.castShadow = true;
           lampInst.receiveShadow = true;
           for (let i = 0; i < curvedLampPlacements.length; i++) {
@@ -1763,10 +2119,11 @@ export function buildH12World(
           for (const g of lampGeos) g.dispose();
           return;
         }
-        for (let partIdx = 0; partIdx < lampGeos.length; partIdx++) {
-          const geo = trackGeo(lampGeos[partIdx]!);
+        const mergedLampGeo = mergeStaticGeometries(lampGeos);
+        if (mergedLampGeo) {
+          const geo = trackGeo(mergedLampGeo);
           const lampInst = new THREE.InstancedMesh(geo, pbr.lampMetal, doubleLampPlacements.length);
-          lampInst.name = `H12_StreetLamp_Double_${partIdx}`;
+          lampInst.name = "H12_StreetLamp_Double_0";
           lampInst.castShadow = true;
           lampInst.receiveShadow = true;
           for (let i = 0; i < doubleLampPlacements.length; i++) {
@@ -1823,11 +2180,11 @@ export function buildH12World(
   // ---------------------------------------------------------------------------
   // bench_1.glb backrest sits on +Z -> seat faces local -Z -> yaw = atan2(-(tx - x), -(tz - z))
   const benchSpecs: ReadonlyArray<{ x: number; z: number; faceX: number; faceZ: number }> = [
-    // Knowledge Commons Arrival Plaza (6)
+    // Knowledge Commons Arrival Plaza (6; east bench clear of H12_WayfindingTotem_0 at [231.5, 307.5])
     { x: 213.5, z: 317.5, faceX: 220.0, faceZ: 311.0 },
     { x: 210.5, z: 309.5, faceX: 222.0, faceZ: 310.0 },
     { x: 211.5, z: 300.5, faceX: 220.0, faceZ: 308.0 },
-    { x: 231.5, z: 307.5, faceX: 220.0, faceZ: 311.0 },
+    { x: 234.8, z: 304.2, faceX: 222.0, faceZ: 306.0 },
     { x: 235.5, z: 316.0, faceX: 220.0, faceZ: 313.0 },
     { x: 222.5, z: 326.5, faceX: 218.0, faceZ: 314.0 },
     // Civic Hall lawn & East Shopfront overlook (4)
@@ -1944,7 +2301,7 @@ export function buildH12World(
     })
   );
 
-  // 1) Naveed Ansari's Chai & Courtyard Canteen Pergola + 3 Cafe Tables (6 seats)
+  // 1) Naveed Ansari's Chai & Courtyard Canteen Pergola + 3 Cafe Tables (6 seats, batched by material)
   // Positioned cleanly south of the stone planter (210.4, 322.2) and outside Knowledge Commons colonnade
   const cafeGroup = new THREE.Group();
   cafeGroup.name = "H12_CafeteriaCourtyard_Pergola";
@@ -1959,45 +2316,49 @@ export function buildH12World(
   pergolaDeck.receiveShadow = true;
   cafeGroup.add(pergolaDeck);
 
-  const postGeo = trackGeo(new THREE.BoxGeometry(0.16, 2.95, 0.16));
+  const cafeSteelGeos: THREE.BufferGeometry[] = [];
+  const cafeTimberDarkGeos: THREE.BufferGeometry[] = [];
+  const cafeTimberWarmGeos: THREE.BufferGeometry[] = [];
+  const cafeLanternGeos: THREE.BufferGeometry[] = [];
+  const localMat = new THREE.Matrix4();
+
+  const postGeo = new THREE.BoxGeometry(0.16, 2.95, 0.16);
   for (const [px, pz] of [
     [-2.95, -1.95],
     [2.95, -1.95],
     [-2.95, 1.95],
     [2.95, 1.95],
   ] as const) {
-    const post = new THREE.Mesh(postGeo, frameSteelMat);
-    post.position.set(px, 1.52, pz);
-    post.castShadow = true;
-    post.receiveShadow = true;
-    cafeGroup.add(post);
+    localMat.makeTranslation(px, 1.52, pz);
+    cafeSteelGeos.push(cloneTransformedGeo(postGeo, localMat));
   }
+  postGeo.dispose();
 
-  const beamLongGeo = trackGeo(new THREE.BoxGeometry(6.3, 0.16, 0.14));
+  const beamLongGeo = new THREE.BoxGeometry(6.3, 0.16, 0.14);
   for (const bz of [-1.95, 1.95]) {
-    const beam = new THREE.Mesh(beamLongGeo, timberDarkMat);
-    beam.position.set(0, 2.98, bz);
-    beam.castShadow = true;
-    cafeGroup.add(beam);
+    localMat.makeTranslation(0, 2.98, bz);
+    cafeTimberDarkGeos.push(cloneTransformedGeo(beamLongGeo, localMat));
   }
-  const slatGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.1, 4.2));
+  beamLongGeo.dispose();
+
+  const slatGeo = new THREE.BoxGeometry(0.14, 0.1, 4.2);
   for (let i = -5; i <= 5; i++) {
-    const slat = new THREE.Mesh(slatGeo, timberWarmMat);
-    slat.position.set(i * 0.56, 3.08, 0);
-    slat.castShadow = true;
-    cafeGroup.add(slat);
+    localMat.makeTranslation(i * 0.56, 3.08, 0);
+    cafeTimberWarmGeos.push(cloneTransformedGeo(slatGeo, localMat));
   }
+  slatGeo.dispose();
+
   const shadeCloth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.9, 0.04, 3.85)), canopyFabricMat);
   shadeCloth.position.set(0, 3.0, 0);
   shadeCloth.receiveShadow = true;
   cafeGroup.add(shadeCloth);
 
-  const lanternGeo = trackGeo(new THREE.SphereGeometry(0.085, 8, 6));
+  const lanternGeo = new THREE.SphereGeometry(0.085, 8, 6);
   for (let i = -2; i <= 2; i++) {
-    const bulb = new THREE.Mesh(lanternGeo, cafeLanternMat);
-    bulb.position.set(i * 1.15, 2.82, 1.78);
-    cafeGroup.add(bulb);
+    localMat.makeTranslation(i * 1.15, 2.82, 1.78);
+    cafeLanternGeos.push(cloneTransformedGeo(lanternGeo, localMat));
   }
+  lanternGeo.dispose();
 
   // Cafeteria fascia signboard
   const cafeSignTex = createSignCanvasTexture(512, 128, (ctx, w, h) => {
@@ -2026,32 +2387,61 @@ export function buildH12World(
   cafeSignBoard.position.set(0, 2.98, 2.16);
   cafeGroup.add(cafeSignBoard);
 
-  // 3 Cafe tables + 6 stools under the pergola
-  const tableTopGeo = trackGeo(new THREE.CylinderGeometry(0.46, 0.46, 0.06, 12));
-  const tableLegGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 0.72, 8));
-  const stoolTopGeo = trackGeo(new THREE.CylinderGeometry(0.19, 0.19, 0.05, 10));
-  const stoolLegGeo = trackGeo(new THREE.CylinderGeometry(0.03, 0.04, 0.44, 6));
+  // 3 Cafe tables + 6 stools under the pergola (merged into pergola material buckets)
+  const tableTopGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.06, 12);
+  const tableLegGeo = new THREE.CylinderGeometry(0.045, 0.06, 0.72, 8);
+  const stoolTopGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.05, 10);
+  const stoolLegGeo = new THREE.CylinderGeometry(0.03, 0.04, 0.44, 6);
   for (const [tx, tz] of [
     [-1.85, 0.1],
     [0.0, 0.1],
     [1.85, 0.1],
   ] as const) {
-    const top = new THREE.Mesh(tableTopGeo, timberWarmMat);
-    top.position.set(tx, 0.84, tz);
-    top.castShadow = true;
-    top.receiveShadow = true;
-    const leg = new THREE.Mesh(tableLegGeo, frameSteelMat);
-    leg.position.set(tx, 0.46, tz);
-    cafeGroup.add(top, leg);
+    localMat.makeTranslation(tx, 0.84, tz);
+    cafeTimberWarmGeos.push(cloneTransformedGeo(tableTopGeo, localMat));
+    localMat.makeTranslation(tx, 0.46, tz);
+    cafeSteelGeos.push(cloneTransformedGeo(tableLegGeo, localMat));
 
     for (const szOff of [-0.72, 0.72]) {
-      const sTop = new THREE.Mesh(stoolTopGeo, timberDarkMat);
-      sTop.position.set(tx, 0.54, tz + szOff);
-      sTop.castShadow = true;
-      const sLeg = new THREE.Mesh(stoolLegGeo, frameSteelMat);
-      sLeg.position.set(tx, 0.3, tz + szOff);
-      cafeGroup.add(sTop, sLeg);
+      localMat.makeTranslation(tx, 0.54, tz + szOff);
+      cafeTimberDarkGeos.push(cloneTransformedGeo(stoolTopGeo, localMat));
+      localMat.makeTranslation(tx, 0.3, tz + szOff);
+      cafeSteelGeos.push(cloneTransformedGeo(stoolLegGeo, localMat));
     }
+  }
+  tableTopGeo.dispose();
+  tableLegGeo.dispose();
+  stoolTopGeo.dispose();
+  stoolLegGeo.dispose();
+
+  const mergedCafeSteel = mergeStaticGeometries(cafeSteelGeos);
+  if (mergedCafeSteel) {
+    trackGeo(mergedCafeSteel);
+    const m = new THREE.Mesh(mergedCafeSteel, frameSteelMat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    cafeGroup.add(m);
+  }
+  const mergedCafeDark = mergeStaticGeometries(cafeTimberDarkGeos);
+  if (mergedCafeDark) {
+    trackGeo(mergedCafeDark);
+    const m = new THREE.Mesh(mergedCafeDark, timberDarkMat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    cafeGroup.add(m);
+  }
+  const mergedCafeWarm = mergeStaticGeometries(cafeTimberWarmGeos);
+  if (mergedCafeWarm) {
+    trackGeo(mergedCafeWarm);
+    const m = new THREE.Mesh(mergedCafeWarm, timberWarmMat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    cafeGroup.add(m);
+  }
+  const mergedCafeLanterns = mergeStaticGeometries(cafeLanternGeos);
+  if (mergedCafeLanterns) {
+    trackGeo(mergedCafeLanterns);
+    cafeGroup.add(new THREE.Mesh(mergedCafeLanterns, cafeLanternMat));
   }
   root.add(cafeGroup);
 
@@ -2062,11 +2452,19 @@ export function buildH12World(
   const nbZ = 318.2;
   noticeGroup.position.set(nbX, sampleTerrainHeight(nbX, nbZ), nbZ);
   noticeGroup.rotation.y = Math.atan2(223 - nbX, 311 - nbZ);
-  const nbPostGeo = trackGeo(new THREE.BoxGeometry(0.09, 2.25, 0.09));
-  const nbLeft = new THREE.Mesh(nbPostGeo, frameSteelMat);
-  nbLeft.position.set(-1.12, 1.12, 0);
-  const nbRight = new THREE.Mesh(nbPostGeo, frameSteelMat);
-  nbRight.position.set(1.12, 1.12, 0);
+  const nbPostSrc = new THREE.BoxGeometry(0.09, 2.25, 0.09);
+  localMat.makeTranslation(-1.12, 1.12, 0);
+  const nbPostLeftGeo = cloneTransformedGeo(nbPostSrc, localMat);
+  localMat.makeTranslation(1.12, 1.12, 0);
+  const nbPostRightGeo = cloneTransformedGeo(nbPostSrc, localMat);
+  nbPostSrc.dispose();
+  const mergedNbPosts = mergeStaticGeometries([nbPostLeftGeo, nbPostRightGeo]);
+  if (mergedNbPosts) {
+    trackGeo(mergedNbPosts);
+    const nbPosts = new THREE.Mesh(mergedNbPosts, frameSteelMat);
+    nbPosts.receiveShadow = true;
+    noticeGroup.add(nbPosts);
+  }
   const nbRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.55, 0.1, 0.56)), timberDarkMat);
   nbRoof.position.set(0, 2.28, 0);
   nbRoof.castShadow = true;
@@ -2110,45 +2508,73 @@ export function buildH12World(
   const nbPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.15, 1.15, 0.1)), noticeMat);
   nbPanel.position.set(0, 1.56, 0);
   nbPanel.castShadow = true;
-  noticeGroup.add(nbLeft, nbRight, nbRoof, nbPanel);
+  noticeGroup.add(nbRoof, nbPanel);
   root.add(noticeGroup);
 
-  // 3) Directional Campus Wayfinding Totems (WO-09)
+  // 3) Directional Campus Wayfinding Totems (WO-09, ART-08)
+  //    Matched 384x1024 canvas aspect (0.375) onto 0.72x1.92 m front/back plates -> zero squishing/clipping
   const wayfindingTotems: ReadonlyArray<{
     x: number;
     z: number;
     faceX: number;
     faceZ: number;
     heading: string;
-    lines: readonly string[];
+    eyebrow: string;
+    entries: ReadonlyArray<{ arrow: string; label: string; sub: string }>;
   }> = [
     {
-      x: 226.2,
-      z: 314.0,
-      faceX: 221.0,
-      faceZ: 311.0,
+      x: 231.5,
+      z: 307.5,
+      faceX: 222.0,
+      faceZ: 309.5,
+      eyebrow: "SECTOR H-12  |  ARRIVAL PLAZA",
       heading: "KNOWLEDGE COMMONS",
-      lines: ["^ Civic Hall Plaza", "< Chai & Canteen", "> Commuter Bike Bay", "v South Ring (Off-Campus)"],
+      entries: [
+        { arrow: "^", label: "Civic Hall Plaza", sub: "Academic Spine North" },
+        { arrow: "<", label: "Chai & Canteen", sub: "Naveed's Courtyard" },
+        { arrow: ">", label: "Scholar Avenue", sub: "Central Campus Boulevard" },
+        { arrow: ">", label: "Transit & Bike Bay", sub: "Practice Loop Access" },
+      ],
     },
     {
       x: 219.5,
       z: 260.0,
       faceX: 222.0,
       faceZ: 268.0,
+      eyebrow: "SECTOR H-12  |  NORTH SPINE",
       heading: "SCHOLAR AVENUE",
-      lines: ["^ Concordia Commons", "> Athletics Sports Lawn", "< Design Atelier", "< Mehr Bazaar Road"],
+      entries: [
+        { arrow: "^", label: "Concordia Commons", sub: "East & West Lawns" },
+        { arrow: ">", label: "Sports Lawn", sub: "Athletics & Futsal Pitch" },
+        { arrow: "<", label: "Design Atelier", sub: "Architecture Studio" },
+        { arrow: "<", label: "Mehr Bazaar Road", sub: "West Campus Gate" },
+      ],
     },
     {
       x: 232.0,
       z: 313.0,
       faceX: 226.0,
       faceZ: 309.0,
+      eyebrow: "SECTOR H-12  |  MOBILITY",
       heading: "TRANSIT & BIKES",
-      lines: ["^ Practice Loop", "< Society Plaza", "> Indus Loop Road", "Peaceful Campus Core"],
+      entries: [
+        { arrow: "^", label: "Practice Loop", sub: "Bilal Qureshi Briefing" },
+        { arrow: "<", label: "Society Plaza", sub: "Noticeboard & Showcase" },
+        { arrow: ">", label: "Indus Loop Road", sub: "Campus Perimeter Ring" },
+        { arrow: "v", label: "South Ring Arena", sub: "Off-Campus Action Zone" },
+      ],
     },
   ];
-  const totemBaseGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.24, 0.24));
-  const totemBodyGeo = trackGeo(new THREE.BoxGeometry(0.48, 2.05, 0.14));
+  const totemBaseGeo = trackGeo(new THREE.BoxGeometry(0.84, 0.24, 0.28));
+  const totemBodyGeo = trackGeo(new THREE.BoxGeometry(0.76, 2.08, 0.16));
+  const totemFrontPlate = new THREE.PlaneGeometry(0.72, 1.92);
+  totemFrontPlate.translate(0, 0, 0.083);
+  const totemBackPlate = new THREE.PlaneGeometry(0.72, 1.92);
+  totemBackPlate.rotateY(Math.PI);
+  totemBackPlate.translate(0, 0, -0.083);
+  const totemPlatesGeo = mergeStaticGeometries([totemFrontPlate, totemBackPlate]);
+  if (totemPlatesGeo) trackGeo(totemPlatesGeo);
+
   for (let tIdx = 0; tIdx < wayfindingTotems.length; tIdx++) {
     const tSpec = wayfindingTotems[tIdx]!;
     const tGroup = new THREE.Group();
@@ -2156,33 +2582,94 @@ export function buildH12World(
     tGroup.position.set(tSpec.x, sampleTerrainHeight(tSpec.x, tSpec.z), tSpec.z);
     tGroup.rotation.y = Math.atan2(tSpec.faceX - tSpec.x, tSpec.faceZ - tSpec.z);
 
-    const tTex = createSignCanvasTexture(256, 512, (ctx, w, h) => {
-      ctx.fillStyle = "#1d2420";
+    const tTex = createSignCanvasTexture(384, 1024, (ctx, w, h) => {
+      // Deep architectural slate-emerald monolith panel
+      ctx.fillStyle = "#17201c";
       ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = "#d4923a";
-      ctx.fillRect(0, 0, w, 18);
-      ctx.fillStyle = "#f4efe5";
-      ctx.font = "bold 21px sans-serif";
+
+      // Gold header band & crisp hairline frame
+      ctx.fillStyle = "#dca042";
+      ctx.fillRect(0, 0, w, 28);
+      ctx.strokeStyle = "rgba(220, 160, 66, 0.45)";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(14, 42, w - 28, h - 58);
+
+      // Eyebrow label
+      ctx.fillStyle = "#dca042";
+      ctx.font = "600 15px sans-serif";
       ctx.textAlign = "left";
-      ctx.fillText(tSpec.heading, 16, 62);
-      ctx.fillStyle = "#b8c7b0";
-      ctx.font = "18px sans-serif";
-      tSpec.lines.forEach((line, li) => ctx.fillText(line, 16, 128 + li * 62));
+      ctx.fillText(tSpec.eyebrow, 28, 78, w - 56);
+
+      // Crisp unclipped heading
+      ctx.fillStyle = "#f7f3ea";
+      ctx.font = "bold 26px sans-serif";
+      ctx.fillText(tSpec.heading, 28, 122, w - 56);
+
+      // Gold accent rule beneath heading
+      ctx.fillStyle = "#dca042";
+      ctx.fillRect(28, 146, w - 56, 4);
+
+      // Directional rows with arrow badges & high-contrast typography
+      tSpec.entries.forEach((entry, li) => {
+        const rowY = 204 + li * 168;
+        // Arrow badge
+        ctx.fillStyle = "#dca042";
+        ctx.fillRect(28, rowY - 26, 42, 42);
+        ctx.fillStyle = "#17201c";
+        ctx.font = "bold 26px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(entry.arrow, 49, rowY + 4);
+
+        // Destination title & subtitle
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#f7f3ea";
+        ctx.font = "bold 24px sans-serif";
+        ctx.fillText(entry.label, 84, rowY - 2, w - 112);
+
+        ctx.fillStyle = "#b5c6b0";
+        ctx.font = "17px sans-serif";
+        ctx.fillText(entry.sub, 84, rowY + 28, w - 112);
+
+        // Subtle row separator
+        if (li < tSpec.entries.length - 1) {
+          ctx.fillStyle = "rgba(247, 243, 234, 0.14)";
+          ctx.fillRect(28, rowY + 70, w - 56, 2);
+        }
+      });
+
+      // Footer emblem bar
+      ctx.fillStyle = "rgba(220, 160, 66, 0.16)";
+      ctx.fillRect(14, h - 104, w - 28, 88);
+      ctx.fillStyle = "#dca042";
+      ctx.font = "bold 16px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("PEACEFUL CAMPUS CORE", w / 2, h - 62, w - 56);
+      ctx.fillStyle = "#cfd9cb";
+      ctx.font = "14px sans-serif";
+      ctx.fillText("PROJECT H-12  |  ISLAMABAD", w / 2, h - 36, w - 56);
     });
     const tMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: "#ffffff",
         map: tTex ?? undefined,
-        roughness: 0.68,
-        metalness: 0.12,
+        roughness: 0.62,
+        metalness: 0.08,
       })
     );
     const tBase = new THREE.Mesh(totemBaseGeo, pbr.concreteDark);
     tBase.position.set(0, 0.12, 0);
-    const tBody = new THREE.Mesh(totemBodyGeo, tMat);
+    tBase.receiveShadow = true;
+    const tBody = new THREE.Mesh(totemBodyGeo, frameSteelMat);
     tBody.position.set(0, 1.24, 0);
     tBody.castShadow = true;
+    tBody.receiveShadow = true;
     tGroup.add(tBase, tBody);
+    if (totemPlatesGeo) {
+      const tPlates = new THREE.Mesh(totemPlatesGeo, tMat);
+      tPlates.position.set(0, 1.24, 0);
+      tPlates.receiveShadow = true;
+      tGroup.add(tPlates);
+    }
     root.add(tGroup);
   }
 
@@ -2274,56 +2761,105 @@ export function buildH12World(
       metalness: 0.0,
     })
   );
-  const easelBoardGeo = trackGeo(new THREE.BoxGeometry(0.95, 1.22, 0.06));
-  const easelLegGeo = trackGeo(new THREE.BoxGeometry(0.06, 1.72, 0.06));
+  const easelBoardGeo = new THREE.BoxGeometry(0.95, 1.22, 0.06);
+  const easelLegGeo = new THREE.BoxGeometry(0.06, 1.72, 0.06);
+  const easelBoardGeos: THREE.BufferGeometry[] = [];
+  const easelLegGeos: THREE.BufferGeometry[] = [];
+  const easelParentMat = new THREE.Matrix4();
+  const easelPartMat = new THREE.Matrix4();
+
   for (const xOff of [-1.45, 0, 1.45]) {
-    const easel = new THREE.Group();
-    easel.position.set(xOff, 0, Math.abs(xOff) * -0.12);
-    easel.rotation.y = -xOff * 0.16;
-    const board = new THREE.Mesh(easelBoardGeo, sketchMat);
-    board.position.set(0, 1.32, 0.04);
-    board.rotation.x = -0.14;
-    board.castShadow = true;
-    const legL = new THREE.Mesh(easelLegGeo, timberDarkMat);
-    legL.position.set(-0.32, 0.85, 0);
-    const legR = new THREE.Mesh(easelLegGeo, timberDarkMat);
-    legR.position.set(0.32, 0.85, 0);
-    easel.add(board, legL, legR);
-    exhibitionPropGroup.add(easel);
+    bakePos.set(xOff, 0, Math.abs(xOff) * -0.12);
+    bakeEuler.set(0, -xOff * 0.16, 0);
+    bakeQuat.setFromEuler(bakeEuler);
+    easelParentMat.compose(bakePos, bakeQuat, bakeScale);
+
+    bakePos.set(0, 1.32, 0.04);
+    bakeEuler.set(-0.14, 0, 0);
+    bakeQuat.setFromEuler(bakeEuler);
+    easelPartMat.compose(bakePos, bakeQuat, bakeScale);
+    bakeMatrix.multiplyMatrices(easelParentMat, easelPartMat);
+    easelBoardGeos.push(cloneTransformedGeo(easelBoardGeo, bakeMatrix));
+
+    for (const legX of [-0.32, 0.32]) {
+      easelPartMat.makeTranslation(legX, 0.85, 0);
+      bakeMatrix.multiplyMatrices(easelParentMat, easelPartMat);
+      easelLegGeos.push(cloneTransformedGeo(easelLegGeo, bakeMatrix));
+    }
+  }
+  easelBoardGeo.dispose();
+  easelLegGeo.dispose();
+
+  const mergedEaselBoards = mergeStaticGeometries(easelBoardGeos);
+  if (mergedEaselBoards) {
+    trackGeo(mergedEaselBoards);
+    const boardsMesh = new THREE.Mesh(mergedEaselBoards, sketchMat);
+    boardsMesh.castShadow = true;
+    exhibitionPropGroup.add(boardsMesh);
+  }
+  const mergedEaselLegs = mergeStaticGeometries(easelLegGeos);
+  if (mergedEaselLegs) {
+    trackGeo(mergedEaselLegs);
+    exhibitionPropGroup.add(new THREE.Mesh(mergedEaselLegs, timberDarkMat));
   }
   exhibitionPropGroup.visible = false;
   root.add(exhibitionPropGroup);
 
   // ---------------------------------------------------------------------------
-  // 9. Active Mission Objective Ring & Subtle Beacon
+  // 9. Active Mission Objective Grounded Double Ring & Subtle Thin Light Thread (ART-01, ART-06)
   // ---------------------------------------------------------------------------
   const waypointGroup = new THREE.Group();
-  const ringGeo = trackGeo(new THREE.RingGeometry(2.4, 3.0, 32));
+  waypointGroup.name = "H12_MissionWaypoint";
+
+  const ringGeo = trackGeo(new THREE.RingGeometry(1.42, 1.56, 40));
   ringGeo.rotateX(-Math.PI / 2);
   const ringMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: "#e8a845",
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.78,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
   const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+  ringMesh.name = "H12_WaypointOuterRing";
 
-  const beamGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.6, 28, 12, 1, true));
-  beamGeo.translate(0, 14, 0);
+  const innerRingGeo = trackGeo(new THREE.RingGeometry(0.92, 1.02, 36));
+  innerRingGeo.rotateX(-Math.PI / 2);
+  const innerRingMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: "#f5d08a",
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const innerRingMesh = new THREE.Mesh(innerRingGeo, innerRingMat);
+  innerRingMesh.name = "H12_WaypointInnerRing";
+  innerRingMesh.position.y = 0.005;
+
+  const beamGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.068, 10.5, 10, 1, true));
+  beamGeo.translate(0, 5.35, 0);
   const beamMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: "#e8a845",
       transparent: true,
-      opacity: 0.2,
-      side: THREE.DoubleSide,
+      opacity: 0.11,
+      side: THREE.FrontSide,
       depthWrite: false,
     })
   );
   const beamMesh = new THREE.Mesh(beamGeo, beamMat);
-  waypointGroup.add(ringMesh, beamMesh);
+  beamMesh.name = "H12_WaypointThread";
+  waypointGroup.add(ringMesh, innerRingMesh, beamMesh);
   waypointGroup.visible = false;
   root.add(waypointGroup);
 
@@ -2385,12 +2921,16 @@ export function buildH12World(
         }
       }
 
-      // Update active mission objective beacon
+      // Update active mission objective beacon (grounded double ring + subtle proximity-faded thread)
       if (waypointPos) {
         beaconPhase += dt * 2.4;
-        const wy = sampleTerrainHeight(waypointPos[0], waypointPos[2]) + 0.18;
+        const wy = sampleTerrainHeight(waypointPos[0], waypointPos[2]) + 0.115;
         waypointGroup.position.set(waypointPos[0], wy, waypointPos[2]);
-        ringMesh.scale.setScalar(1 + Math.sin(beaconPhase) * 0.08);
+        ringMesh.scale.setScalar(1 + Math.sin(beaconPhase) * 0.04);
+        innerRingMesh.scale.setScalar(1 - Math.sin(beaconPhase) * 0.03);
+        const distToTarget = Math.hypot(focusPos.x - waypointPos[0], focusPos.z - waypointPos[2]);
+        const threadFade = Math.max(0, Math.min(1, (distToTarget - 3.0) / 9.0));
+        beamMat.opacity = 0.035 + threadFade * 0.075; // 0.035 close-up .. 0.11 at range (always <= 0.14)
         waypointGroup.visible = true;
       } else {
         waypointGroup.visible = false;
