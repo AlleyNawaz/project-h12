@@ -262,7 +262,7 @@ const GLB_MIN_BYTE_LENGTH = 20;
 const MAX_TRANSIENT_FETCH_RETRIES = 2;
 const FETCH_RETRY_BASE_DELAY_MS = 25;
 const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
-const BOUNDS_REFRESH_INTERVAL_S = 0.5;
+const BOUNDS_REFRESH_INTERVAL_S = 3.5;
 const STATIONARY_SPEED_THRESHOLD_MS = 0.14;
 const GOLDEN_ANGLE_RAD = 2.399963229728653;
 const TAU = Math.PI * 2;
@@ -1560,6 +1560,8 @@ export class RiggedCharacter {
   public constructor(modelUrl: string, targetHeightM = 1.78) {
     this.targetHeightM = clamp(targetHeightM, 1.0, 2.4);
     this.instanceSeq = ++nextCharacterInstanceSeq;
+    // Stagger periodic skinned-mesh bounds refresh across characters to prevent lockstep CPU spikes
+    this.boundsRefreshAccumS = (this.instanceSeq * 0.37) % BOUNDS_REFRESH_INTERVAL_S;
     const urlHash = hashStringDeterministic(modelUrl);
     this.phaseOffsetRad =
       ((this.instanceSeq * GOLDEN_ANGLE_RAD + (urlHash % 997) * 0.017) % TAU + TAU) % TAU;
@@ -2029,7 +2031,8 @@ export class RiggedCharacter {
     const safeSpeed = Number.isFinite(targets.speedMs) ? Math.abs(targets.speedMs) : 0;
 
     this.lastMountedTargets = targets;
-    if (this.activeState !== targets.pose) {
+    const poseChanged = this.activeState !== targets.pose;
+    if (poseChanged) {
       this.activeState = targets.pose;
       this.stateTime = 0;
     }
@@ -2063,6 +2066,11 @@ export class RiggedCharacter {
     if (!this.modelWrapper) return;
 
     this.applyMountedPoseWithIK(targets);
+    this.boundsRefreshAccumS += clampedDt;
+    if (poseChanged || this.boundsRefreshAccumS >= BOUNDS_REFRESH_INTERVAL_S) {
+      this.boundsRefreshAccumS = 0;
+      this.refreshSkinnedMeshBounds();
+    }
   }
 
   /**
@@ -3769,7 +3777,6 @@ export class RiggedCharacter {
       this.applyFirstPersonHeadVisibility();
     }
     this.root.updateMatrixWorld(true);
-    this.refreshSkinnedMeshBounds();
   }
 
   private composeRideBicyclePose(speedMs: number): void {
