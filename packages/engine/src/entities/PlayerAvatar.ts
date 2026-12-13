@@ -27,6 +27,8 @@ const OUTFIT_MODEL_MAP: Record<string, CharacterModelKey> = {
   outfit_woman_adventurer: "woman_adventurer",
   outfit_campus_woman: "woman_casual",
   outfit_formal_woman: "woman_formal",
+  outfit_campus_woman_casual: "woman_casual",
+  outfit_campus_woman_formal: "woman_formal",
 };
 
 function resolveOutfitModelUrl(outfitId: string): string {

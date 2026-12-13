@@ -41,7 +41,8 @@
       "title": "Rigged skeletal human characters with AnimationMixer crossfade blending (PlayerAvatar & RiggedCharacter)",
       "owner": "delegate-worktree",
       "branch": "feat/h12-w1c-rigged-characters",
-      "status": "planned",
+      "pushedSha": "0d4fc5b678b5931cee3dc418e8128cb345694262",
+      "status": "verified",
       "dependencies": ["W0-ASSETS-DOCS"],
       "writablePaths": ["packages/engine/src/entities/RiggedCharacter.ts", "packages/engine/src/entities/PlayerAvatar.ts"]
     },
