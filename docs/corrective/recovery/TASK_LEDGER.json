@@ -153,7 +153,7 @@
       "id": "N14+N16",
       "ownerRole": "lead",
       "branch": "fix/h12-recovery-integration",
-      "pushedSha": "22520aa446b7d3f08bf1aecb15f091537981da4c",
+      "pushedSha": "375b86e5fae372d9205018315f23cc2f1e4c9173",
       "writablePaths": [
         "packages/engine/src/H12Engine.ts",
         "packages/engine/src/entities/PlayerAvatar.ts",
@@ -170,7 +170,7 @@
       "id": "N15",
       "ownerRole": "independent-reviewer",
       "branch": "fix/h12-recovery-integration",
-      "pushedSha": "22520aa446b7d3f08bf1aecb15f091537981da4c",
+      "pushedSha": "375b86e5fae372d9205018315f23cc2f1e4c9173",
       "writablePaths": [],
       "requirementIds": ["QA-01", "QA-02", "QA-04", "QA-06", "QA-08"],
       "status": "IN_PROGRESS"

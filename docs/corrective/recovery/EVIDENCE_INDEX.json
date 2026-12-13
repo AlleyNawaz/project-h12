@@ -1,10 +1,11 @@
 {
   "schemaVersion": "1.0.0",
-  "recordedAtIso": "2026-12-13T15:52:00Z",
+  "recordedAtIso": "2026-12-13T15:59:00Z",
   "auditedReview1Sha": "81d7f41526329a047499cf89c0d31b6c2e732960",
   "auditedRecheck1Sha": "b5203544fc9b1e8fcae8885c25da7282727442aa",
-  "verifiedCodeSha": "22520aa446b7d3f08bf1aecb15f091537981da4c",
-  "build_sha_runtime": "22520aa446b7",
+  "auditedRecheck2Sha": "9adb6972d838b80f04690b015984726302733974",
+  "verifiedCodeSha": "375b86e5fae372d9205018315f23cc2f1e4c9173",
+  "build_sha_runtime": "375b86e5fae3",
   "asset_manifest_sha256": "4eedbfb83acff4ca0c51e2d6645c68239c8ea137970d107e5d2f50af310b6d86",
   "asset_manifest_hash_prefix": "4eedbfb83acff4ca",
   "environment": {
@@ -30,8 +31,8 @@
         "node tests/e2e/verify-normal-startup.mjs"
       ],
       "assertions": [
-        "Build & Runtime Identity visible on prelaunch without ?h12qa=1 (buildSha=22520aa446b7, assetManifestHash=4eedbfb83acff4ca)",
-        "High t=0s: player rigReady=true (10 bound skinned meshes, 10 visible skinned meshes, 17 total meshes, 49 bones), 28 loaded adults within 60m, 17 in opening camera frustum (inCameraFrustum === visible_in_frustum === 17), 8 distinct activities, 0 failed character GLBs",
+        "Build & Runtime Identity visible on prelaunch without ?h12qa=1 (buildSha=375b86e5fae3, assetManifestHash=4eedbfb83acff4ca)",
+        "High t=0s (msToReady=2816ms): player rigReady=true (10 bound skinned meshes, 10 visible skinned meshes, 17 total meshes, 49 bones), 28 loaded adults within 60m, 17 in opening camera frustum (inCameraFrustum === visible_in_frustum === 17), 8 distinct activities, 0 failed character GLBs",
         "High t=5s untouched (17:06 Golden Hour): 28 loaded within 60m, 17 in frustum, 0 console/page/HTTP errors"
       ],
       "artifacts": [
@@ -95,7 +96,7 @@
       ],
       "assertions": [
         "Unobstructed forward walk directly reached Bilal Qureshi (clearing prior bush trap) with interactionPrompt='Press E to speak with Bilal Qureshi (Graduate Commuter)'",
-        "Mandatory assertions passed: Bilal Qureshi branching dialogue opened, mounted h12-scooter (Margalla Touring Motorcycle) with visible helmeted seated rider (saddleErrorM=9.79e-12m), drove 22.73m (> 3m), dismounted cleanly, and saved to autosave"
+        "Mandatory assertions passed: Bilal Qureshi branching dialogue opened, mounted h12-scooter (Margalla Touring Motorcycle) with visible helmeted seated rider (saddleErrorM=2.34e-11m), drove 20.74m (> 3m), dismounted cleanly, and saved to autosave"
       ],
       "artifacts": [
         ".qa-artifacts/recovery/recovery-bilal-approach.png",
