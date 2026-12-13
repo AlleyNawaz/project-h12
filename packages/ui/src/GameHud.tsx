@@ -86,6 +86,21 @@ export interface HudSubtitleBanner {
   urduDraft?: string;
 }
 
+export interface HudPopulationStatus {
+  loadedNearby: number;
+  visibleInView: number;
+  failedCount: number;
+  degradedWarning?: string | null;
+}
+
+export interface HudBuildIdentity {
+  worldVersion: string;
+  saveSchemaVersion: number;
+  preset: string;
+  buildSha: string;
+  assetManifestHash?: string | null;
+}
+
 export interface GameHudViewProps {
   world: H12WorldData;
   playerPosition: [number, number, number];
@@ -146,6 +161,9 @@ export interface GameHudViewProps {
   onPurchaseFood?: (itemId: string) => void;
   onCloseFoodMenu?: () => void;
   subtitleBanner?: HudSubtitleBanner | null;
+  populationStatus?: HudPopulationStatus | null;
+  onRetryAssets?: () => void;
+  buildIdentity?: HudBuildIdentity | null;
 }
 
 function clampPercent(value: number, max: number): number {
@@ -220,6 +238,9 @@ export function GameHud({
   onPurchaseFood,
   onCloseFoodMenu,
   subtitleBanner,
+  populationStatus,
+  onRetryAssets,
+  buildIdentity,
 }: GameHudViewProps) {
   const effectiveHighContrast = accessibility?.highContrastHud ?? highContrast;
   const subtitlesEnabled = accessibility?.subtitles ?? true;
@@ -418,8 +439,8 @@ export function GameHud({
       className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4 text-[#f3efe6]"
     >
       {/* Top Row: Location / Zone Badge / Clock / Credits + Mission & Arena Overlays */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 max-w-xs space-y-2">
           <div className={`pointer-events-auto rounded border px-3.5 py-2.5 ${panelBg}`}>
             <div className="flex items-center gap-3 text-xs">
               <span className="font-mono font-semibold text-[#f2be6b]">{clockText} PKT</span>
@@ -427,8 +448,9 @@ export function GameHud({
               <span className="font-mono text-[#a9c49d]">{progression.credits} CR</span>
             </div>
             <p
-              className="mt-0.5 font-semibold text-[#f3efe6]"
+              className="mt-0.5 truncate font-semibold text-[#f3efe6]"
               style={{ fontSize: scaledPx(14, uiScale) }}
+              title={nearestLandmark}
             >
               {nearestLandmark}
             </p>
@@ -452,11 +474,55 @@ export function GameHud({
             )}
           </div>
 
+          {populationStatus &&
+            (Boolean(populationStatus.degradedWarning) || populationStatus.failedCount > 0) && (
+              <div
+                role="status"
+                aria-live="polite"
+                aria-label="Campus population asset warning"
+                className={`pointer-events-auto rounded border px-3 py-2 text-xs ${
+                  effectiveHighContrast
+                    ? "border-[#f29a86] bg-[#080a08]/96"
+                    : "border-[#df7857]/60 bg-[#231916]/92"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-mono text-[11px] font-semibold text-[#f5b9a8]">
+                    [WARN] Campus Population Degraded
+                  </p>
+                  {onRetryAssets && (
+                    <button
+                      type="button"
+                      onClick={onRetryAssets}
+                      className={`shrink-0 cursor-pointer rounded border border-[#df7857]/70 bg-[#32211c] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#f3efe6] ${motionClass} hover:border-[#f2be6b] hover:bg-[#3e2922] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                    >
+                      Retry Assets
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 leading-snug text-[#f0ded8]">
+                  {populationStatus.degradedWarning ??
+                    `${populationStatus.failedCount} nearby character asset(s) failed to load.`}
+                </p>
+                <p className="mt-1 font-mono text-[10px] text-[#d8c4bd]">
+                  Nearby {populationStatus.loadedNearby} | Visible {populationStatus.visibleInView} | Failed{" "}
+                  {populationStatus.failedCount}
+                </p>
+              </div>
+            )}
+
           {telemetryOpen && (
             <div className={`rounded border px-3 py-2 font-mono text-[11px] leading-relaxed ${panelBg}`}>
               <p className="text-[#f2be6b]">
                 {performance.backend.toUpperCase()} | {performance.fps} FPS | p50 {performance.frameMsP50}ms | p95 {performance.frameMsP95}ms
               </p>
+              {buildIdentity && (
+                <p className="text-[#b8c4b2]">
+                  Build {buildIdentity.buildSha} | World {buildIdentity.worldVersion} | Schema v
+                  {buildIdentity.saveSchemaVersion} | Preset {buildIdentity.preset.toUpperCase()}
+                  {buildIdentity.assetManifestHash ? ` | Manifest ${buildIdentity.assetManifestHash}` : ""}
+                </p>
+              )}
               <p className="text-[#d4cec2]">
                 Physics {performance.physicsMs}ms | Calls {performance.drawCalls} | Tris {(performance.triangles / 1000).toFixed(1)}k | Tiles {performance.activeTiles}
               </p>
@@ -464,6 +530,12 @@ export function GameHud({
                 XYZ [{playerPosition[0]}, {playerPosition[1]}, {playerPosition[2]}]
                 {performance.jsHeapMb !== null ? ` | Heap ${performance.jsHeapMb} MB` : ""}
               </p>
+              {populationStatus && (
+                <p className="text-[#d4cec2]">
+                  Pop Nearby {populationStatus.loadedNearby} | Visible {populationStatus.visibleInView} | Failed{" "}
+                  {populationStatus.failedCount}
+                </p>
+              )}
               {diagnostics && (
                 <>
                   <p className="text-[#a9c49d]">
@@ -483,7 +555,7 @@ export function GameHud({
         </div>
 
         {/* Top-Right Column: Active Mission Card + Fictional Action Arena Overlay */}
-        <div className="flex flex-col items-end gap-2">
+        <div className="flex shrink-0 flex-col items-end gap-2">
           {activeMission && activeObjective && (
             <section
               aria-label="Active Mission Objective"
@@ -982,7 +1054,7 @@ export function GameHud({
 
       {/* Bottom Row: Vitals & Minimap + Subtitles / Prompts / Toasts + Speedometer & Action Bar */}
       <div className="flex items-end justify-between gap-3">
-        <div className="pointer-events-auto flex flex-col gap-2">
+        <div className="pointer-events-auto flex shrink-0 flex-col gap-2">
           {/* Compact Health & Stamina Bars anchored directly above the minimap */}
           <div
             aria-label="Player Vitals"
@@ -1075,7 +1147,7 @@ export function GameHud({
           </div>
         </div>
 
-        <div className="flex flex-1 flex-col items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
           {subtitlesEnabled && subtitleBanner && !activeDialogue && (
             <div
               role="status"
@@ -1138,7 +1210,7 @@ export function GameHud({
           })}
         </div>
 
-        <div className="pointer-events-auto flex flex-col items-end gap-2">
+        <div className="pointer-events-auto flex shrink-0 flex-col items-end gap-2">
           <div className={`rounded border px-3.5 py-2 text-right ${panelBg}`}>
             <div className="flex items-baseline justify-end gap-1.5">
               <span className="font-mono text-2xl font-semibold text-[#f3efe6]">{speedKmh}</span>

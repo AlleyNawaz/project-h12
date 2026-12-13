@@ -1,18 +1,328 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getH12World,
   GRAPHICS_PRESETS,
   type GraphicsPresetId,
   type KeyBindings,
 } from "@h12/content";
-import { createDefaultSettings, hasSaveSlot } from "@h12/gameplay";
-import type { EngineHudSnapshot, H12Engine } from "@h12/engine";
+import {
+  createDefaultSettings,
+  hasSaveSlot,
+  SAVE_SCHEMA_VERSION,
+} from "@h12/gameplay";
+import type { EngineDebugInspector, EngineHudSnapshot, H12Engine } from "@h12/engine";
 import { GameHud, PauseDrawer } from "@h12/ui";
 
 type BootStage = "prelaunch" | "loading" | "playing" | "error";
+
+export type LaunchErrorCategory =
+  | "network"
+  | "html_fallback"
+  | "decode"
+  | "invalid_rig"
+  | "unsupported_renderer"
+  | "invalid_save"
+  | "timeout"
+  | "unknown";
+
+export interface ClassifiedLaunchError {
+  category: LaunchErrorCategory;
+  badge: string;
+  headline: string;
+  detail: string;
+  guidance: string;
+  fromContinueSaved: boolean;
+}
+
+export interface H12BuildIdentity {
+  worldVersion: string;
+  saveSchemaVersion: number;
+  preset: GraphicsPresetId;
+  rendererBackend: string;
+  gpuAdapter: string;
+  buildSha: string;
+  assetManifestHash: string | null;
+}
+
+export interface ReadinessChecklistStep {
+  id: string;
+  label: string;
+  status: "done" | "active" | "pending";
+}
+
+export const LAUNCH_READINESS_TIMEOUT_MS = 25_000;
+
+const VALID_ERROR_CATEGORIES: ReadonlySet<LaunchErrorCategory> = new Set([
+  "network",
+  "html_fallback",
+  "decode",
+  "invalid_rig",
+  "unsupported_renderer",
+  "invalid_save",
+  "timeout",
+  "unknown",
+]);
+
+const ERROR_CATEGORY_META: Record<
+  LaunchErrorCategory,
+  { badge: string; headline: string; guidance: string }
+> = {
+  network: {
+    badge: "NETWORK ERROR",
+    headline: "Required campus assets could not be fetched.",
+    guidance:
+      "Check that your network connection or local dev server is reachable, then select Retry Launch.",
+  },
+  html_fallback: {
+    badge: "HTML FALLBACK",
+    headline: "Asset server returned an HTML page instead of binary game data.",
+    guidance:
+      "Verify that static files under /assets are served directly without SPA rewrite fallbacks, then retry.",
+  },
+  decode: {
+    badge: "ASSET DECODE ERROR",
+    headline: "A 3D model, texture, HDRI sky, or WASM module could not be decoded.",
+    guidance:
+      "Reload the page to clear corrupted browser cache entries, or switch to a lower preset and retry.",
+  },
+  invalid_rig: {
+    badge: "INVALID RIG",
+    headline: "Character skeleton or rigged mesh validation failed.",
+    guidance:
+      "Ensure the bundled character GLB rigs are intact and uncorrupted, then select Retry Launch.",
+  },
+  unsupported_renderer: {
+    badge: "UNSUPPORTED RENDERER",
+    headline: "WebGPU and WebGL 2 graphics contexts are unavailable.",
+    guidance:
+      "Enable hardware acceleration in your browser settings or update your graphics driver, then retry.",
+  },
+  invalid_save: {
+    badge: "INVALID SAVE",
+    headline: "Saved session could not be verified or restored.",
+    guidance:
+      "Start a fresh exploration to keep playing without corrupting state, or retry if local storage was busy.",
+  },
+  timeout: {
+    badge: "STARTUP TIMEOUT",
+    headline: "Engine initialization did not complete in time.",
+    guidance:
+      "Close heavy background tabs or select a lighter graphics preset (Medium or Low), then select Retry Launch.",
+  },
+  unknown: {
+    badge: "LAUNCH ERROR",
+    headline: "Could not start the 3D viewport.",
+    guidance:
+      "Review the diagnostic detail below, then retry launch or return to the launch menu.",
+  },
+};
+
+interface CategorizedErrorLike {
+  kind?: unknown;
+  category?: unknown;
+  message?: unknown;
+}
+
+function asKnownCategory(value: unknown): LaunchErrorCategory | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase() as LaunchErrorCategory;
+  return VALID_ERROR_CATEGORIES.has(normalized) ? normalized : null;
+}
+
+export function classifyLaunchError(
+  err: unknown,
+  context?: { continueSaved?: boolean }
+): ClassifiedLaunchError {
+  const fromContinueSaved = Boolean(context?.continueSaved);
+  const record =
+    typeof err === "object" && err !== null ? (err as CategorizedErrorLike) : null;
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof record?.message === "string"
+        ? record.message
+        : typeof err === "string"
+          ? err
+          : "";
+  const detail = rawMessage.trim() || "Failed to initialize PROJECT H-12.";
+
+  let category =
+    asKnownCategory(record?.kind) ?? asKnownCategory(record?.category) ?? null;
+
+  if (!category) {
+    const lower = detail.toLowerCase();
+    if (
+      lower.includes("timed out") ||
+      lower.includes("timeout") ||
+      lower.includes("startup readiness")
+    ) {
+      category = "timeout";
+    } else if (
+      lower.includes("html_fallback") ||
+      lower.includes("html fallback") ||
+      lower.includes("text/html") ||
+      lower.includes("<!doctype") ||
+      lower.includes("unexpected token '<'") ||
+      lower.includes("received html")
+    ) {
+      category = "html_fallback";
+    } else if (
+      lower.includes("invalid_save") ||
+      ((lower.includes("save") || lower.includes("autosave") || lower.includes("indexeddb")) &&
+        (fromContinueSaved ||
+          lower.includes("corrupt") ||
+          lower.includes("checksum") ||
+          lower.includes("schema") ||
+          lower.includes("invalid") ||
+          lower.includes("missing") ||
+          lower.includes("restore") ||
+          lower.includes("verified")))
+    ) {
+      category = "invalid_save";
+    } else if (
+      lower.includes("invalid_rig") ||
+      lower.includes("skinnedmesh") ||
+      lower.includes("skeleton") ||
+      lower.includes("armature") ||
+      lower.includes("rig ") ||
+      lower.includes(" rig") ||
+      lower.includes("bone")
+    ) {
+      category = "invalid_rig";
+    } else if (
+      lower.includes("unsupported_renderer") ||
+      lower.includes("webgl") ||
+      lower.includes("webgpu") ||
+      lower.includes("gpu adapter") ||
+      lower.includes("graphics context") ||
+      lower.includes("context lost") ||
+      lower.includes("unsupported renderer")
+    ) {
+      category = "unsupported_renderer";
+    } else if (
+      lower.includes("network") ||
+      lower.includes("failed to fetch") ||
+      lower.includes("fetch") ||
+      lower.includes("http ") ||
+      lower.includes("404") ||
+      lower.includes("500") ||
+      lower.includes("502") ||
+      lower.includes("503") ||
+      lower.includes("504") ||
+      lower.includes("offline") ||
+      lower.includes("cors") ||
+      lower.includes("load failed") ||
+      lower.includes("err_network")
+    ) {
+      category = "network";
+    } else if (
+      lower.includes("decode") ||
+      lower.includes("glb") ||
+      lower.includes("gltf") ||
+      lower.includes("draco") ||
+      lower.includes("hdr") ||
+      lower.includes("wasm") ||
+      lower.includes("webassembly") ||
+      lower.includes("magic") ||
+      lower.includes("parse")
+    ) {
+      category = "decode";
+    } else {
+      category = "unknown";
+    }
+  }
+
+  const meta = ERROR_CATEGORY_META[category];
+  return {
+    category,
+    badge: meta.badge,
+    headline: meta.headline,
+    detail,
+    guidance: meta.guidance,
+    fromContinueSaved,
+  };
+}
+
+export function computeReadinessChecklist(
+  fraction: number,
+  phase: string
+): ReadinessChecklistStep[] {
+  const pct = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
+  const lower = phase.toLowerCase();
+
+  const definitions: Array<{
+    id: string;
+    label: string;
+    startAt: number;
+    doneAt: number;
+    phaseKeywords: string[];
+  }> = [
+    {
+      id: "renderer",
+      label: "Renderer & GPU",
+      startAt: 0.0,
+      doneAt: 0.3,
+      phaseKeywords: ["gpu", "webgpu", "webgl", "renderer", "module"],
+    },
+    {
+      id: "physics",
+      label: "Rapier Physics",
+      startAt: 0.3,
+      doneAt: 0.7,
+      phaseKeywords: ["pbr", "hdri", "rapier", "physics", "wasm"],
+    },
+    {
+      id: "world",
+      label: "Campus World",
+      startAt: 0.7,
+      doneAt: 0.85,
+      phaseKeywords: ["campus", "district", "foliage", "arena", "world"],
+    },
+    {
+      id: "cast",
+      label: "Player Rig & Focal Cast",
+      startAt: 0.85,
+      doneAt: 0.95,
+      phaseKeywords: ["pedestrian", "traffic", "rival", "rig", "cast", "audio"],
+    },
+    {
+      id: "hud",
+      label: "Camera & HUD",
+      startAt: 0.95,
+      doneAt: 1.0,
+      phaseKeywords: ["saved", "restoring", "camera", "hud", "ready"],
+    },
+  ];
+
+  let activeAssigned = false;
+  return definitions.map((step, index) => {
+    if (pct >= step.doneAt && (pct >= 1 || index < definitions.length - 1)) {
+      return { id: step.id, label: step.label, status: "done" };
+    }
+    const matchesKeyword = step.phaseKeywords.some((kw) => lower.includes(kw));
+    if (!activeAssigned && (pct >= step.startAt || matchesKeyword)) {
+      activeAssigned = true;
+      return { id: step.id, label: step.label, status: "active" };
+    }
+    return { id: step.id, label: step.label, status: "pending" };
+  });
+}
+
+function createCategorizedError(category: LaunchErrorCategory, message: string): Error {
+  return Object.assign(new Error(message), { kind: category, category });
+}
+
+function disposeEngineSafely(instance: H12Engine | null): void {
+  if (!instance) return;
+  try {
+    instance.dispose();
+  } catch {
+    // Ignore secondary cleanup errors during teardown
+  }
+}
 
 export function PlayExperience() {
   const world = getH12World();
@@ -20,8 +330,17 @@ export function PlayExperience() {
   const engineRef = useRef<H12Engine | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  // Authoritative single-flight launch coordination refs
+  const launchGenerationRef = useRef(0);
+  const inFlightLaunchRef = useRef(false);
+  const unmountedRef = useRef(false);
+  const lastContinueModeRef = useRef(false);
+  const latestPhaseRef = useRef("Loading WebGPU / WebGL 2 engine modules");
+  const timeoutIdRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [stage, setStage] = useState<BootStage>("prelaunch");
-  const [selectedPreset, setSelectedPreset] = useState<Exclude<GraphicsPresetId, "custom">>("high");
+  const [selectedPreset, setSelectedPreset] =
+    useState<Exclude<GraphicsPresetId, "custom">>("high");
   const [gpuInfo, setGpuInfo] = useState<{
     webgpuSupported: boolean;
     webgl2Supported: boolean;
@@ -30,13 +349,66 @@ export function PlayExperience() {
   const [hasAutosave, setHasAutosave] = useState(false);
   const [loadPhase, setLoadPhase] = useState("Preparing engine...");
   const [loadFraction, setLoadFraction] = useState(0);
-  const [errorText, setErrorText] = useState<string | null>(null);
+  const [launchError, setLaunchError] = useState<ClassifiedLaunchError | null>(null);
   const [hud, setHud] = useState<EngineHudSnapshot | null>(null);
   const [lastPhotoUrl, setLastPhotoUrl] = useState<string | null>(null);
 
-  // Run GPU capability & local IndexedDB save detection on mount
+  const buildSha = process.env.NEXT_PUBLIC_H12_BUILD_SHA ?? "local-dev";
+  const assetManifestHash = process.env.NEXT_PUBLIC_H12_ASSET_MANIFEST_HASH ?? null;
+
+  const resolvedRendererBackend = useMemo(() => {
+    if (hud?.performance.backend) return hud.performance.backend;
+    if (!gpuInfo) return "probing";
+    if (gpuInfo.webgpuSupported) return "webgpu";
+    if (gpuInfo.webgl2Supported) return "webgl2";
+    return "unsupported";
+  }, [hud?.performance.backend, gpuInfo]);
+
+  const buildIdentity: H12BuildIdentity = useMemo(
+    () => ({
+      worldVersion: world.worldVersion,
+      saveSchemaVersion: SAVE_SCHEMA_VERSION,
+      preset: hud?.settings.graphics.preset ?? selectedPreset,
+      rendererBackend: resolvedRendererBackend,
+      gpuAdapter: hud?.performance.adapterInfo ?? gpuInfo?.adapterInfo ?? "Detecting...",
+      buildSha,
+      assetManifestHash,
+    }),
+    [
+      world.worldVersion,
+      hud?.settings.graphics.preset,
+      hud?.performance.adapterInfo,
+      selectedPreset,
+      resolvedRendererBackend,
+      gpuInfo?.adapterInfo,
+      buildSha,
+      assetManifestHash,
+    ]
+  );
+
+  // Expose read-only window.__H12_BUILD_IDENTITY__ (BOOT-01)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    Object.defineProperty(window, "__H12_BUILD_IDENTITY__", {
+      value: Object.freeze({ ...buildIdentity }),
+      writable: false,
+      configurable: true,
+      enumerable: true,
+    });
+  }, [buildIdentity]);
+
+  const clearLaunchTimeout = () => {
+    if (timeoutIdRef.current !== null) {
+      clearTimeout(timeoutIdRef.current);
+      timeoutIdRef.current = null;
+    }
+  };
+
+  // Run GPU capability & local IndexedDB save detection on mount, and dispose cleanly on unmount
   useEffect(() => {
     let active = true;
+    unmountedRef.current = false;
+
     const probe = async () => {
       try {
         const { detectGpuCapabilities } = await import("@h12/engine");
@@ -51,15 +423,27 @@ export function PlayExperience() {
           });
         }
       }
-      const saved = await hasSaveSlot("autosave");
-      if (active) setHasAutosave(saved);
+      try {
+        const saved = await hasSaveSlot("autosave");
+        if (active) setHasAutosave(saved);
+      } catch {
+        if (active) setHasAutosave(false);
+      }
     };
     void probe();
 
     return () => {
       active = false;
-      engineRef.current?.dispose();
+      unmountedRef.current = true;
+      launchGenerationRef.current += 1;
+      inFlightLaunchRef.current = false;
+      clearLaunchTimeout();
+      disposeEngineSafely(engineRef.current);
       engineRef.current = null;
+      if (typeof window !== "undefined") {
+        delete (window as unknown as { __H12_BUILD_IDENTITY__?: unknown })
+          .__H12_BUILD_IDENTITY__;
+      }
     };
   }, []);
 
@@ -78,18 +462,58 @@ export function PlayExperience() {
   }, []);
 
   const launchWorld = async (continueSaved: boolean) => {
+    // Strictly single-flight idempotent launch guard (BOOT-06, PLAY-08)
+    if (inFlightLaunchRef.current || stage === "loading") {
+      return;
+    }
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    setStage("loading");
-    setErrorText(null);
-    setLoadFraction(0.05);
-    setLoadPhase("Loading WebGPU / WebGL 2 engine modules");
+    if (!canvas) {
+      return;
+    }
 
-    try {
-      engineRef.current?.dispose();
+    inFlightLaunchRef.current = true;
+    lastContinueModeRef.current = continueSaved;
+    const generation = launchGenerationRef.current + 1;
+    launchGenerationRef.current = generation;
+
+    const isStale = () =>
+      unmountedRef.current || launchGenerationRef.current !== generation;
+
+    setStage("loading");
+    setLaunchError(null);
+    setHud(null);
+    setLoadFraction(0.05);
+    latestPhaseRef.current = "Loading WebGPU / WebGL 2 engine modules";
+    setLoadPhase(latestPhaseRef.current);
+
+    // Ensure no prior engine instance remains active before constructing a new one
+    disposeEngineSafely(engineRef.current);
+    engineRef.current = null;
+
+    let timedOut = false;
+    let localEngine: H12Engine | null = null;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      clearLaunchTimeout();
+      timeoutIdRef.current = setTimeout(() => {
+        timedOut = true;
+        reject(
+          createCategorizedError(
+            "timeout",
+            `Startup readiness timed out after ${Math.round(LAUNCH_READINESS_TIMEOUT_MS / 1000)} seconds during: ${latestPhaseRef.current}.`
+          )
+        );
+      }, LAUNCH_READINESS_TIMEOUT_MS);
+    });
+
+    const initFlow = (async (): Promise<H12Engine | null> => {
       const { H12Engine: EngineCtor } = await import("@h12/engine");
+      if (isStale() || timedOut) {
+        return null;
+      }
+
       const engine = new EngineCtor();
-      engineRef.current = engine;
+      localEngine = engine;
 
       const defaults = createDefaultSettings();
       defaults.graphics = { ...GRAPHICS_PRESETS[selectedPreset] };
@@ -98,28 +522,98 @@ export function PlayExperience() {
         canvas,
         initialSettings: defaults,
         onProgress: (phase, fraction) => {
+          if (isStale() || timedOut) return;
+          latestPhaseRef.current = phase;
           setLoadPhase(phase);
-          setLoadFraction(fraction);
+          setLoadFraction(Math.max(0, Math.min(1, fraction)));
         },
         onHudUpdate: (snapshot) => {
+          if (unmountedRef.current || engineRef.current !== engine) return;
           setHud(snapshot);
         },
       });
 
+      if (isStale() || timedOut) {
+        disposeEngineSafely(engine);
+        return null;
+      }
+
       if (continueSaved) {
+        latestPhaseRef.current = "Verifying and restoring saved session";
+        setLoadPhase(latestPhaseRef.current);
+        setLoadFraction(0.96);
+
+        let loaded = false;
         try {
-          await engine.loadGame("autosave");
-        } catch {
-          // Continue cleanly from fresh spawn if autosave cannot be read
+          loaded = await engine.loadGame("autosave");
+        } catch (saveErr) {
+          const detail =
+            saveErr instanceof Error && saveErr.message.trim().length > 0
+              ? saveErr.message
+              : "Could not read local autosave from IndexedDB.";
+          throw createCategorizedError(
+            "invalid_save",
+            `Saved session could not be restored: ${detail}`
+          );
+        }
+
+        if (!loaded) {
+          throw createCategorizedError(
+            "invalid_save",
+            "Saved session could not be verified or was missing from local IndexedDB storage."
+          );
         }
       }
 
-      engine.unlockAudio();
-      engine.start();
+      if (isStale() || timedOut) {
+        disposeEngineSafely(engine);
+        return null;
+      }
+
+      return engine;
+    })();
+
+    // Ensure late settlements after timeout/unmount always dispose cleanly and never emit unhandled rejections
+    void initFlow
+      .then((lateEngine) => {
+        if (lateEngine && engineRef.current !== lateEngine && (isStale() || timedOut)) {
+          disposeEngineSafely(lateEngine);
+        }
+      })
+      .catch(() => {
+        // Error is surfaced through Promise.race below
+      });
+
+    try {
+      const readyEngine = await Promise.race([initFlow, timeoutPromise]);
+      clearLaunchTimeout();
+
+      if (!readyEngine || isStale() || timedOut) {
+        disposeEngineSafely(readyEngine);
+        return;
+      }
+
+      engineRef.current = readyEngine;
+      readyEngine.unlockAudio();
+      readyEngine.start();
+      setLoadFraction(1);
+      setLoadPhase("Ready");
       setStage("playing");
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : "Failed to initialize PROJECT H-12.");
-      setStage("error");
+      clearLaunchTimeout();
+      // Invalidate any late-resolving initialization steps from this launch generation
+      launchGenerationRef.current += 1;
+      disposeEngineSafely(localEngine);
+      disposeEngineSafely(engineRef.current);
+      engineRef.current = null;
+
+      if (!unmountedRef.current) {
+        setLaunchError(classifyLaunchError(err, { continueSaved }));
+        setStage("error");
+      }
+    } finally {
+      clearLaunchTimeout();
+      inFlightLaunchRef.current = false;
     }
   };
 
@@ -133,7 +627,39 @@ export function PlayExperience() {
     }
   };
 
+  const exportDiagnosticsJson = (): string | null => {
+    if (!hud) return null;
+    const inspector =
+      typeof window !== "undefined"
+        ? (window as unknown as { __H12_DIAGNOSTICS__?: EngineDebugInspector })
+            .__H12_DIAGNOSTICS__
+        : undefined;
+
+    const report = {
+      exportedAtIso: new Date().toISOString(),
+      buildIdentity,
+      lifecycle: hud.lifecycle,
+      zoneKind: hud.zoneKind,
+      districtName: hud.districtName,
+      playerPosition: hud.playerPosition,
+      performance: hud.performance,
+      diagnostics: hud.diagnostics,
+      occupancy: hud.occupancy,
+      audio: inspector ? inspector.getAudioDiagnostics() : null,
+      traffic: inspector ? inspector.getTrafficDiagnostics() : null,
+      campusSchedule: inspector ? inspector.getCampusScheduleSummary() : null,
+    };
+    return JSON.stringify(report, null, 2);
+  };
+
   const engine = engineRef.current;
+  const isLaunching = stage === "loading";
+  const gpuUnsupported =
+    gpuInfo !== null && !gpuInfo.webgpuSupported && !gpuInfo.webgl2Supported;
+  const readinessSteps = useMemo(
+    () => computeReadinessChecklist(loadFraction, loadPhase),
+    [loadFraction, loadPhase]
+  );
 
   return (
     <div
@@ -144,7 +670,13 @@ export function PlayExperience() {
       <canvas
         ref={canvasRef}
         onClick={() => {
-          if (stage === "playing" && hud?.lifecycle === "running" && !hud.mapOpen && !hud.activeDialogue) {
+          if (
+            stage === "playing" &&
+            hud?.lifecycle === "running" &&
+            !hud.mapOpen &&
+            !hud.activeDialogue &&
+            !hud.activeFoodMenu
+          ) {
             engine?.requestPointerLock();
           }
         }}
@@ -154,7 +686,7 @@ export function PlayExperience() {
 
       {/* Pre-Launch Capability Check & Main Menu */}
       {stage === "prelaunch" && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#141614]/96 p-5">
+        <div className="absolute inset-0 z-40 flex items-center justify-center overflow-y-auto bg-[#141614]/96 p-5">
           <div className="w-full max-w-2xl rounded-md border border-[#f3efe6]/18 bg-[#191d19] p-6 shadow-2xl sm:p-8">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#f3efe6]/12 pb-5">
               <div>
@@ -168,7 +700,7 @@ export function PlayExperience() {
               </div>
               <Link
                 href="/"
-                className="rounded border border-[#f3efe6]/20 px-3.5 py-2 text-xs text-[#e4ddd0] hover:border-[#d4923a]"
+                className="cursor-pointer rounded border border-[#f3efe6]/20 px-3.5 py-2 text-xs text-[#e4ddd0] hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
               >
                 Back to Site
               </Link>
@@ -195,7 +727,10 @@ export function PlayExperience() {
                   </div>
                   <div>
                     <dt className="text-[#9c968a]">GPU Adapter</dt>
-                    <dd className="truncate font-mono-tabular text-[#f3efe6]" title={gpuInfo.adapterInfo}>
+                    <dd
+                      className="truncate font-mono-tabular text-[#f3efe6]"
+                      title={gpuInfo.adapterInfo}
+                    >
                       {gpuInfo.adapterInfo}
                     </dd>
                   </div>
@@ -203,29 +738,51 @@ export function PlayExperience() {
               ) : (
                 <p className="mt-2 text-xs text-[#c8c2b6]">Checking GPU adapters...</p>
               )}
+
+              {/* Compact Build & Runtime Identity (BOOT-01) */}
+              <div className="mt-3 border-t border-[#f3efe6]/10 pt-2.5 font-mono-tabular text-[11px] text-[#c8c2b6]">
+                <span className="text-[#a8bf9d]">Build &amp; Runtime Identity:</span>{" "}
+                <span className="text-[#f3efe6]">World {buildIdentity.worldVersion}</span> |{" "}
+                <span>Save Schema v{buildIdentity.saveSchemaVersion}</span> |{" "}
+                <span>Preset {selectedPreset.toUpperCase()}</span> |{" "}
+                <span>Backend {buildIdentity.rendererBackend.toUpperCase()}</span> |{" "}
+                <span>Build {buildIdentity.buildSha}</span>
+                {buildIdentity.assetManifestHash && (
+                  <>
+                    {" "}
+                    | <span>Manifest {buildIdentity.assetManifestHash}</span>
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Graphics Quality Preset Selection */}
             <div className="mt-5">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#c8c2b6]">
-                Initial Graphics Preset
+                Initial Graphics Preset (Nearby Pedestrian Cap)
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {(Object.keys(GRAPHICS_PRESETS) as Array<Exclude<GraphicsPresetId, "custom">>).map(
-                  (preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setSelectedPreset(preset)}
-                      className={`min-h-[40px] rounded border px-3.5 py-1.5 text-xs font-semibold uppercase transition ${
-                        selectedPreset === preset
-                          ? "border-[#d4923a] bg-[#d4923a] text-[#141614]"
-                          : "border-[#f3efe6]/20 bg-[#141714] text-[#e4ddd0] hover:border-[#f3efe6]/45"
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  )
+                  (preset) => {
+                    const nearbyCap = GRAPHICS_PRESETS[preset].pedestrianCount;
+                    const active = selectedPreset === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={isLaunching}
+                        onClick={() => setSelectedPreset(preset)}
+                        className={`min-h-[40px] cursor-pointer rounded border px-3.5 py-1.5 text-xs font-semibold uppercase transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-45 ${
+                          active
+                            ? "border-[#d4923a] bg-[#d4923a] text-[#141614]"
+                            : "border-[#f3efe6]/20 bg-[#141714] text-[#e4ddd0] hover:border-[#f3efe6]/45"
+                        }`}
+                      >
+                        {preset} ({nearbyCap})
+                      </button>
+                    );
+                  }
                 )}
               </div>
             </div>
@@ -234,24 +791,25 @@ export function PlayExperience() {
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={gpuInfo !== null && !gpuInfo.webgpuSupported && !gpuInfo.webgl2Supported}
+                disabled={isLaunching || gpuUnsupported}
                 onClick={() => void launchWorld(false)}
-                className="min-h-[48px] rounded bg-[#d4923a] px-6 py-3 text-sm font-semibold text-[#141614] hover:bg-[#e5a650] disabled:opacity-45"
+                className="min-h-[48px] cursor-pointer rounded bg-[#d4923a] px-6 py-3 text-sm font-semibold text-[#141614] hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 New Exploration
               </button>
               {hasAutosave && (
                 <button
                   type="button"
+                  disabled={isLaunching || gpuUnsupported}
                   onClick={() => void launchWorld(true)}
-                  className="min-h-[48px] rounded border border-[#d4923a] bg-[#242118] px-5 py-3 text-sm font-semibold text-[#f3efe6] hover:bg-[#2f2a1d]"
+                  className="min-h-[48px] cursor-pointer rounded border border-[#d4923a] bg-[#242118] px-5 py-3 text-sm font-semibold text-[#f3efe6] hover:bg-[#2f2a1d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   Continue Saved Session
                 </button>
               )}
               <Link
                 href="/controls"
-                className="min-h-[48px] inline-flex items-center rounded border border-[#f3efe6]/20 px-4 py-3 text-sm text-[#e4ddd0] hover:border-[#f3efe6]/45"
+                className="inline-flex min-h-[48px] cursor-pointer items-center rounded border border-[#f3efe6]/20 px-4 py-3 text-sm text-[#e4ddd0] hover:border-[#f3efe6]/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
               >
                 Controls Reference
               </Link>
@@ -266,54 +824,127 @@ export function PlayExperience() {
         </div>
       )}
 
-      {/* Real Multi-Phase Loading Progress Overlay */}
+      {/* Real Multi-Phase Loading Progress & Readiness Checklist Overlay */}
       {stage === "loading" && (
         <div
           role="status"
           aria-live="polite"
           className="absolute inset-0 z-40 flex items-center justify-center bg-[#141614] p-6"
         >
-          <div className="w-full max-w-md space-y-4">
-            <p className="font-mono-tabular text-xs uppercase tracking-wider text-[#d4923a]">
-              Initializing Sector H-12
-            </p>
+          <div className="w-full max-w-md space-y-4 rounded-md border border-[#f3efe6]/15 bg-[#191d19] p-6 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-mono-tabular text-xs uppercase tracking-wider text-[#d4923a]">
+                Initializing Sector H-12
+              </p>
+              <span className="font-mono-tabular text-xs font-semibold text-[#f3efe6]">
+                {Math.round(loadFraction * 100)}%
+              </span>
+            </div>
             <h2 className="font-editorial text-2xl text-[#f3efe6]">{loadPhase}</h2>
-            <div className="h-2 w-full overflow-hidden rounded bg-[#242924]">
+            <div
+              role="progressbar"
+              aria-label="Sector H-12 initialization progress"
+              aria-valuenow={Math.round(loadFraction * 100)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="h-2 w-full overflow-hidden rounded bg-[#242924]"
+            >
               <div
                 className="h-full bg-[#d4923a] transition-all duration-150"
                 style={{ width: `${Math.round(loadFraction * 100)}%` }}
               />
             </div>
-            <p className="font-mono-tabular text-xs text-[#b8b2a6]">
-              {Math.round(loadFraction * 100)}% complete
+
+            <ol aria-label="Startup readiness checklist" className="space-y-1.5 pt-1">
+              {readinessSteps.map((step) => {
+                const statusTag =
+                  step.status === "done"
+                    ? "[DONE]"
+                    : step.status === "active"
+                      ? "[ACTIVE]"
+                      : "[WAIT]";
+                const statusClass =
+                  step.status === "done"
+                    ? "text-[#a9c49d]"
+                    : step.status === "active"
+                      ? "text-[#f2be6b]"
+                      : "text-[#9c968a]";
+                return (
+                  <li
+                    key={step.id}
+                    className="flex items-center justify-between gap-3 rounded border border-[#f3efe6]/10 bg-[#141714] px-3 py-1.5 text-xs"
+                  >
+                    <span className="text-[#e4ddd0]">{step.label}</span>
+                    <span className={`font-mono-tabular font-semibold ${statusClass}`}>
+                      {statusTag}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+
+            <p className="font-mono-tabular text-[11px] text-[#b8b2a6]">
+              {Math.round(loadFraction * 100)}% complete | Preset {selectedPreset.toUpperCase()} | Build{" "}
+              {buildIdentity.buildSha}
             </p>
           </div>
         </div>
       )}
 
-      {/* Recoverable Error Boundary UI */}
-      {stage === "error" && (
+      {/* Recoverable Error Boundary UI (BOOT-04, BOOT-05, BOOT-09) */}
+      {stage === "error" && launchError && (
         <div
           role="alert"
+          aria-live="assertive"
           className="absolute inset-0 z-50 flex items-center justify-center bg-[#141614] p-6"
         >
-          <div className="max-w-lg space-y-4 rounded border border-[#d4923a]/40 bg-[#1c1f1c] p-6">
-            <p className="font-mono-tabular text-xs uppercase text-[#d4923a]">Engine Initialization Error</p>
-            <h2 className="font-editorial text-2xl text-[#f3efe6]">
-              Could not start the 3D viewport.
-            </h2>
-            <p className="text-sm text-[#e4ddd0]">{errorText}</p>
-            <div className="flex flex-wrap gap-3 pt-2">
+          <div className="w-full max-w-lg space-y-4 rounded-md border border-[#df7857]/55 bg-[#1c1f1c] p-6 shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="rounded-xs border border-[#df7857]/60 bg-[#2b1d18] px-2 py-0.5 font-mono-tabular text-[11px] font-semibold uppercase text-[#f5b9a8]">
+                {launchError.badge}
+              </span>
+              <span className="font-mono-tabular text-[11px] text-[#b8b2a6]">
+                category: {launchError.category}
+              </span>
+            </div>
+            <h2 className="font-editorial text-2xl text-[#f3efe6]">{launchError.headline}</h2>
+            <p className="rounded border border-[#f3efe6]/12 bg-[#141714] px-3.5 py-2.5 font-mono-tabular text-xs text-[#f0ded8]">
+              {launchError.detail}
+            </p>
+            <p className="text-sm leading-relaxed text-[#e4ddd0]">{launchError.guidance}</p>
+
+            <div className="flex flex-wrap gap-2.5 pt-2">
               <button
                 type="button"
-                onClick={() => setStage("prelaunch")}
-                className="rounded bg-[#d4923a] px-4 py-2 text-sm font-semibold text-[#141614]"
+                disabled={isLaunching}
+                onClick={() => void launchWorld(lastContinueModeRef.current)}
+                className="min-h-[42px] cursor-pointer rounded bg-[#d4923a] px-4 py-2 text-sm font-semibold text-[#141614] hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                Retry Launch
+              </button>
+              {(launchError.category === "invalid_save" || launchError.fromContinueSaved) && (
+                <button
+                  type="button"
+                  disabled={isLaunching}
+                  onClick={() => void launchWorld(false)}
+                  className="min-h-[42px] cursor-pointer rounded border border-[#d4923a] bg-[#242118] px-4 py-2 text-sm font-semibold text-[#f3efe6] hover:bg-[#2f2a1d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Start Fresh Exploration
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setLaunchError(null);
+                  setStage("prelaunch");
+                }}
+                className="min-h-[42px] cursor-pointer rounded border border-[#f3efe6]/25 px-4 py-2 text-sm font-medium text-[#f3efe6] hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
               >
                 Return to Launch Menu
               </button>
               <Link
                 href="/system-requirements"
-                className="rounded border border-[#f3efe6]/25 px-4 py-2 text-sm text-[#f3efe6]"
+                className="inline-flex min-h-[42px] cursor-pointer items-center rounded border border-[#f3efe6]/20 px-4 py-2 text-sm text-[#e4ddd0] hover:border-[#f3efe6]/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]"
               >
                 Check System Requirements
               </Link>
@@ -345,6 +976,13 @@ export function PlayExperience() {
             vitals={hud.vitals}
             occupancy={hud.occupancy}
             diagnostics={hud.diagnostics}
+            buildIdentity={{
+              worldVersion: buildIdentity.worldVersion,
+              saveSchemaVersion: buildIdentity.saveSchemaVersion,
+              preset: buildIdentity.preset,
+              buildSha: buildIdentity.buildSha,
+              assetManifestHash: buildIdentity.assetManifestHash,
+            }}
             zoneKind={hud.zoneKind}
             arena={hud.arena}
             activeDialogue={hud.activeDialogue}
@@ -393,10 +1031,13 @@ export function PlayExperience() {
             }}
             onLoad={async () => {
               const ok = await engine.loadGame("autosave");
-              if (!ok) throw new Error("No saved slot");
+              if (!ok) {
+                throw new Error("No verified autosave slot was found in local IndexedDB.");
+              }
             }}
             onExportSave={() => engine.exportSaveJson()}
             onImportSave={(raw) => engine.importSaveJson(raw)}
+            onExportDiagnostics={exportDiagnosticsJson}
             onRecover={() => {
               engine.recoverPlayer();
               engine.resume();

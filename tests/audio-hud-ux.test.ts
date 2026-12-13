@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/link", () => ({
+  default: () => null,
+}));
 import {
   DEFAULT_AUDIO_SETTINGS,
   DEFAULT_KEY_BINDINGS,
@@ -20,6 +24,10 @@ import {
   PauseDrawer,
   resolveKeyBindingChange,
 } from "../packages/ui/src/index";
+import {
+  classifyLaunchError,
+  computeReadinessChecklist,
+} from "../apps/web/src/components/PlayExperience";
 
 interface ParamCall {
   method: "setTargetAtTime" | "setValueAtTime" | "linearRampToValueAtTime" | "exponentialRampToValueAtTime";
@@ -535,15 +543,18 @@ describe("HUD & PauseDrawer UX Contracts (UX-02, UX-04, UX-05, UX-12, MI-10)", (
     const rootDir = path.resolve(import.meta.dirname, "..");
     const gameHudPath = path.join(rootDir, "packages/ui/src/GameHud.tsx");
     const pauseDrawerPath = path.join(rootDir, "packages/ui/src/PauseDrawer.tsx");
+    const playExperiencePath = path.join(rootDir, "apps/web/src/components/PlayExperience.tsx");
 
     const gameHudSrc = fs.readFileSync(gameHudPath, "utf8");
     const pauseDrawerSrc = fs.readFileSync(pauseDrawerPath, "utf8");
+    const playExperienceSrc = fs.readFileSync(playExperiencePath, "utf8");
 
-    // Strict anti-slop rule: zero em dashes (U+2014) anywhere in UI components
+    // Strict anti-slop rule: zero em dashes (U+2014) anywhere in UI components or launch console
     expect(gameHudSrc).not.toContain("\u2014");
     expect(pauseDrawerSrc).not.toContain("\u2014");
+    expect(playExperienceSrc).not.toContain("\u2014");
 
-    // GameHud UX-04 / UX-05 / MI-10 / WO-04 markers
+    // GameHud UX-04 / UX-05 / MI-10 / WO-04 / BOOT-09 / POP-09 markers
     expect(gameHudSrc).toContain("Draft Urdu - pending language review");
     expect(gameHudSrc).toContain("[GOAL]");
     expect(gameHudSrc).toContain("[ARENA]");
@@ -551,8 +562,12 @@ describe("HUD & PauseDrawer UX Contracts (UX-02, UX-04, UX-05, UX-12, MI-10)", (
     expect(gameHudSrc).toContain("activeDialogueChoices");
     expect(gameHudSrc).toContain("activeFoodMenu");
     expect(gameHudSrc).toContain("subtitleBanner");
+    expect(gameHudSrc).toContain("populationStatus");
+    expect(gameHudSrc).toContain("onRetryAssets");
+    expect(gameHudSrc).toContain("Retry Assets");
+    expect(gameHudSrc).toContain("buildIdentity");
 
-    // PauseDrawer UX-04 / UX-05 / UX-12 markers
+    // PauseDrawer UX-04 / UX-05 / UX-12 / BOOT-09 / UXR-08 markers
     expect(pauseDrawerSrc).toContain("Reset to Safe Medium Defaults");
     expect(pauseDrawerSrc).toContain("SFX Volume");
     expect(pauseDrawerSrc).toContain("Music Volume");
@@ -560,6 +575,122 @@ describe("HUD & PauseDrawer UX Contracts (UX-02, UX-04, UX-05, UX-12, MI-10)", (
     expect(pauseDrawerSrc).toContain("Reduced Motion");
     expect(pauseDrawerSrc).toContain("UI Scale");
     expect(pauseDrawerSrc).toContain("castRelationships");
+    expect(pauseDrawerSrc).toContain("saveBusy");
+    expect(pauseDrawerSrc).toContain("onExportDiagnostics");
+    expect(pauseDrawerSrc).toContain("Export Diagnostics JSON");
     expect(pauseDrawerSrc).not.toMatch(/\b\d+\s*fps\b/i);
+  });
+
+  it("enforces PlayExperience startup launch coordinator, error/retry recovery, build identity, and food-menu pointer guard (BOOT-01..BOOT-09, PLAY-04, PLAY-08)", () => {
+    const rootDir = path.resolve(import.meta.dirname, "..");
+    const playExperiencePath = path.join(rootDir, "apps/web/src/components/PlayExperience.tsx");
+    const src = fs.readFileSync(playExperiencePath, "utf8");
+
+    // PLAY-04: canvas pointer-lock click guard includes !hud.activeFoodMenu
+    expect(src).toMatch(
+      /!hud\.mapOpen\s*&&\s*!hud\.activeDialogue\s*&&\s*!hud\.activeFoodMenu/
+    );
+
+    // BOOT-06 & PLAY-08: single-flight launch guard + generation tracking + late-resolve disposal
+    expect(src).toContain("inFlightLaunchRef");
+    expect(src).toContain("launchGenerationRef");
+    expect(src).toMatch(/if\s*\(\s*inFlightLaunchRef\.current\s*\|\|\s*stage\s*===\s*"loading"\s*\)/);
+    expect(src).toContain("disposeEngineSafely");
+
+    // BOOT-02 / BOOT-03: multi-phase readiness checklist
+    expect(src).toContain("Renderer & GPU");
+    expect(src).toContain("Rapier Physics");
+    expect(src).toContain("Campus World");
+    expect(src).toContain("Player Rig & Focal Cast");
+    expect(src).toContain("Camera & HUD");
+
+    // BOOT-05: readiness timeout guard
+    expect(src).toContain("LAUNCH_READINESS_TIMEOUT_MS");
+    expect(src).toContain("setTimeout");
+    expect(src).toContain("clearTimeout");
+
+    // BOOT-04 / BOOT-05 / BOOT-09: explicit error categories and recovery controls
+    for (const category of [
+      "network",
+      "html_fallback",
+      "decode",
+      "invalid_rig",
+      "unsupported_renderer",
+      "invalid_save",
+      "timeout",
+      "unknown",
+    ]) {
+      expect(src).toContain(`"${category}"`);
+    }
+    expect(src).toContain("Retry Launch");
+    expect(src).toContain("Start Fresh Exploration");
+    expect(src).toContain("Return to Launch Menu");
+
+    // BOOT-05 / BOOT-09: Continue Saved Session must NOT silently swallow loadGame failure
+    expect(src).toContain('loaded = await engine.loadGame("autosave")');
+    expect(src).toMatch(/if\s*\(\s*!loaded\s*\)\s*\{[\s\S]*?"invalid_save"/);
+    expect(src).not.toContain("Continue cleanly from fresh spawn if autosave cannot be read");
+
+    // BOOT-01: build identity exposure and pre-launch runtime metadata + preset population count
+    expect(src).toContain("__H12_BUILD_IDENTITY__");
+    expect(src).toContain("SAVE_SCHEMA_VERSION");
+    expect(src).toContain("NEXT_PUBLIC_H12_BUILD_SHA");
+    expect(src).toContain("world.worldVersion");
+    expect(src).toContain("GRAPHICS_PRESETS[preset].pedestrianCount");
+    expect(src).toContain('useState<Exclude<GraphicsPresetId, "custom">>("high")');
+  });
+
+  it("classifies startup error categories accurately and computes truthful readiness checklist states (BOOT-02..BOOT-05, BOOT-09)", () => {
+    // Explicit kind / category overrides take precedence
+    expect(
+      classifyLaunchError(Object.assign(new Error("generic"), { kind: "html_fallback" })).category
+    ).toBe("html_fallback");
+    expect(
+      classifyLaunchError(Object.assign(new Error("generic"), { category: "invalid_rig" })).category
+    ).toBe("invalid_rig");
+
+    // Message pattern classification across all supported startup error classes
+    expect(classifyLaunchError(new Error("Failed to fetch /assets/campus.glb (404)")).category).toBe(
+      "network"
+    );
+    expect(
+      classifyLaunchError(new Error("Unexpected token '<', \"<!DOCTYPE html>...\" is not valid JSON"))
+        .category
+    ).toBe("html_fallback");
+    expect(classifyLaunchError(new Error("Failed to decode GLB binary buffer")).category).toBe(
+      "decode"
+    );
+    expect(classifyLaunchError(new Error("SkinnedMesh missing skeleton bone hierarchy")).category).toBe(
+      "invalid_rig"
+    );
+    expect(classifyLaunchError(new Error("WebGL 2 graphics context unavailable")).category).toBe(
+      "unsupported_renderer"
+    );
+    const saveErr = classifyLaunchError(new Error("Autosave checksum could not be verified"), {
+      continueSaved: true,
+    });
+    expect(saveErr.category).toBe("invalid_save");
+    expect(saveErr.fromContinueSaved).toBe(true);
+    expect(classifyLaunchError(new Error("Startup readiness timed out after 25 seconds")).category).toBe(
+      "timeout"
+    );
+    expect(classifyLaunchError(new Error("Unexpected internal failure")).category).toBe("unknown");
+
+    // Multi-phase readiness checklist progression
+    const earlySteps = computeReadinessChecklist(0.12, "Detecting GPU backend (WebGPU / WebGL 2)");
+    expect(earlySteps).toHaveLength(5);
+    expect(earlySteps[0]?.status).toBe("active");
+    expect(earlySteps[4]?.status).toBe("pending");
+
+    const midSteps = computeReadinessChecklist(
+      0.72,
+      "Constructing H-12 campus district, foliage, and South Ring Arena"
+    );
+    expect(midSteps[0]?.status).toBe("done");
+    expect(midSteps[1]?.status).toBe("done");
+    expect(midSteps[2]?.status).toBe("active");
+
+    const doneSteps = computeReadinessChecklist(1.0, "Ready");
+    expect(doneSteps.every((s) => s.status === "done")).toBe(true);
   });
 });
