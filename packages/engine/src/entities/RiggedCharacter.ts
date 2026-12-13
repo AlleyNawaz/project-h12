@@ -455,7 +455,7 @@ const IDENTITY_QUAT = new THREE.Quaternion();
 
 // Calibrated pelvis elevation above seatAnchor saddle leather surface so pelvis/thigh underside rests cleanly on saddle
 const SEAT_HIPS_TARGET_Y_M = 0.06;
-const SKINNED_BOUNDS_MARGIN_M = 0.75;
+const SKINNED_BOUNDS_MARGIN_M = 0.28;
 const ARM_IK_MAX_REACH_RATIO = 0.985;
 const LEG_IK_MAX_REACH_RATIO = 0.98;
 const MAX_SADDLE_WEIGHT_SHIFT_M = 0.048;
@@ -2101,12 +2101,20 @@ export class RiggedCharacter {
         }
         if (meshVis) {
           if (mesh instanceof THREE.SkinnedMesh) {
-            mesh.computeBoundingBox();
+            if (mounted || !mesh.boundingBox || mesh.boundingBox.isEmpty()) {
+              mesh.computeBoundingBox();
+            }
             if (mesh.boundingBox && !mesh.boundingBox.isEmpty()) {
               scratchBoxB.copy(mesh.boundingBox).applyMatrix4(mesh.matrixWorld);
               scratchBoxA.union(scratchBoxB);
+              if (mounted) {
+                mesh.boundingBox.expandByScalar(SKINNED_BOUNDS_MARGIN_M);
+                if (!mesh.boundingSphere) {
+                  mesh.boundingSphere = new THREE.Sphere();
+                }
+                mesh.boundingBox.getBoundingSphere(mesh.boundingSphere);
+              }
             }
-            expandSkinnedMeshBounds(mesh, SKINNED_BOUNDS_MARGIN_M);
           } else {
             mesh.geometry.computeBoundingBox();
             if (mesh.geometry.boundingBox && !mesh.geometry.boundingBox.isEmpty()) {

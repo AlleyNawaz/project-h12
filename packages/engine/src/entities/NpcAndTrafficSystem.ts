@@ -2027,8 +2027,11 @@ export class NpcAndTrafficSystem {
       story.lodTier = classifyPopulationLodTier(dist, story.lodTier);
       story.character.setCastShadow(story.group.visible && dist < 18);
 
-      const isRenderable = this.isActorVisuallyRenderable(story.character);
-      story.ring.visible = isRenderable && dist < STORY_NPC_RING_RANGE_M;
+      const isRenderable =
+        story.group.visible &&
+        dist < STORY_NPC_RING_RANGE_M &&
+        this.isActorVisuallyRenderable(story.character);
+      story.ring.visible = isRenderable;
       if (story.ring.visible) {
         story.ring.scale.set(pulseScale, 1, pulseScale);
       }
