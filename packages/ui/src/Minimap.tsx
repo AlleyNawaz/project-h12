@@ -2,6 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import type { H12WorldData } from "@h12/content";
+import { ACTION_ARENA_BOUNDS, ACTION_ARENA_ENTRY, isInActionArena } from "@h12/gameplay";
+
+const ARENA_FAST_TRAVEL_NAME = "South Ring Quarry Arena (Fictional)";
 
 export interface MinimapProps {
   world: H12WorldData;
@@ -15,6 +18,8 @@ export interface MinimapProps {
   rangeMeters?: number;
   interactive?: boolean;
   onSelectLandmark?: (x: number, z: number, name: string) => void;
+  showArenaZone?: boolean;
+  arenaCheckpointPos?: [number, number, number] | null;
 }
 
 export function Minimap({
@@ -29,6 +34,8 @@ export function Minimap({
   rangeMeters = 240,
   interactive = false,
   onSelectLandmark,
+  showArenaZone = true,
+  arenaCheckpointPos = null,
 }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -92,6 +99,46 @@ export function Minimap({
       });
       ctx.closePath();
       ctx.fill();
+    }
+
+    // Isolated fictional South Ring Quarry Arena boundary
+    const [arenaMinX, arenaMinY] = toPx(ACTION_ARENA_BOUNDS.minX, ACTION_ARENA_BOUNDS.minZ);
+    const [arenaMaxX, arenaMaxY] = toPx(ACTION_ARENA_BOUNDS.maxX, ACTION_ARENA_BOUNDS.maxZ);
+    const arenaW = arenaMaxX - arenaMinX;
+    const arenaH = arenaMaxY - arenaMinY;
+    const arenaVisible =
+      showArenaZone &&
+      arenaMaxX >= -20 &&
+      arenaMinX <= size + 20 &&
+      arenaMaxY >= -20 &&
+      arenaMinY <= size + 20;
+
+    if (arenaVisible) {
+      ctx.save();
+      ctx.fillStyle = "rgba(212, 146, 58, 0.16)";
+      ctx.fillRect(arenaMinX, arenaMinY, arenaW, arenaH);
+
+      // Subtle industrial hatch clipped inside arena bounds
+      ctx.beginPath();
+      ctx.rect(arenaMinX, arenaMinY, arenaW, arenaH);
+      ctx.clip();
+      ctx.strokeStyle = "rgba(224, 159, 67, 0.16)";
+      ctx.lineWidth = 1;
+      const stripeStep = interactive ? 10 : 8;
+      for (let d = -arenaH; d < arenaW + arenaH; d += stripeStep) {
+        ctx.beginPath();
+        ctx.moveTo(arenaMinX + d, arenaMinY);
+        ctx.lineTo(arenaMinX + d - arenaH, arenaMinY + arenaH);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = "#e09f43";
+      ctx.lineWidth = interactive ? 2 : 1.5;
+      ctx.setLineDash(interactive ? [6, 4] : [4, 3]);
+      ctx.strokeRect(arenaMinX, arenaMinY, arenaW, arenaH);
+      ctx.restore();
     }
 
     // Footways
@@ -172,6 +219,49 @@ export function Minimap({
       }
     }
 
+    // South Ring Arena callout label and entry pin
+    if (arenaVisible) {
+      if (interactive) {
+        const [entryPx, entryPy] = toPx(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2]);
+        ctx.save();
+        ctx.fillStyle = "#f5bd58";
+        ctx.beginPath();
+        ctx.arc(entryPx, entryPy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#141614";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.font = "bold 10px monospace";
+        const arenaLabel = "SOUTH RING ARENA";
+        const textWidth = ctx.measureText(arenaLabel).width;
+        const padX = 6;
+        const boxW = textWidth + padX * 2;
+        const boxH = 16;
+        const labelX = Math.max(6, Math.min(size - boxW - 6, arenaMinX + arenaW * 0.5 - boxW * 0.5));
+        const labelY = Math.max(6, arenaMinY - boxH - 5);
+
+        ctx.fillStyle = "rgba(20, 22, 20, 0.92)";
+        ctx.fillRect(labelX, labelY, boxW, boxH);
+        ctx.strokeStyle = "rgba(224, 159, 67, 0.85)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(labelX, labelY, boxW, boxH);
+        ctx.fillStyle = "#f5c572";
+        ctx.fillText(arenaLabel, labelX + padX, labelY + 11.5);
+        ctx.restore();
+      } else {
+        const tagX = Math.max(6, Math.min(size - 46, arenaMinX + 4));
+        const tagY = Math.max(12, Math.min(size - 14, arenaMinY + 11));
+        ctx.save();
+        ctx.font = "bold 8px monospace";
+        ctx.fillStyle = "rgba(20, 22, 20, 0.85)";
+        ctx.fillRect(tagX - 2, tagY - 8, 34, 10);
+        ctx.fillStyle = "#f5c572";
+        ctx.fillText("ARENA", tagX, tagY);
+        ctx.restore();
+      }
+    }
+
     // Active mission objective marker
     if (objectivePos) {
       const [ox, oy] = toPx(objectivePos[0], objectivePos[2]);
@@ -186,6 +276,39 @@ export function Minimap({
       ctx.beginPath();
       ctx.arc(clampedX, clampedY, 2.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Active arena checkpoint marker (glowing amber diamond ring)
+    if (arenaCheckpointPos) {
+      const [rawCx, rawCy] = toPx(arenaCheckpointPos[0], arenaCheckpointPos[2]);
+      const cpx = Math.max(10, Math.min(size - 10, rawCx));
+      const cpy = Math.max(10, Math.min(size - 10, rawCy));
+      const outerR = interactive ? 9 : 7;
+      const innerR = interactive ? 4 : 3;
+
+      ctx.save();
+      ctx.translate(cpx, cpy);
+      ctx.shadowColor = "rgba(245, 179, 66, 0.9)";
+      ctx.shadowBlur = interactive ? 12 : 9;
+      ctx.strokeStyle = "#f5bd58";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -outerR);
+      ctx.lineTo(outerR, 0);
+      ctx.lineTo(0, outerR);
+      ctx.lineTo(-outerR, 0);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffe0a3";
+      ctx.beginPath();
+      ctx.moveTo(0, -innerR);
+      ctx.lineTo(innerR, 0);
+      ctx.lineTo(0, innerR);
+      ctx.lineTo(-innerR, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
 
     // Player heading cone + dot
@@ -217,16 +340,34 @@ export function Minimap({
     ctx.font = "9px sans-serif";
     ctx.fillStyle = "rgba(243, 239, 230, 0.58)";
     ctx.fillText("© OSM", 6, size - 6);
-  }, [world, playerX, playerZ, playerYaw, objectivePos, vehicles, traffic, size, rangeMeters, interactive]);
+  }, [
+    world,
+    playerX,
+    playerZ,
+    playerYaw,
+    objectivePos,
+    vehicles,
+    traffic,
+    size,
+    rangeMeters,
+    interactive,
+    showArenaZone,
+    arenaCheckpointPos,
+  ]);
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!interactive || !onSelectLandmark) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const clickY = e.clientY - rect.top;
+    const clickX = ((e.clientX - rect.left) / rect.width) * size;
+    const clickY = ((e.clientY - rect.top) / rect.height) * size;
     const scale = size / 1040;
     const worldX = (clickX - size * 0.5) / scale;
     const worldZ = (clickY - size * 0.5) / scale;
+
+    if (showArenaZone && isInActionArena(worldX, worldZ)) {
+      onSelectLandmark(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2], ARENA_FAST_TRAVEL_NAME);
+      return;
+    }
 
     let nearest = world.landmarks[0];
     let bestD2 = Infinity;
@@ -248,13 +389,17 @@ export function Minimap({
       width={size}
       height={size}
       onClick={handleClick}
-      aria-label={interactive ? "Interactive Sector H-12 Campus Map" : "Sector H-12 Minimap"}
+      aria-label={
+        interactive
+          ? "Interactive Sector H-12 Campus and South Ring Arena Map"
+          : "Sector H-12 Minimap"
+      }
       className={
         interactive
-          ? "block cursor-pointer rounded border border-[#f3efe6]/20 shadow-lg"
+          ? "block h-auto max-w-full cursor-pointer rounded border border-[#f3efe6]/20 shadow-lg"
           : "block rounded border border-[#f3efe6]/20"
       }
-      style={{ width: size, height: size }}
+      style={interactive ? { width: size, aspectRatio: "1 / 1" } : { width: size, height: size }}
     />
   );
 }
