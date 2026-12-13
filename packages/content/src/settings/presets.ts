@@ -87,70 +87,188 @@ export const GRAPHICS_PRESETS: Record<Exclude<GraphicsPresetId, "custom">, Graph
   },
 };
 
+export type OutfitStyleCategory =
+  | "everyday_cotton"
+  | "shalwar_kameez"
+  | "kurta_dupatta"
+  | "sportswear"
+  | "workshop_wear"
+  | "studio_outerwear";
+
+export type OutfitAccessoryTag =
+  | "backpack"
+  | "sketchbook"
+  | "waistcoat"
+  | "dupatta"
+  | "helmet_on_bike"
+  | "apron";
+
 export interface OutfitPreset {
   id: string;
   name: string;
+  description?: string;
   jacketColor: string;
   pantsColor: string;
   accentColor: string;
   costCredits: number;
   unlockedByDefault: boolean;
+  styleCategory?: OutfitStyleCategory;
+  accessories?: ReadonlyArray<OutfitAccessoryTag>;
+  culturalNote?: string;
+  unlockMissionId?: string;
 }
 
 export const OUTFIT_PRESETS: readonly OutfitPreset[] = [
   {
     id: "outfit_campus_default",
-    name: "H-12 Everyday Linen",
+    name: "H-12 Everyday Cotton & Jeans",
+    description:
+      "Loose breathable cotton shirt over dark denim trousers with a worn campus backpack for lectures and courtyard walks.",
     jacketColor: "#334756",
     pantsColor: "#26292e",
     accentColor: "#d99b43",
     costCredits: 0,
     unlockedByDefault: true,
+    styleCategory: "everyday_cotton",
+    accessories: ["backpack", "helmet_on_bike"],
+    culturalNote:
+      "Everyday Islamabad undergraduate wear inspired by Tariq: relaxed cotton shirt, dark jeans, and practical daypack.",
+  },
+  {
+    id: "outfit_shalwar_waistcoat",
+    name: "Islamabad Shalwar Kameez & Waistcoat",
+    description:
+      "Tailored charcoal wool-blend waistcoat layered over an off-white cotton kameez and matching shalwar for seminars and Friday gatherings.",
+    jacketColor: "#3a3d42",
+    pantsColor: "#e4dfd3",
+    accentColor: "#8b6d4b",
+    costCredits: 0,
+    unlockedByDefault: true,
+    styleCategory: "shalwar_kameez",
+    accessories: ["waistcoat", "helmet_on_bike"],
+    culturalNote:
+      "Contemporary Islamabad campus staple inspired by Bilal: crisp off-white kameez paired with a matte charcoal waistcoat.",
+  },
+  {
+    id: "outfit_kurta_dupatta",
+    name: "Multan Cotton Kurta & Dupatta",
+    description:
+      "Earthy terracotta cotton kurta, dark tapered trousers, and a draped lawn dupatta suited for studio critiques and campus errands.",
+    jacketColor: "#8f543e",
+    pantsColor: "#2c2a28",
+    accentColor: "#d8c29d",
+    costCredits: 0,
+    unlockedByDefault: true,
+    styleCategory: "kurta_dupatta",
+    accessories: ["dupatta", "sketchbook", "helmet_on_bike"],
+    culturalNote:
+      "Contemporary Pakistani student attire inspired by Amina: breathable Multan cotton kurta with a draped dupatta and architecture sketchbook.",
   },
   {
     id: "outfit_windbreaker",
     name: "Margalla Olive Windbreaker",
+    description:
+      "Weather-resistant olive shell jacket over dark utility trousers built for breezy Margalla mornings and light monsoon showers.",
     jacketColor: "#4f6448",
     pantsColor: "#2e2b27",
     accentColor: "#e8dfd1",
     costCredits: 150,
     unlockedByDefault: false,
+    styleCategory: "studio_outerwear",
+    accessories: ["helmet_on_bike"],
+    culturalNote:
+      "Light foothill commuter windbreaker worn along Scholar Avenue during winter haze and monsoon rain.",
+  },
+  {
+    id: "outfit_sports_jacket",
+    name: "Athletics Futsal Warmup Jacket",
+    description:
+      "Breathable deep emerald and slate athletic warmup jacket worn for inter-departmental futsal matches and evening track sessions.",
+    jacketColor: "#234d3e",
+    pantsColor: "#283036",
+    accentColor: "#d7d2c5",
+    costCredits: 220,
+    unlockedByDefault: false,
+    styleCategory: "sportswear",
+    accessories: ["backpack", "helmet_on_bike"],
+    culturalNote:
+      "Campus athletics warmup kit inspired by Hira: understated emerald and slate layers unlocked via M04 or Campus Credits.",
+    unlockMissionId: "M04",
+  },
+  {
+    id: "outfit_workshop_gear",
+    name: "Mehr Bazaar Studio Workwear",
+    description:
+      "Heavyweight cotton workshop jacket with rolled sleeves and utility apron for prototyping benches and bazaar hardware runs.",
+    jacketColor: "#5c4a3a",
+    pantsColor: "#262a2e",
+    accentColor: "#c9914c",
+    costCredits: 260,
+    unlockedByDefault: false,
+    styleCategory: "workshop_wear",
+    accessories: ["apron", "backpack", "helmet_on_bike"],
+    culturalNote:
+      "Practical maker studio workwear inspired by Sana: durable muted cotton overshirt suited for lab benches and repair errands.",
   },
   {
     id: "outfit_engineer_jacket",
     name: "Circuits Field Jacket",
+    description:
+      "Multi-pocket terracotta twill field jacket over dark trousers for outdoor microclimate sensor calibration and robotics tests.",
     jacketColor: "#8c4a32",
     pantsColor: "#22262b",
-    accentColor: "#e6b86a",
+    accentColor: "#d4a65e",
     costCredits: 300,
     unlockedByDefault: false,
+    styleCategory: "workshop_wear",
+    accessories: ["backpack", "helmet_on_bike"],
+    culturalNote:
+      "Field engineering jacket worn by Sector H-12 electronics students during outdoor instrumentation walks.",
   },
   {
     id: "outfit_studio_coat",
     name: "Atelier Sandstone Coat",
+    description:
+      "Structured sandstone wool-cotton coat over charcoal trousers for architecture juries and evening auditorium talks.",
     jacketColor: "#b8a386",
     pantsColor: "#252423",
     accentColor: "#3e523c",
     costCredits: 450,
     unlockedByDefault: false,
+    styleCategory: "studio_outerwear",
+    accessories: ["sketchbook", "helmet_on_bike"],
+    culturalNote:
+      "Islamabad winter studio coat paired with muted cedar green accents for Architecture Atelier reviews.",
   },
   {
     id: "outfit_campus_woman_casual",
-    name: "H-12 Scholar Casual (Alt)",
+    name: "H-12 Scholar Cotton Casual",
+    description:
+      "Muted sage cotton long shirt with dark trousers, draped shawl-style dupatta, and a lightweight daypack for everyday classes.",
     jacketColor: "#506458",
     pantsColor: "#2b2f36",
-    accentColor: "#d4923a",
+    accentColor: "#c9985a",
     costCredits: 0,
     unlockedByDefault: true,
+    styleCategory: "everyday_cotton",
+    accessories: ["dupatta", "backpack", "helmet_on_bike"],
+    culturalNote:
+      "Relaxed Pakistani university daily wear in breathable sage cotton with a shoulder dupatta and campus pack.",
   },
   {
     id: "outfit_campus_woman_formal",
-    name: "Margalla Blazer Ensemble",
+    name: "Margalla Blazer & Kurta Ensemble",
+    description:
+      "Tailored rust-maroon blazer layered over a neutral cotton kurta and dark trousers for society debates and seminar panels.",
     jacketColor: "#7e463b",
     pantsColor: "#232529",
     accentColor: "#e6dbc9",
     costCredits: 180,
     unlockedByDefault: false,
+    styleCategory: "studio_outerwear",
+    accessories: ["dupatta", "helmet_on_bike"],
+    culturalNote:
+      "Smart Islamabad autumn seminar wear pairing a structured blazer with a soft cream dupatta.",
   },
 ];
 
