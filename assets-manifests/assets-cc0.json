@@ -1,0 +1,1236 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-13",
+  "licenseSummary": "All bundled assets verified CC0-1.0 Public Domain",
+  "totalAssets": 56,
+  "totalBytes": 30359745,
+  "totalMiB": 28.95,
+  "failures": [],
+  "assets": [
+    {
+      "id": "ph_hdri_belfast_sunset_puresky",
+      "category": "hdri",
+      "title": "Warm Islamabad golden hour sunset sky + IBL",
+      "relPath": "hdri/belfast_sunset_puresky.hdr",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/belfast_sunset_puresky_1k.hdr",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/hdri/belfast_sunset_puresky.hdr",
+      "bytes": 1190247,
+      "sha256": "cec532d8dd382bcdca98d7010fa951a782f3295f98e8bd72ee453be8d0a64e98",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_hdri_clarens_night_01",
+      "category": "hdri",
+      "title": "Clear night sky + natural ambient moonlight IBL",
+      "relPath": "hdri/clarens_night_01.hdr",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/clarens_night_01_1k.hdr",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/hdri/clarens_night_01.hdr",
+      "bytes": 1691137,
+      "sha256": "089b10bc0a8268abbfe9862082a7c1ae779d01225f01540e4d2a4c2f2a5fdfc2",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_hdri_kloofendal_43d_clear_puresky",
+      "category": "hdri",
+      "title": "Crisp Islamabad midday sky + IBL",
+      "relPath": "hdri/kloofendal_43d_clear_puresky.hdr",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_43d_clear_puresky_1k.hdr",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/hdri/kloofendal_43d_clear_puresky.hdr",
+      "bytes": 1184531,
+      "sha256": "de7ba9d0b070470dbb70d0144294c8708068df353537b26ab59c394707e84377",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_hdri_kloofendal_overcast_puresky",
+      "category": "hdri",
+      "title": "Monsoon overcast sky + wet road IBL",
+      "relPath": "hdri/kloofendal_overcast_puresky.hdr",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_overcast_puresky_1k.hdr",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/hdri/kloofendal_overcast_puresky.hdr",
+      "bytes": 1174053,
+      "sha256": "5f98aa01d43a49cd899299751a978b3e5559a76300198b5dd2d9c68ecc4ad130",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "quat_cafe_sign",
+      "category": "model",
+      "title": "Quaternius Buildings \u2014 1-Story Cafe Pavilion",
+      "relPath": "models/architecture/cafe_sign.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/buildings_pack_3/1Story_Sign_Mat.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/architecture/cafe_sign.glb",
+      "bytes": 176020,
+      "sha256": "0cdaf1405cbd5515e3f19e3396d74ce6e3df86420a6b8be8f0e577316dbe13cb",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "1Story_Sign_Mat"
+        ]
+      }
+    },
+    {
+      "id": "quat_shop_balcony",
+      "category": "model",
+      "title": "Quaternius Buildings \u2014 2-Story Balcony Shopfront",
+      "relPath": "models/architecture/shop_balcony.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/buildings_pack_3/2Story_Balcony_Mat.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/architecture/shop_balcony.glb",
+      "bytes": 284796,
+      "sha256": "0ff2c3a5793ce5a9e5dd5cff2af61249b7a5b476a779e1b5be32198f23d54572",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "2Story_Balcony_Mat"
+        ]
+      }
+    },
+    {
+      "id": "quat_shop_columns",
+      "category": "model",
+      "title": "Quaternius Buildings \u2014 2-Story Colonnade Facade",
+      "relPath": "models/architecture/shop_columns.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/buildings_pack_3/2Story_Columns_Mat.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/architecture/shop_columns.glb",
+      "bytes": 246560,
+      "sha256": "834855b629d28f06ec7c66b6e965c9dd171fa51568ec75d90d31c9af2d8f7a1e",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "2Story_Columns_Mat"
+        ]
+      }
+    },
+    {
+      "id": "quat_man_adventurer",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Men \u2014 Adventurer",
+      "relPath": "models/characters/man_adventurer.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_men/Adventurer.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/man_adventurer.glb",
+      "bytes": 1272560,
+      "sha256": "2cb27a7729954cd463b9e9dd8b3b7e64919f3a41f0613a2075ad910bb14ce324",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 5,
+        "skins": 5,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "Adventurer_Body",
+          "Adventurer_Feet",
+          "Adventurer_Head",
+          "Adventurer_Legs",
+          "Backpack",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen"
+        ]
+      }
+    },
+    {
+      "id": "quat_man_casual",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Men \u2014 Casual",
+      "relPath": "models/characters/man_casual.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_men/Casual.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/man_casual.glb",
+      "bytes": 785308,
+      "sha256": "dc2d86e50075e372df870bb60cee46c56033cc2ecb28722523caab93ab1d0111",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "Casual_Body",
+          "Casual_Feet",
+          "Casual_Head",
+          "Casual_Legs",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso"
+        ]
+      }
+    },
+    {
+      "id": "quat_man_casual2",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Men \u2014 Casual 2",
+      "relPath": "models/characters/man_casual2.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_men/Casual2.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/man_casual2.glb",
+      "bytes": 759456,
+      "sha256": "19c23a1878366238926ddb81de036a7a628c7f6840a3082f4ba5b6488d5586d4",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "Casual2_Body",
+          "Casual2_Feet",
+          "Casual2_Head",
+          "Casual2_Legs",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso"
+        ]
+      }
+    },
+    {
+      "id": "quat_man_punk",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Men \u2014 Action Rival",
+      "relPath": "models/characters/man_punk.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_men/Punk.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/man_punk.glb",
+      "bytes": 702512,
+      "sha256": "cb517f839278c2f2fcaf94eed45bf6e2dce69c7433091527ab6efc834ebe6a5a",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso",
+          "Chest",
+          "Neck",
+          "Head",
+          "Head_end"
+        ]
+      }
+    },
+    {
+      "id": "quat_man_suit",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Men \u2014 Suit",
+      "relPath": "models/characters/man_suit.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_men/Suit.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/man_suit.glb",
+      "bytes": 857732,
+      "sha256": "a9896c1468fadbd24a89a2f86eecd8d47ae5ec6b3ef267b2194dc3b8bb9fb3d0",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso",
+          "Chest",
+          "Neck",
+          "Head",
+          "Head_end"
+        ]
+      }
+    },
+    {
+      "id": "quat_man_worker",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Men \u2014 Worker",
+      "relPath": "models/characters/man_worker.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_men/Worker.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/man_worker.glb",
+      "bytes": 673480,
+      "sha256": "1c07d49d6ef060fb3d69897d91334093d389f0e729a874d7647fdb6b59f92127",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso",
+          "Chest",
+          "Neck",
+          "Head",
+          "Head_end"
+        ]
+      }
+    },
+    {
+      "id": "quat_woman_adventurer",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Women \u2014 Adventurer",
+      "relPath": "models/characters/woman_adventurer.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_women/Adventurer.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/woman_adventurer.glb",
+      "bytes": 894392,
+      "sha256": "543d6737d622510be9cc2513daaa2e0df84a1b4444cdc77b6459fafb4f3a27e2",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso",
+          "Chest",
+          "Neck",
+          "Head",
+          "Shoulder.L"
+        ]
+      }
+    },
+    {
+      "id": "quat_woman_casual",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Women \u2014 Casual",
+      "relPath": "models/characters/woman_casual.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_women/Casual.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/woman_casual.glb",
+      "bytes": 804896,
+      "sha256": "522cd442880c6769bdf079f1a2161a1aaffe78b32f1de64fb990644b2e327fea",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso",
+          "Chest",
+          "Neck",
+          "Head",
+          "Shoulder.L"
+        ]
+      }
+    },
+    {
+      "id": "quat_woman_formal",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Women \u2014 Formal",
+      "relPath": "models/characters/woman_formal.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_women/Formal.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/woman_formal.glb",
+      "bytes": 772040,
+      "sha256": "f1b635c27f9fc2b200eb188ba18c625e7d9b0e19d46e8e4d1695e6100fa3735d",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso",
+          "Chest",
+          "Neck",
+          "Head",
+          "Shoulder.L"
+        ]
+      }
+    },
+    {
+      "id": "quat_woman_suit",
+      "category": "model",
+      "title": "Quaternius Ultimate Modular Women \u2014 Suit",
+      "relPath": "models/characters/woman_suit.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/modular_women/Suit.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/characters/woman_suit.glb",
+      "bytes": 815424,
+      "sha256": "af53a5b6a7c3f1b790ba647934da87613020d141916c2e3f15b88eaad5aff32b",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 4,
+        "skins": 4,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CharacterArmature",
+          "Root",
+          "Hips",
+          "Abdomen",
+          "Torso",
+          "Chest",
+          "Neck",
+          "Head",
+          "Shoulder.L"
+        ]
+      }
+    },
+    {
+      "id": "quat_birch_tree_1",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Slender Eucalyptus-like Tree",
+      "relPath": "models/nature/birch_tree_1.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/BirchTree_1.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/birch_tree_1.glb",
+      "bytes": 98204,
+      "sha256": "d96160192eca609b88890040e9e98e0d196a06e30189747f391ed639fff641c8",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "BirchTree_1"
+        ]
+      }
+    },
+    {
+      "id": "quat_birch_tree_autumn_1",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Golden Amaltas Flowering Tree",
+      "relPath": "models/nature/birch_tree_autumn_1.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/BirchTree_Autumn_1.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/birch_tree_autumn_1.glb",
+      "bytes": 98220,
+      "sha256": "0431034d69c8d4a90e98ec95303fe7bcdf5396b5ca1f42d233052ad0131250bd",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "BirchTree_Autumn_1"
+        ]
+      }
+    },
+    {
+      "id": "quat_bush_1",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Ornamental Campus Shrub 1",
+      "relPath": "models/nature/bush_1.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/Bush_1.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/bush_1.glb",
+      "bytes": 21348,
+      "sha256": "a10307dcb7030d364093fae966f01a3776e3482bf7bb0ab0231b16a3e1b65e27",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "Bush_1"
+        ]
+      }
+    },
+    {
+      "id": "quat_bush_2",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Ornamental Campus Shrub 2",
+      "relPath": "models/nature/bush_2.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/Bush_2.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/bush_2.glb",
+      "bytes": 16100,
+      "sha256": "3b0464190c396d9591700f796a038935f2769d606c4d74ace1aae638164069e9",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "Bush_2"
+        ]
+      }
+    },
+    {
+      "id": "quat_common_tree_1",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Broadleaf Shade Tree 1",
+      "relPath": "models/nature/common_tree_1.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/CommonTree_1.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/common_tree_1.glb",
+      "bytes": 158708,
+      "sha256": "61c05d351070fb5fb9f7c1b46b53f59cfd9625ddd16ba8de1ef3855f35557f72",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CommonTree_1"
+        ]
+      }
+    },
+    {
+      "id": "quat_common_tree_2",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Broadleaf Shade Tree 2",
+      "relPath": "models/nature/common_tree_2.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/CommonTree_2.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/common_tree_2.glb",
+      "bytes": 162108,
+      "sha256": "8c40e7f17e87568dab4dcee469c4c6579868bf1ed73b7e88ca9bc5c2312bbe1c",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CommonTree_2"
+        ]
+      }
+    },
+    {
+      "id": "quat_common_tree_3",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Broadleaf Shade Tree 3",
+      "relPath": "models/nature/common_tree_3.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/CommonTree_3.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/common_tree_3.glb",
+      "bytes": 89340,
+      "sha256": "01ce29544f56c7f1d0828fe8268b45ff3d75a4612b067ac3707c9bfb11a02f7f",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "CommonTree_3"
+        ]
+      }
+    },
+    {
+      "id": "quat_pine_tree_1",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Chir Pine Tree 1",
+      "relPath": "models/nature/pine_tree_1.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/PineTree_1.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/pine_tree_1.glb",
+      "bytes": 106060,
+      "sha256": "82c2e4f9737c7b97358974b684b64b791efd4f342653c37aeee725158b7aad44",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "PineTree_1"
+        ]
+      }
+    },
+    {
+      "id": "quat_pine_tree_2",
+      "category": "model",
+      "title": "Quaternius Nature \u2014 Chir Pine Tree 2",
+      "relPath": "models/nature/pine_tree_2.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/nature_pack/PineTree_2.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/nature/pine_tree_2.glb",
+      "bytes": 93688,
+      "sha256": "de378bdc2d1faf7e6b76f96ec4566231e39049753aa680397649900c74d0b0bb",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "PineTree_2"
+        ]
+      }
+    },
+    {
+      "id": "quat_bench_1",
+      "category": "model",
+      "title": "Quaternius \u2014 Timber Park Bench",
+      "relPath": "models/props/bench_1.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/medieval_village_pack/Bench_1.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/props/bench_1.glb",
+      "bytes": 21952,
+      "sha256": "9e923fef29388cca35f8eb473e95bc5ef32fea733682e9e54b6b944e3c055204",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "Bench_1"
+        ]
+      }
+    },
+    {
+      "id": "kenney_light_curved",
+      "category": "model",
+      "title": "Kenney City Roads \u2014 Curved Street Lamp",
+      "relPath": "models/props/light_curved.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/city-roads/light-curved.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/props/light_curved.glb",
+      "bytes": 9496,
+      "sha256": "e9ff06ead9d9b14eddd7bf40fa20e31b898fde2d59ade940eebe60685d335f6d",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "light-curved"
+        ]
+      }
+    },
+    {
+      "id": "kenney_light_double",
+      "category": "model",
+      "title": "Kenney City Roads \u2014 Double Boulevard Lamp",
+      "relPath": "models/props/light_double.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/city-roads/light-curved-double.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/props/light_double.glb",
+      "bytes": 14212,
+      "sha256": "ff76555bf6eff977dddaa9028db4f44e88e7f158f2c47d596051a20fa03ddb07",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "light-curved-double"
+        ]
+      }
+    },
+    {
+      "id": "quat_sign_noparking",
+      "category": "model",
+      "title": "Quaternius Street \u2014 No Parking Sign",
+      "relPath": "models/props/sign_noparking.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/street_pack/Sign_NoParking.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/props/sign_noparking.glb",
+      "bytes": 17892,
+      "sha256": "5a3c38bbfc13c2b14af3bd1a837e315614a4f5472a66261ee877b3660c1c3972",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "Parking"
+        ]
+      }
+    },
+    {
+      "id": "quat_sign_stop",
+      "category": "model",
+      "title": "Quaternius Street \u2014 Stop Sign",
+      "relPath": "models/props/sign_stop.glb",
+      "url": "https://raw.githubusercontent.com/trebeljahr/quaternius-showcase/main/public/glb/street_pack/Sign_Stop.glb",
+      "author": "Quaternius (via trebeljahr/quaternius-showcase)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/props/sign_stop.glb",
+      "bytes": 21668,
+      "sha256": "3beb1e17d5084e0db1a5fc82cf566341a3bdfc041b5dad44ded477e666995492",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 1,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "RootNode",
+          "Stop"
+        ]
+      }
+    },
+    {
+      "id": "kenney_delivery",
+      "category": "model",
+      "title": "Kenney Car Kit \u2014 Campus Utility Delivery",
+      "relPath": "models/vehicles/delivery.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/car/delivery.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/vehicles/delivery.glb",
+      "bytes": 240264,
+      "sha256": "426a3e3a2c242c05c889b1445ba02ef95b2c8b7cd6f597e1275ef736a826014b",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 6,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "door",
+          "wheel-front-right",
+          "wheel-front-left",
+          "wheel-back-right",
+          "wheel-back-left",
+          "body"
+        ]
+      }
+    },
+    {
+      "id": "kenney_hatchback_sports",
+      "category": "model",
+      "title": "Kenney Car Kit \u2014 Sport Hatchback",
+      "relPath": "models/vehicles/hatchback_sports.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/car/hatchback-sports.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/vehicles/hatchback_sports.glb",
+      "bytes": 197804,
+      "sha256": "bd5c9d4c3b4bdd254a66b8426563a68b1487ae7a5076df3a2488e6ffed7be64f",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 5,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "wheel-front-right",
+          "wheel-front-left",
+          "wheel-back-right",
+          "wheel-back-left",
+          "body"
+        ]
+      }
+    },
+    {
+      "id": "kenney_sedan",
+      "category": "model",
+      "title": "Kenney Car Kit \u2014 Touring Sedan",
+      "relPath": "models/vehicles/sedan.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/car/sedan.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/vehicles/sedan.glb",
+      "bytes": 172216,
+      "sha256": "b532ea7d2c59f7f6b22b138cf1955218a2c1898f1cea932af4d3fd563c3959b7",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 5,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "wheel-front-right",
+          "body",
+          "wheel-back-left",
+          "wheel-back-right",
+          "wheel-front-left"
+        ]
+      }
+    },
+    {
+      "id": "kenney_sedan_sports",
+      "category": "model",
+      "title": "Kenney Car Kit \u2014 Sport Sedan",
+      "relPath": "models/vehicles/sedan_sports.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/car/sedan-sports.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/vehicles/sedan_sports.glb",
+      "bytes": 177676,
+      "sha256": "2889c428ca1dd9c975c3ff760eb8757883490410555ab60b818f712f583826d6",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 6,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "wheel-back-right",
+          "body",
+          "spoiler",
+          "wheel-back-left",
+          "wheel-front-left",
+          "wheel-front-right"
+        ]
+      }
+    },
+    {
+      "id": "kenney_suv_luxury",
+      "category": "model",
+      "title": "Kenney Car Kit \u2014 Luxury SUV",
+      "relPath": "models/vehicles/suv_luxury.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/car/suv-luxury.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/vehicles/suv_luxury.glb",
+      "bytes": 175908,
+      "sha256": "9e2a79dc050189d4555a88d2e9da0f30ff946ba74f1d43b5b3bda3c193d1f7d7",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 5,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "wheel-back-right",
+          "wheel-front-right",
+          "wheel-front-left",
+          "body",
+          "wheel-back-left"
+        ]
+      }
+    },
+    {
+      "id": "kenney_taxi",
+      "category": "model",
+      "title": "Kenney Car Kit \u2014 City Cab",
+      "relPath": "models/vehicles/taxi.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/car/taxi.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/vehicles/taxi.glb",
+      "bytes": 175608,
+      "sha256": "3803539718ffd3b84b515dbce8ed6b489f1ff5be58edb1903d2c5db5c584bdc7",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 5,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "body",
+          "wheel-front-right",
+          "wheel-front-left",
+          "wheel-back-left",
+          "wheel-back-right"
+        ]
+      }
+    },
+    {
+      "id": "kenney_van",
+      "category": "model",
+      "title": "Kenney Car Kit \u2014 Electric Campus Shuttle Van",
+      "relPath": "models/vehicles/van.glb",
+      "url": "https://raw.githubusercontent.com/shorepine/kenney/main/3d/car/van.glb",
+      "author": "Kenney.nl (via shorepine/kenney)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "publicUrl": "/assets/models/vehicles/van.glb",
+      "bytes": 175664,
+      "sha256": "ed4ed56e8e5ed98db050af09ed2062b3b6bb7b93eab1e563cb6774b387b233a1",
+      "downloadedAt": "2026-12-13",
+      "glb": {
+        "valid": true,
+        "meshes": 5,
+        "skins": 0,
+        "animations": [],
+        "sampleNodes": [
+          "wheel-front-right",
+          "wheel-front-left",
+          "wheel-back-right",
+          "wheel-back-left",
+          "body"
+        ]
+      }
+    },
+    {
+      "id": "ph_tex_asphalt_02_diff",
+      "category": "texture",
+      "title": "Weathered road asphalt aggregate (diff)",
+      "relPath": "textures/asphalt_02/diff.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_02/asphalt_02_diff_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/asphalt_02/diff.jpg",
+      "bytes": 731707,
+      "sha256": "1aa5ce99f58a625c71d48cfc3e68b65ca85ccb00f39e045c0a928608a0ea25ed",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_asphalt_02_nor_gl",
+      "category": "texture",
+      "title": "Weathered road asphalt aggregate (nor_gl)",
+      "relPath": "textures/asphalt_02/nor_gl.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_02/asphalt_02_nor_gl_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/asphalt_02/nor_gl.jpg",
+      "bytes": 1240122,
+      "sha256": "42a1c381b53204e83a982db2864479a30bc127bbdeebb1006f8ee51bff099df3",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_asphalt_02_rough",
+      "category": "texture",
+      "title": "Weathered road asphalt aggregate (rough)",
+      "relPath": "textures/asphalt_02/rough.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_02/asphalt_02_rough_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/asphalt_02/rough.jpg",
+      "bytes": 544032,
+      "sha256": "70ba3edc65525eb4dc366cf010ca7ae0bd34e0251ff0225c2dad627a873d0712",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_bark_brown_01_diff",
+      "category": "texture",
+      "title": "Natural tree trunk bark (diff)",
+      "relPath": "textures/bark_brown_01/diff.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_brown_01/bark_brown_01_diff_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/bark_brown_01/diff.jpg",
+      "bytes": 729893,
+      "sha256": "4213441aebcb72b9911f5a860e9ce74a61a8f6ce3b9c23d1f204173e7e7f6066",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_bark_brown_01_nor_gl",
+      "category": "texture",
+      "title": "Natural tree trunk bark (nor_gl)",
+      "relPath": "textures/bark_brown_01/nor_gl.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_brown_01/bark_brown_01_nor_gl_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/bark_brown_01/nor_gl.jpg",
+      "bytes": 1226534,
+      "sha256": "9d1537b3429579436a62890bb7c5050a0172a15ce768787eacde81c5ccefc9cc",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_bark_brown_01_rough",
+      "category": "texture",
+      "title": "Natural tree trunk bark (rough)",
+      "relPath": "textures/bark_brown_01/rough.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bark_brown_01/bark_brown_01_rough_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/bark_brown_01/rough.jpg",
+      "bytes": 201307,
+      "sha256": "4e7f62508cf77faebfeee15ffb571ff02c45c18d5174aa19fcb8b98506359c5c",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_brick_wall_005_diff",
+      "category": "texture",
+      "title": "Warm terracotta campus masonry brick (diff)",
+      "relPath": "textures/brick_wall_005/diff.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brick_wall_005/brick_wall_005_diff_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/brick_wall_005/diff.jpg",
+      "bytes": 920325,
+      "sha256": "415017e21a9efc3ed5ab2a43a1c58855fadac8d4181c4bb84e4366a1cc0b687e",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_brick_wall_005_nor_gl",
+      "category": "texture",
+      "title": "Warm terracotta campus masonry brick (nor_gl)",
+      "relPath": "textures/brick_wall_005/nor_gl.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brick_wall_005/brick_wall_005_nor_gl_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/brick_wall_005/nor_gl.jpg",
+      "bytes": 1094594,
+      "sha256": "d285084974c83cceae6ca4bc02e19fa96097c6eb1308480e0ae8bc7c947e3d29",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_brick_wall_005_rough",
+      "category": "texture",
+      "title": "Warm terracotta campus masonry brick (rough)",
+      "relPath": "textures/brick_wall_005/rough.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brick_wall_005/brick_wall_005_rough_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/brick_wall_005/rough.jpg",
+      "bytes": 366199,
+      "sha256": "913f48389c66301ecc0a4fe678495583000e9aae4a7a69ff664f141e425e504c",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_brushed_concrete_04_diff",
+      "category": "texture",
+      "title": "Modern academic building concrete (diff)",
+      "relPath": "textures/brushed_concrete_04/diff.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brushed_concrete_04/brushed_concrete_04_diff_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/brushed_concrete_04/diff.jpg",
+      "bytes": 864087,
+      "sha256": "5dd957199bdbaa203b04ab39c7e8af02a0cd36013daad995592c53352beded4c",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_brushed_concrete_04_nor_gl",
+      "category": "texture",
+      "title": "Modern academic building concrete (nor_gl)",
+      "relPath": "textures/brushed_concrete_04/nor_gl.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brushed_concrete_04/brushed_concrete_04_nor_gl_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/brushed_concrete_04/nor_gl.jpg",
+      "bytes": 1114382,
+      "sha256": "2b54d6df4c0c07e80d64a0ce55e70e44bc4a55bc375d81d3a89a8b17d502e088",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_brushed_concrete_04_rough",
+      "category": "texture",
+      "title": "Modern academic building concrete (rough)",
+      "relPath": "textures/brushed_concrete_04/rough.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brushed_concrete_04/brushed_concrete_04_rough_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/brushed_concrete_04/rough.jpg",
+      "bytes": 544906,
+      "sha256": "5892341269f7680647c3ae0e1bb2440a69da1b6668cc3d5addf3878fe3df5be4",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_concrete_pavers_02_diff",
+      "category": "texture",
+      "title": "Architectural travertine plaza pavers (diff)",
+      "relPath": "textures/concrete_pavers_02/diff.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_pavers_02/concrete_pavers_02_diff_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/concrete_pavers_02/diff.jpg",
+      "bytes": 699805,
+      "sha256": "483c284c13153b8a8d010dbc58b4e52e65ad2525ddc69b3daf8722c70731730f",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_concrete_pavers_02_nor_gl",
+      "category": "texture",
+      "title": "Architectural travertine plaza pavers (nor_gl)",
+      "relPath": "textures/concrete_pavers_02/nor_gl.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_pavers_02/concrete_pavers_02_nor_gl_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/concrete_pavers_02/nor_gl.jpg",
+      "bytes": 704346,
+      "sha256": "54eeb307a2f028134382b5e02d4d66b3272d10b8531e6f2b0d59fc466f560d67",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_concrete_pavers_02_rough",
+      "category": "texture",
+      "title": "Architectural travertine plaza pavers (rough)",
+      "relPath": "textures/concrete_pavers_02/rough.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_pavers_02/concrete_pavers_02_rough_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/concrete_pavers_02/rough.jpg",
+      "bytes": 332936,
+      "sha256": "8faca37df4653cb093ffb14e8420e0052713f7295bcdc1c7eb91b72a71070378",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_grass_ground_diff",
+      "category": "texture",
+      "title": "Campus lawn turf ground (diff)",
+      "relPath": "textures/grass_ground/diff.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grass_ground/grass_ground_diff_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/grass_ground/diff.jpg",
+      "bytes": 876584,
+      "sha256": "a79cc5ed65af0f80261b39a383b64a8c5272c5144d724deb43dbc29f0e4cd19b",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_grass_ground_nor_gl",
+      "category": "texture",
+      "title": "Campus lawn turf ground (nor_gl)",
+      "relPath": "textures/grass_ground/nor_gl.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grass_ground/grass_ground_nor_gl_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/grass_ground/nor_gl.jpg",
+      "bytes": 1310516,
+      "sha256": "7000e2ccd479bb7b66dcdf4faef7b47554324566886314ca620cbf03e274e826",
+      "downloadedAt": "2026-12-13"
+    },
+    {
+      "id": "ph_tex_grass_ground_rough",
+      "category": "texture",
+      "title": "Campus lawn turf ground (rough)",
+      "relPath": "textures/grass_ground/rough.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grass_ground/grass_ground_rough_1k.jpg",
+      "author": "Poly Haven",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://polyhaven.com/license",
+      "publicUrl": "/assets/textures/grass_ground/rough.jpg",
+      "bytes": 328190,
+      "sha256": "111341f948b7e073edf7ac6add8777e1bf10df8959400df3863243e89bbc8c08",
+      "downloadedAt": "2026-12-13"
+    }
+  ]
+}

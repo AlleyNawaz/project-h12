@@ -1,18 +1,18 @@
-# AGENTS.md — PROJECT H-12 Engineering Operating Guide
+# AGENTS.md — PROJECT H-12: REBUILT Operating Guide
 
-Read this file first when resuming work in a fresh session.
+Read this file and `docs/rebuild/task-ledger.json` first when resuming work or starting an isolated worktree task.
 
 ## Persistent State Locations
-- `.development/CURRENT_STATE.md`: Active milestone, last verified commit, and current status.
-- `.development/NEXT_TASK.md`: Immediate next task and acceptance criteria.
-- `docs/requirements-index.json`: Traceability index across all 100 specification modules (1,000 features).
-- `docs/DECISIONS.md` and `.development/DECISION_LOG.md`: Architecture and dependency decisions.
-- `docs/SOURCES.md` and `assets-manifests/sources.json`: Provenance and licensing registry.
+- `docs/rebuild/task-ledger.json`: Wave-ordered machine-readable task ledger with branches, dependencies, and status.
+- `docs/rebuild/{BASELINE,ARCHITECTURE,DEPENDENCIES,ART_BIBLE,ASSET_REGISTRY,TEST_MATRIX,PERFORMANCE,KNOWN_BUGS,RELEASE_GATES}.md`: Rebuild specs and acceptance gates.
+- `assets-manifests/assets-cc0.json`: Verified CC0-1.0 PBR textures, HDRI skies, and GLB models in `apps/web/public/assets/`.
+- `docs/requirements-index.json`: 100-module traceability index.
 
-## Architectural Rules
-1. Keep `packages/engine` renderer/physics adapters cleanly separated from `packages/gameplay` state machines so unit tests run deterministically without a browser.
-2. Simulation runs on a 60 Hz fixed step (`dt = 1/60`, capped catch-up) with interpolated rendering transforms.
-3. World coordinates are local metric meters: `X` east, `Y` up, `Z` south, shifted from EPSG:32643 origin `(313650 E, 3724720 N)` (approx. `33.6450° N, 72.9905° E`) so Float32 precision stays sub-millimeter across the district.
-4. For UI, web pages, and user-facing copy: preserve the editorial charcoal, warm off-white, muted olive, and warm amber palette; avoid em dashes in UI copy; ensure WCAG AA contrast, keyboard accessibility, and real interactive behavior for every visible control.
-5. Never commit unverified claims, fake metrics, dead controls, or raw multi-megabyte external dumps.
-6. Verify every milestone with `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, and browser QA before pushing to `main`.
+## Architectural & Multi-Agent Rules
+1. Keep `packages/gameplay` pure TypeScript with zero Three.js or DOM imports so Vitest runs deterministically in Node.
+2. Simulation runs at fixed `60 Hz` (`FixedStepClock`, clamped catch-up) with Rapier3D WASM physics.
+3. World coordinates are local metric meters shifted from EPSG:32643 (`+X` East, `+Y` Up, `+Z` South).
+4. **Asset Quality Floor:** Every character uses rigged CC0 GLB meshes (`AnimationMixer`); trees use branching CC0 GLB foliage; vehicles use sculpted CC0 GLB rigs; terrain/roads/buildings use real 1K Poly Haven CC0 PBR maps + HDRI IBL lighting. Never ship primitive capsules, cone trees, or untextured boxes.
+5. **Action District Isolation:** Keep the H-12 campus core peaceful. All non-lethal arcade sparring, stunt jumps, and pursuit challenges execute strictly inside the spatially isolated fictional **South Ring Quarry Arena** (`X: [-390..-250], Z: [350..470]`).
+6. **Exclusive File Ownership:** Workers edit ONLY their assigned `writablePaths` inside isolated Git worktrees, commit with Conventional Commits, push their branch, and never touch shared lockfiles, entrypoints, or unrelated work.
+7. Verify every change with `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, and real-browser QA before integrating into `main`.

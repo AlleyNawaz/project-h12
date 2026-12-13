@@ -1,0 +1,107 @@
+{
+  "schemaVersion": "2.0.0",
+  "project": "PROJECT H-12: REBUILT",
+  "baseCommit": "b7bec98",
+  "updatedAt": "2026-12-13",
+  "waves": [
+    {
+      "wave": 0,
+      "id": "W0-ASSETS-DOCS",
+      "title": "Baseline audit, rebuild docs, task ledger, and verified CC0 asset pack acquisition",
+      "owner": "parent",
+      "branch": "main",
+      "status": "verified",
+      "writablePaths": ["docs/rebuild/**", "AGENTS.md", "tools/assets/**", "assets-manifests/**", "apps/web/public/assets/**"]
+    },
+    {
+      "wave": 1,
+      "id": "W1-A",
+      "title": "Player vitals (health/stamina), notification TTL, occupancy state, and fictional arena rules",
+      "owner": "delegate-worktree",
+      "branch": "feat/h12-w1a-vitals-arena-state",
+      "status": "planned",
+      "dependencies": ["W0-ASSETS-DOCS"],
+      "writablePaths": ["packages/gameplay/src/vitals/**", "packages/gameplay/src/notifications/**", "packages/gameplay/src/arena/**", "tests/vitals-arena.test.ts"]
+    },
+    {
+      "wave": 1,
+      "id": "W1-B",
+      "title": "GLB AssetLoader, Poly Haven 1K PBR Texture suite, and Poly Haven HDRI PMREM IBL sky system",
+      "owner": "delegate-worktree",
+      "branch": "feat/h12-w1b-pbr-hdri-assets",
+      "status": "planned",
+      "dependencies": ["W0-ASSETS-DOCS"],
+      "writablePaths": ["packages/engine/src/assets/**", "packages/engine/src/materials/ProceduralPBR.ts", "packages/engine/src/sky/AtmosphereSystem.ts"]
+    },
+    {
+      "wave": 1,
+      "id": "W1-C",
+      "title": "Rigged skeletal human characters with AnimationMixer crossfade blending (PlayerAvatar & RiggedCharacter)",
+      "owner": "delegate-worktree",
+      "branch": "feat/h12-w1c-rigged-characters",
+      "status": "planned",
+      "dependencies": ["W0-ASSETS-DOCS"],
+      "writablePaths": ["packages/engine/src/entities/RiggedCharacter.ts", "packages/engine/src/entities/PlayerAvatar.ts"]
+    },
+    {
+      "wave": 2,
+      "id": "W2-A",
+      "title": "Detailed world visuals: branching GLB trees/bushes, plaza shopfronts, curbs, crosswalks, benches, street lamps",
+      "owner": "delegate-worktree",
+      "branch": "feat/h12-w2a-world-foliage-architecture",
+      "status": "planned",
+      "dependencies": ["W1-B"],
+      "writablePaths": ["packages/engine/src/world/WorldBuilder.ts"]
+    },
+    {
+      "wave": 2,
+      "id": "W2-B",
+      "title": "Sculpted CC0 GLB vehicle models (Sedan, Sport Coupe, Hatch, SUV, Shuttle) and commuter motorcycle",
+      "owner": "delegate-worktree",
+      "branch": "feat/h12-w2b-glb-vehicles",
+      "status": "planned",
+      "dependencies": ["W1-B"],
+      "writablePaths": ["packages/content/src/vehicles/specs.ts", "packages/engine/src/entities/VehicleFactory.ts"]
+    },
+    {
+      "wave": 2,
+      "id": "W2-C",
+      "title": "Living streets: 14+ rigged animated adult pedestrians and 8+ sculpted GLB active traffic cars along Scholar Avenue & plaza",
+      "owner": "delegate-worktree",
+      "branch": "feat/h12-w2c-living-npcs-traffic",
+      "status": "planned",
+      "dependencies": ["W1-B", "W1-C"],
+      "writablePaths": ["packages/engine/src/entities/NpcAndTrafficSystem.ts"]
+    },
+    {
+      "wave": 3,
+      "id": "W3-A",
+      "title": "Isolated fictional South Ring Quarry Arena (stunt ramps, sparring rivals, non-lethal arcade melee & pursuit)",
+      "owner": "delegate-worktree",
+      "branch": "feat/h12-w3a-fictional-action-arena",
+      "status": "planned",
+      "dependencies": ["W1-A", "W1-C"],
+      "writablePaths": ["packages/engine/src/arena/ActionArenaSystem.ts"]
+    },
+    {
+      "wave": 3,
+      "id": "W3-B",
+      "title": "HUD overhaul (health/stamina bars, TTL toasts, zone badge, combat/arena prompts, rigged character wardrobe)",
+      "owner": "delegate-worktree",
+      "branch": "feat/h12-w3b-hud-overhaul",
+      "status": "planned",
+      "dependencies": ["W1-A"],
+      "writablePaths": ["packages/ui/src/GameHud.tsx", "packages/ui/src/PauseDrawer.tsx", "packages/ui/src/Minimap.tsx"]
+    },
+    {
+      "wave": 4,
+      "id": "W4-INTEGRATE-QA",
+      "title": "Wire H12Engine, verify multi-time-of-day Noon/Golden/Night/Rain + Arena Playwright QA, record metrics, push main",
+      "owner": "parent",
+      "branch": "main",
+      "status": "planned",
+      "dependencies": ["W2-A", "W2-B", "W2-C", "W3-A", "W3-B"],
+      "writablePaths": ["packages/engine/src/H12Engine.ts", "packages/engine/src/HeroPreviewEngine.ts", "packages/engine/src/index.ts", "packages/gameplay/src/index.ts", "apps/web/**", "tests/e2e/**", "docs/rebuild/**"]
+    }
+  ]
+}
