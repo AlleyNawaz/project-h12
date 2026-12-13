@@ -1,11 +1,14 @@
 import {
   LEGACY_MISSION_ID_ALIASES,
   MISSION_CATALOG,
+  STORY_NPCS,
   VEHICLE_FIXTURE_SPECS,
   type DialogueMissionAction,
   type MissionDef,
   type MissionObjective,
+  type StoryNpc,
 } from "@h12/content";
+import { isInActionArena } from "../arena/ActionArenaState";
 
 export type MissionStatus =
   | "locked"
@@ -71,6 +74,39 @@ export type ArenaMissionEventType =
   | "sparring_completed"
   | "sparring_wave_cleared"
   | "pursuit_completed";
+
+export interface ArenaEventOptions {
+  inActionArena?: boolean;
+  playerPos?: [number, number, number];
+}
+
+export type MissionGraphAuditIssueCode =
+  | "duplicate_mission_id"
+  | "duplicate_objective_id"
+  | "missing_giver_npc"
+  | "missing_target_npc"
+  | "missing_target_vehicle"
+  | "unknown_prerequisite"
+  | "unsatisfiable_any_prerequisites"
+  | "unreachable_mission"
+  | "invalid_checkpoint_index"
+  | "arena_isolation_violation"
+  | "peaceful_campus_violation";
+
+export interface MissionGraphAuditIssue {
+  missionId: string;
+  objectiveId?: string;
+  code: MissionGraphAuditIssueCode;
+  message: string;
+}
+
+export interface MissionGraphAuditResult {
+  valid: boolean;
+  missionCount: number;
+  reachableMissionIds: string[];
+  unreachableMissionIds: string[];
+  issues: MissionGraphAuditIssue[];
+}
 
 export interface MissionProgressSnapshot {
   activeMissionId: string | null;
@@ -196,6 +232,196 @@ function segmentIntersectsCircle2D(
   return Math.hypot(closestX - cx, closestZ - cz) <= radius;
 }
 
+/**
+ * Pure mission-graph verifier auditing prerequisites, reachability, cast/vehicle references,
+ * checkpoint indices, and South Ring Quarry Arena isolation across the mission catalog.
+ */
+export function auditMissionGraph(
+  catalog: readonly MissionDef[] = MISSION_CATALOG,
+  cast: readonly StoryNpc[] = STORY_NPCS
+): MissionGraphAuditResult {
+  const issues: MissionGraphAuditIssue[] = [];
+  const missionById = new Map<string, MissionDef>();
+  const npcIds = new Set(cast.map((npc) => npc.id));
+
+  for (const mission of catalog) {
+    if (missionById.has(mission.id)) {
+      issues.push({
+        missionId: mission.id,
+        code: "duplicate_mission_id",
+        message: `Duplicate mission id "${mission.id}" in catalog.`,
+      });
+    } else {
+      missionById.set(mission.id, mission);
+    }
+  }
+
+  for (const mission of catalog) {
+    if (!npcIds.has(mission.giverNpcId)) {
+      issues.push({
+        missionId: mission.id,
+        code: "missing_giver_npc",
+        message: `Mission "${mission.id}" references unknown giverNpcId "${mission.giverNpcId}".`,
+      });
+    }
+
+    for (const prereqId of mission.prerequisites) {
+      if (prereqId === mission.id || !missionById.has(prereqId)) {
+        issues.push({
+          missionId: mission.id,
+          code: "unknown_prerequisite",
+          message: `Mission "${mission.id}" has invalid prerequisite "${prereqId}".`,
+        });
+      }
+    }
+
+    const anyList = mission.anyPrerequisitesOf ?? [];
+    const minAny = mission.minAnyPrerequisitesCount ?? 0;
+    for (const prereqId of anyList) {
+      if (prereqId === mission.id || !missionById.has(prereqId)) {
+        issues.push({
+          missionId: mission.id,
+          code: "unknown_prerequisite",
+          message: `Mission "${mission.id}" has invalid anyPrerequisitesOf entry "${prereqId}".`,
+        });
+      }
+    }
+    if (minAny > 0 && anyList.length < minAny) {
+      issues.push({
+        missionId: mission.id,
+        code: "unsatisfiable_any_prerequisites",
+        message: `Mission "${mission.id}" requires ${minAny} optional prerequisites but only lists ${anyList.length}.`,
+      });
+    }
+
+    const seenObjectiveIds = new Set<string>();
+    for (const obj of mission.objectives) {
+      if (seenObjectiveIds.has(obj.id)) {
+        issues.push({
+          missionId: mission.id,
+          objectiveId: obj.id,
+          code: "duplicate_objective_id",
+          message: `Mission "${mission.id}" contains duplicate objective id "${obj.id}".`,
+        });
+      } else {
+        seenObjectiveIds.add(obj.id);
+      }
+
+      if (obj.targetNpcId && !npcIds.has(obj.targetNpcId)) {
+        issues.push({
+          missionId: mission.id,
+          objectiveId: obj.id,
+          code: "missing_target_npc",
+          message: `Objective "${obj.id}" references unknown targetNpcId "${obj.targetNpcId}".`,
+        });
+      }
+
+      if (obj.targetVehicleId && !VEHICLE_CLASS_BY_ID.has(obj.targetVehicleId)) {
+        issues.push({
+          missionId: mission.id,
+          objectiveId: obj.id,
+          code: "missing_target_vehicle",
+          message: `Objective "${obj.id}" references unknown targetVehicleId "${obj.targetVehicleId}".`,
+        });
+      }
+
+      if (
+        obj.checkpointIndex !== undefined &&
+        (obj.checkpointIndex < 0 || obj.checkpointIndex >= mission.objectives.length)
+      ) {
+        issues.push({
+          missionId: mission.id,
+          objectiveId: obj.id,
+          code: "invalid_checkpoint_index",
+          message: `Objective "${obj.id}" checkpointIndex ${obj.checkpointIndex} is outside [0..${mission.objectives.length - 1}].`,
+        });
+      }
+
+      if (mission.locationPolicy === "action_arena" || obj.zonePolicy === "action_arena") {
+        const [x, , z] = obj.targetPosition;
+        const targetInside = isInActionArena(x, z);
+        const segmentInside =
+          obj.checkpointSegment === undefined ||
+          (isInActionArena(obj.checkpointSegment[0], obj.checkpointSegment[1]) &&
+            isInActionArena(obj.checkpointSegment[2], obj.checkpointSegment[3]));
+        if (
+          mission.locationPolicy === "action_arena" &&
+          (obj.zonePolicy !== "action_arena" || !targetInside || !segmentInside)
+        ) {
+          issues.push({
+            missionId: mission.id,
+            objectiveId: obj.id,
+            code: "arena_isolation_violation",
+            message: `Action arena objective "${obj.id}" must stay strictly inside South Ring Quarry Arena bounds with zonePolicy="action_arena".`,
+          });
+        } else if (!targetInside || !segmentInside) {
+          issues.push({
+            missionId: mission.id,
+            objectiveId: obj.id,
+            code: "arena_isolation_violation",
+            message: `Objective "${obj.id}" with zonePolicy="action_arena" lies outside South Ring Quarry Arena bounds.`,
+          });
+        }
+      }
+
+      if (mission.locationPolicy === "campus_peaceful") {
+        if (obj.type === "arena_event" || obj.zonePolicy === "action_arena") {
+          issues.push({
+            missionId: mission.id,
+            objectiveId: obj.id,
+            code: "peaceful_campus_violation",
+            message: `Peaceful campus mission "${mission.id}" cannot include action-arena objective "${obj.id}".`,
+          });
+        }
+      }
+    }
+  }
+
+  // Fixed-point reachability check to guarantee zero cycles or impossible prerequisite graphs
+  const reachable = new Set<string>();
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const mission of catalog) {
+      if (reachable.has(mission.id)) continue;
+      const reqMet = mission.prerequisites.every((p) => reachable.has(p));
+      if (!reqMet) continue;
+      const minAny = mission.minAnyPrerequisitesCount ?? 0;
+      const anyMet =
+        !mission.anyPrerequisitesOf ||
+        minAny <= 0 ||
+        mission.anyPrerequisitesOf.filter((p) => reachable.has(p)).length >= minAny;
+      if (anyMet) {
+        reachable.add(mission.id);
+        progressed = true;
+      }
+    }
+  }
+
+  const reachableMissionIds = catalog
+    .filter((m) => reachable.has(m.id))
+    .map((m) => m.id);
+  const unreachableMissionIds = catalog
+    .filter((m) => !reachable.has(m.id))
+    .map((m) => m.id);
+
+  for (const id of unreachableMissionIds) {
+    issues.push({
+      missionId: id,
+      code: "unreachable_mission",
+      message: `Mission "${id}" cannot be unlocked from initial game state due to unsatisfied or cyclic prerequisites.`,
+    });
+  }
+
+  return {
+    valid: issues.length === 0,
+    missionCount: catalog.length,
+    reachableMissionIds,
+    unreachableMissionIds,
+    issues,
+  };
+}
+
 export class MissionManager {
   private readonly missions = new Map<string, MissionDef>();
   private completed = new Set<string>();
@@ -246,6 +472,10 @@ export class MissionManager {
 
   public getMission(id: string): MissionDef | undefined {
     return this.missions.get(id);
+  }
+
+  public auditGraph(cast: readonly StoryNpc[] = STORY_NPCS): MissionGraphAuditResult {
+    return auditMissionGraph(Array.from(this.missions.values()), cast);
   }
 
   public listMissions(): Array<{ mission: MissionDef; status: MissionStatus }> {
@@ -330,6 +560,7 @@ export class MissionManager {
     if (!mission) return false;
     if (this.activeMissionId === missionId) return false;
     if (this.completed.has(missionId) && !mission.repeatable) return false;
+    if (!this.arePrerequisitesMet(mission)) return false;
     if (this.offeredMissionId === missionId) {
       this.offeredMissionId = null;
     }
@@ -439,9 +670,7 @@ export class MissionManager {
       this.activeTimedOption
     );
 
-    if (this.offeredMissionId === missionId) {
-      this.offeredMissionId = null;
-    }
+    this.offeredMissionId = null;
     if (this.failedMissionId === missionId) {
       this.failedMissionId = null;
       this.failedCheckpointIndex = 0;
@@ -510,12 +739,12 @@ export class MissionManager {
   }
 
   public retryActiveMission(): boolean {
-    const targetId = this.failedMissionId ?? this.activeMissionId;
+    const targetId = this.activeMissionId ?? this.failedMissionId;
     if (!targetId) return false;
     const mission = this.missions.get(targetId);
     if (!mission) return false;
 
-    const useFailed = this.failedMissionId === targetId;
+    const useFailed = this.activeMissionId === null && this.failedMissionId === targetId;
     const rawCheckpoint = useFailed ? this.failedCheckpointIndex : this.lastCheckpointIndex;
     const timedOption = useFailed ? this.failedTimedOption : this.activeTimedOption;
 
@@ -616,6 +845,9 @@ export class MissionManager {
   public abandonActiveMission(): void {
     if (!this.activeMissionId) return;
     const mission = this.missions.get(this.activeMissionId);
+    if (this.offeredMissionId === this.activeMissionId) {
+      this.offeredMissionId = null;
+    }
     this.activeMissionId = null;
     this.activeObjectiveIndex = 0;
     this.objectiveTimerRemaining = null;
@@ -754,13 +986,24 @@ export class MissionManager {
 
   public notifyArenaEvent(
     eventType: ArenaMissionEventType,
-    options?: { inActionArena?: boolean }
+    options?: ArenaEventOptions
   ): boolean {
     if (options?.inActionArena === false) {
       return false;
     }
+    if (
+      options?.playerPos !== undefined &&
+      (!isFiniteVec3(options.playerPos) ||
+        !isInActionArena(options.playerPos[0], options.playerPos[2]))
+    ) {
+      return false;
+    }
+    const mission = this.getActiveMission();
     const obj = this.getActiveObjective();
-    if (!obj || obj.type !== "arena_event") {
+    if (!mission || !obj || obj.type !== "arena_event") {
+      return false;
+    }
+    if (mission.locationPolicy !== "action_arena" && obj.zonePolicy !== "action_arena") {
       return false;
     }
     if (eventType === "sparring_completed" || eventType === "sparring_wave_cleared") {
@@ -854,8 +1097,17 @@ export class MissionManager {
       return;
     }
 
-    if (obj.zonePolicy === "action_arena" && options?.inActionArena === false) {
-      return;
+    if (obj.zonePolicy === "action_arena") {
+      if (options?.inActionArena === false) {
+        return;
+      }
+      const posInArena =
+        isInActionArena(playerPos[0], playerPos[2]) ||
+        (isFiniteVec3(options?.prevPlayerPos) &&
+          isInActionArena(options.prevPlayerPos[0], options.prevPlayerPos[2]));
+      if (!posInArena) {
+        return;
+      }
     }
 
     const vehicleClass = this.resolveVehicleClass(activeVehicleId, options?.activeVehicleClass);
@@ -898,13 +1150,19 @@ export class MissionManager {
     }
   }
 
-  public notifyNpcInteraction(npcId: string): boolean {
+  public notifyNpcInteraction(
+    npcId: string,
+    options?: { inActionArena?: boolean }
+  ): boolean {
     const obj = this.getActiveObjective();
-    if (obj && obj.type === "talk_npc" && obj.targetNpcId === npcId) {
-      this.advanceObjective();
-      return true;
+    if (!obj || obj.type !== "talk_npc" || obj.targetNpcId !== npcId) {
+      return false;
     }
-    return false;
+    if (obj.zonePolicy === "action_arena" && options?.inActionArena === false) {
+      return false;
+    }
+    this.advanceObjective();
+    return true;
   }
 
   public validateAndNotifyPhotoCaptured(
@@ -1038,9 +1296,7 @@ export class MissionManager {
     }
 
     const nextTimer = this.resolveObjectiveTimeLimit(nextObj, this.activeTimedOption);
-    if (nextTimer !== null) {
-      this.objectiveTimerRemaining = nextTimer;
-    }
+    this.objectiveTimerRemaining = nextTimer;
 
     this.emit({
       type: "objective_completed",
@@ -1211,7 +1467,11 @@ export class MissionManager {
     const resolvedSuspendedId = snapshot.suspendedMissionId
       ? this.resolveSavedMissionId(snapshot.suspendedMissionId)
       : null;
-    if (resolvedSuspendedId && resolvedSuspendedId !== this.activeMissionId) {
+    if (
+      resolvedSuspendedId &&
+      resolvedSuspendedId !== this.activeMissionId &&
+      (!this.completed.has(resolvedSuspendedId) || this.missions.get(resolvedSuspendedId)!.repeatable)
+    ) {
       const sm = this.missions.get(resolvedSuspendedId)!;
       const safeIdx =
         typeof snapshot.suspendedObjectiveIndex === "number" &&
@@ -1246,7 +1506,11 @@ export class MissionManager {
     const resolvedFailedId = snapshot.failedMissionId
       ? this.resolveSavedMissionId(snapshot.failedMissionId)
       : null;
-    if (resolvedFailedId && resolvedFailedId !== this.activeMissionId) {
+    if (
+      resolvedFailedId &&
+      resolvedFailedId !== this.activeMissionId &&
+      (!this.completed.has(resolvedFailedId) || this.missions.get(resolvedFailedId)!.repeatable)
+    ) {
       const fm = this.missions.get(resolvedFailedId)!;
       const safeCp =
         typeof snapshot.failedCheckpointIndex === "number" &&

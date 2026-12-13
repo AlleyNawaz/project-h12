@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_TRAFFIC_STOP_REASONS,
   DEFAULT_OFFSCREEN_DISTANCE_M,
+  KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS,
   TrafficSimulation,
   compileLane,
   computeSignedLeftOffset,
   createDefaultH12TrafficNetwork,
   getTrafficArchetypeSpec,
+  isPointInKnowledgeCommonsArrivalBay,
   sampleCompiledLane,
   type JunctionNode,
   type ParkingBay,
@@ -147,6 +149,70 @@ describe("TrafficSimulation — Road Graph & Left-Hand Pakistani Lanes (TR-01)",
       expect(v.headlightsOn).toBe(true);
       expect(v.riderVisible).toBe(true);
     }
+  });
+
+  it("keeps every default H-12 lane, left-hand offset, parking bay, and roaming fleet strictly outside the Knowledge Commons arrival bay (GAME-01 / T041)", () => {
+    const net = createDefaultH12TrafficNetwork();
+    const parkedSedanPos: [number, number] = [216, 304];
+    const playerSpawnPos: [number, number] = [224.43, 311.2];
+
+    // Protected Knowledge Commons arrival bay covers X:[210..227], Z:[297..316] (including X:[212..226], Z:[299..315])
+    expect(KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS.minX).toBeLessThanOrEqual(212);
+    expect(KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS.maxX).toBeGreaterThanOrEqual(226);
+    expect(KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS.minZ).toBeLessThanOrEqual(299);
+    expect(KNOWLEDGE_COMMONS_ARRIVAL_BAY_BOUNDS.maxZ).toBeGreaterThanOrEqual(315);
+
+    const outerCorridorLaneIds = new Set([
+      "lane_kc_loop_southbound",
+      "lane_kc_south_crescent_wb",
+      "lane_civic_connector_sw",
+    ]);
+
+    for (const lane of net.lanes) {
+      const compiled = compileLane(lane);
+      const stepM = 0.25;
+      for (let d = 0; d <= compiled.totalLengthM; d += stepM) {
+        const pose = sampleCompiledLane(compiled, d);
+
+        // Zero centerline or Pakistani left-hand offset points may enter the arrival bay
+        expect(isPointInKnowledgeCommonsArrivalBay(pose.centerX, pose.centerZ)).toBe(false);
+        expect(isPointInKnowledgeCommonsArrivalBay(pose.x, pose.z)).toBe(false);
+
+        // Verify outer campus avenue containment for Knowledge Commons & Civic connector lanes
+        if (outerCorridorLaneIds.has(lane.id)) {
+          const centerOnOuterAvenue =
+            pose.centerZ >= 324 || pose.centerX <= 202 || pose.centerZ <= 276;
+          const offsetOnOuterAvenue =
+            pose.z >= 324 || pose.x <= 202 || pose.z <= 276;
+          expect(centerOnOuterAvenue).toBe(true);
+          expect(offsetOnOuterAvenue).toBe(true);
+        }
+      }
+    }
+
+    // Curbside parking bays must also stay completely outside the Knowledge Commons arrival bay
+    for (const bay of net.parkingBays) {
+      const [bx, bz] = bay.position;
+      expect(isPointInKnowledgeCommonsArrivalBay(bx, bz)).toBe(false);
+      expect(dist2D(bay.position, parkedSedanPos)).toBeGreaterThan(15);
+      expect(dist2D(bay.position, playerSpawnPos)).toBeGreaterThan(15);
+    }
+
+    // Simulate full 10-vehicle H-12 fleet for 30 seconds at 60 Hz and confirm zero vehicles invade the arrival bay
+    const sim = new TrafficSimulation(net);
+    sim.spawnDefaultH12Fleet(10);
+    for (let tick = 0; tick < 30 * 60; tick++) {
+      sim.step(STEP_DT, { pedestrians: [] });
+      for (const veh of sim.getVehicles()) {
+        expect(isPointInKnowledgeCommonsArrivalBay(veh.position[0], veh.position[1])).toBe(false);
+        expect(dist2D(veh.position, parkedSedanPos)).toBeGreaterThan(10);
+        expect(dist2D(veh.position, playerSpawnPos)).toBeGreaterThan(10);
+      }
+    }
+
+    const diag = sim.getDiagnostics();
+    expect(diag.totalVehicles).toBe(10);
+    expect(diag.movingCount).toBeGreaterThanOrEqual(6);
   });
 });
 
