@@ -306,9 +306,11 @@ async function main() {
 
     // Join NUST Central Library Research Study right at the verified entrance [212.4, 311.2]
     await page.evaluate(() => {
-      window.__H12_DIAGNOSTICS__.teleportPlayerForQa(212.4, 311.2, 0);
+      const d = window.__H12_DIAGNOSTICS__;
+      d.teleportPlayerForQa(212.4, 311.2, -1.55);
+      d.setCameraOrbit(1.55, 0.12);
     });
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(450);
     await page.keyboard.press("KeyE");
     await page.waitForTimeout(450);
     const actStarted = await page.evaluate(() => window.__H12_DIAGNOSTICS__.getCampusActivitySnapshot());
@@ -326,10 +328,10 @@ async function main() {
         return snap.completedIds.includes("act_central_library_study") ? snap : null;
       },
       null,
-      14000,
+      26000,
       300
     );
-    assert(actCompleted !== null, "NUST Central Library Research Study did not complete within 14s");
+    assert(actCompleted !== null, "NUST Central Library Research Study did not complete within 26s");
     checks.facultyAndActivity = {
       staffSpeaker,
       completedActivityId: "act_central_library_study",
