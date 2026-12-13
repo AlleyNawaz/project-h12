@@ -152,8 +152,8 @@
     {
       "id": "N14+N16",
       "ownerRole": "lead",
-      "branch": "fix/h12-recovery-integration",
-      "pushedSha": "375b86e5fae372d9205018315f23cc2f1e4c9173",
+      "branch": "main",
+      "pushedSha": "cc5c3aef28925d2ac5812c9d0ed61053f04a6091",
       "writablePaths": [
         "packages/engine/src/H12Engine.ts",
         "packages/engine/src/entities/PlayerAvatar.ts",
@@ -164,16 +164,16 @@
         "docs/corrective/recovery/**"
       ],
       "requirementIds": ["BOOT-03", "VIS-01", "POP-10", "PLAY-02", "TEAM-04", "TEAM-08", "QA-01"],
-      "status": "LOCALLY_VERIFIED"
+      "status": "CI_VERIFIED"
     },
     {
       "id": "N15",
       "ownerRole": "independent-reviewer",
-      "branch": "fix/h12-recovery-integration",
-      "pushedSha": "375b86e5fae372d9205018315f23cc2f1e4c9173",
+      "branch": "main",
+      "pushedSha": "431d9a9719101d7c78c50547c0fd4933870b84dd",
       "writablePaths": [],
       "requirementIds": ["QA-01", "QA-02", "QA-04", "QA-06", "QA-08"],
-      "status": "IN_PROGRESS"
+      "status": "APPROVED"
     }
   ]
 }

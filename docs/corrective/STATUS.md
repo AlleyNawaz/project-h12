@@ -5,6 +5,7 @@
 - **Original Base Commit (`origin/main`):** `c3ac25cbcf920ff1d0b092f981d0a9116a81912b`
 - **Gate A Merged & CI-Verified Commit (`origin/main`):** `a76cec9b025c61e06e2c870e1bdcb352911ad94b` (CI Run [`49102692920`](https://github.com/AlleyNawaz/project-h12/actions/runs/49102692920) — `success`)
 - **Wave 2 Merged & CI-Verified Commit (`origin/main`):** `98e03367f86cb5aa9079c2933f9aed4cdc230589` (CI Run [`49110766672`](https://github.com/AlleyNawaz/project-h12/actions/runs/49110766672) — `success`)
+- **NPC Visibility & Ordinary Startup Recovery Merged & CI-Verified Commit (`origin/main`):** `cc5c3aef28925d2ac5812c9d0ed61053f04a6091` (CI Run [`49131460887`](https://github.com/AlleyNawaz/project-h12/actions/runs/49131460887) — `success`; see `docs/corrective/recovery/STATUS.md`)
 - **Hardware / Runtime Verified:** macOS 27.2.1 (Build `26B131`), Apple M1 (`arm64`), 8 GB RAM, Metal WebGPU, Brave Browser `159.1.101.63`, Node `v26.13.1`, pnpm `12.18.0`
 
 ## Release Gate Status
