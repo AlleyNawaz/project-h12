@@ -52,7 +52,8 @@
       "title": "Detailed world visuals: branching GLB trees/bushes, plaza shopfronts, curbs, crosswalks, benches, street lamps",
       "owner": "delegate-worktree",
       "branch": "feat/h12-w2a-world-foliage-architecture",
-      "status": "planned",
+      "pushedSha": "5cfd091161d54b2b9ab1f76d28e96fc4471ff132",
+      "status": "verified",
       "dependencies": ["W1-B"],
       "writablePaths": ["packages/engine/src/world/WorldBuilder.ts"]
     },
@@ -62,7 +63,8 @@
       "title": "Sculpted CC0 GLB vehicle models (Sedan, Sport Coupe, Hatch, SUV, Shuttle) and commuter motorcycle",
       "owner": "delegate-worktree",
       "branch": "feat/h12-w2b-glb-vehicles",
-      "status": "planned",
+      "pushedSha": "7b6b7329e58e8ac39211167f2abe970698d63426",
+      "status": "verified",
       "dependencies": ["W1-B"],
       "writablePaths": ["packages/content/src/vehicles/specs.ts", "packages/engine/src/entities/VehicleFactory.ts"]
     },
