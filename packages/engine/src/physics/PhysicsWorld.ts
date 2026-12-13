@@ -3,9 +3,10 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import {
   sampleTerrainHeight,
   sampleTerrainNormal,
+  type AnyVehicleSpec,
   type H12WorldData,
-  type VehicleSpec,
 } from "@h12/content";
+import { ACTION_ARENA_BOUNDS, ACTION_ARENA_CENTER } from "@h12/gameplay";
 import {
   DEFAULT_TELEMETRY_RING_CAPACITY,
   SuspectedFreezeDetector,
@@ -51,6 +52,12 @@ export interface VehicleTelemetrySnapshot {
   contactImpulseClampCount: number;
 }
 
+export interface GroundRaycastResult {
+  y: number;
+  normal: THREE.Vector3;
+  hit: boolean;
+}
+
 export interface PlayerPhysicsOutput {
   position: THREE.Vector3;
   yaw: number;
@@ -61,7 +68,7 @@ export interface PlayerPhysicsOutput {
 }
 
 export interface VehiclePhysicsState {
-  spec: VehicleSpec;
+  spec: AnyVehicleSpec;
   body: RAPIER.RigidBody;
   collider: RAPIER.Collider;
   position: THREE.Vector3;
@@ -77,6 +84,7 @@ export interface VehiclePhysicsState {
 interface VehicleRuntime {
   state: VehiclePhysicsState;
   isTwoWheeler: boolean;
+  isBicycle: boolean;
   reverseEngaged: boolean;
   readyForImmediateReverse: boolean;
   brakeHoldSec: number;
@@ -101,6 +109,14 @@ interface VehicleRuntime {
 }
 
 const HEIGHTFIELD_HALF_EXTENT = 640;
+const ARCADE_FLOOR_PADDING_M = 20;
+const ARCADE_FLOOR_BOUNDS = {
+  minX: ACTION_ARENA_BOUNDS.minX - ARCADE_FLOOR_PADDING_M, // 4840
+  maxX: ACTION_ARENA_BOUNDS.maxX + ARCADE_FLOOR_PADDING_M, // 5060
+  minZ: ACTION_ARENA_BOUNDS.minZ - ARCADE_FLOOR_PADDING_M, // 4840
+  maxZ: ACTION_ARENA_BOUNDS.maxZ + ARCADE_FLOOR_PADDING_M, // 5060
+} as const;
+const ARCADE_FLOOR_HALF_THICKNESS_M = 2.0;
 const REVERSE_SPEED_THRESHOLD_MS = 0.35;
 const REVERSE_HOLD_DELAY_SEC = 0.18;
 const EXIT_MAX_SLOPE_COS = Math.cos((42 * Math.PI) / 180);
@@ -118,11 +134,49 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function isTwoWheelerSpec(spec: VehicleSpec): boolean {
-  return spec.vehicleClass === "motorcycle" || spec.vehicleClass === "scooter";
+function isTwoWheelerSpec(spec: AnyVehicleSpec): boolean {
+  return (
+    spec.vehicleClass === "motorcycle" ||
+    spec.vehicleClass === "scooter" ||
+    spec.vehicleClass === "bicycle"
+  );
 }
 
-function computeEquilibriumRideHeight(spec: VehicleSpec): number {
+function isBicycleSpec(spec: AnyVehicleSpec): boolean {
+  return spec.vehicleClass === "bicycle";
+}
+
+function isInsideArcadeFloorBounds(x: number, z: number): boolean {
+  return (
+    x >= ARCADE_FLOOR_BOUNDS.minX &&
+    x <= ARCADE_FLOOR_BOUNDS.maxX &&
+    z >= ARCADE_FLOOR_BOUNDS.minZ &&
+    z <= ARCADE_FLOOR_BOUNDS.maxZ
+  );
+}
+
+function isInDisconnectedArcadeSector(x: number, z: number): boolean {
+  return (
+    x >= ARCADE_FLOOR_BOUNDS.minX - 120 &&
+    x <= ARCADE_FLOOR_BOUNDS.maxX + 120 &&
+    z >= ARCADE_FLOOR_BOUNDS.minZ - 120 &&
+    z <= ARCADE_FLOOR_BOUNDS.maxZ + 120
+  );
+}
+
+function isWithinPlayableBounds(x: number, z: number): boolean {
+  if (Math.abs(x) <= 502 && Math.abs(z) <= 502) {
+    return true;
+  }
+  return (
+    x >= ARCADE_FLOOR_BOUNDS.minX + 4 &&
+    x <= ARCADE_FLOOR_BOUNDS.maxX - 4 &&
+    z >= ARCADE_FLOOR_BOUNDS.minZ + 4 &&
+    z <= ARCADE_FLOOR_BOUNDS.maxZ - 4
+  );
+}
+
+function computeEquilibriumRideHeight(spec: AnyVehicleSpec): number {
   const eqComp = Math.min(0.95, 9.81 / (1.12 * spec.suspensionStiffness));
   return spec.heightM * 0.25 + (1 - eqComp) * spec.suspensionRestM + spec.wheelRadiusM + 0.14;
 }
@@ -134,6 +188,8 @@ export class PhysicsWorld {
   private readonly playerBody: RAPIER.RigidBody;
   private readonly playerCollider: RAPIER.Collider;
   private readonly groundColliderHandle: number;
+  private readonly arcadeGroundColliderHandle: number;
+  private readonly arcadeFloorY: number;
   private readonly vehicles = new Map<string, VehiclePhysicsState>();
   private readonly vehicleRuntimes = new Map<string, VehicleRuntime>();
   private readonly buildingColliderHandles = new Set<number>();
@@ -160,18 +216,22 @@ export class PhysicsWorld {
     charController: RAPIER.KinematicCharacterController,
     playerBody: RAPIER.RigidBody,
     playerCollider: RAPIER.Collider,
-    groundColliderHandle: number
+    groundColliderHandle: number,
+    arcadeGroundColliderHandle: number,
+    arcadeFloorY: number
   ) {
     this.world = world;
     this.charController = charController;
     this.playerBody = playerBody;
     this.playerCollider = playerCollider;
     this.groundColliderHandle = groundColliderHandle;
+    this.arcadeGroundColliderHandle = arcadeGroundColliderHandle;
+    this.arcadeFloorY = arcadeFloorY;
   }
 
   public static async create(
     worldData: H12WorldData,
-    vehicleSpecs: readonly VehicleSpec[]
+    vehicleSpecs: readonly AnyVehicleSpec[]
   ): Promise<PhysicsWorld> {
     await RAPIER.init();
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -206,6 +266,27 @@ export class PhysicsWorld {
       .setRestitution(0.0);
     const groundCollider = world.createCollider(hfDesc, groundBody);
 
+    // 1b. Solid static box floor collider covering the disconnected Fictional Arcade District
+    // (ACTION_ARENA_BOUNDS padded to X: [4840..5060], Z: [4840..5060], top surface at center elevation)
+    const arcadeFloorY = sampleTerrainHeight(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2]);
+    const arcadeCenterX = (ARCADE_FLOOR_BOUNDS.minX + ARCADE_FLOOR_BOUNDS.maxX) * 0.5;
+    const arcadeCenterZ = (ARCADE_FLOOR_BOUNDS.minZ + ARCADE_FLOOR_BOUNDS.maxZ) * 0.5;
+    const arcadeHalfX = (ARCADE_FLOOR_BOUNDS.maxX - ARCADE_FLOOR_BOUNDS.minX) * 0.5;
+    const arcadeHalfZ = (ARCADE_FLOOR_BOUNDS.maxZ - ARCADE_FLOOR_BOUNDS.minZ) * 0.5;
+    const arcadeGroundBody = world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(
+        arcadeCenterX,
+        arcadeFloorY - ARCADE_FLOOR_HALF_THICKNESS_M,
+        arcadeCenterZ
+      )
+    );
+    const arcadeGroundCollider = world.createCollider(
+      RAPIER.ColliderDesc.cuboid(arcadeHalfX, ARCADE_FLOOR_HALF_THICKNESS_M, arcadeHalfZ)
+        .setFriction(1.0)
+        .setRestitution(0.0),
+      arcadeGroundBody
+    );
+
     // 2. Player kinematic capsule at safe campus plaza spawn
     const [sx, , sz] = worldData.spawnPoint;
     const sy = sampleTerrainHeight(sx, sz) + 1.05;
@@ -231,7 +312,9 @@ export class PhysicsWorld {
       charController,
       playerBody,
       playerCollider,
-      groundCollider.handle
+      groundCollider.handle,
+      arcadeGroundCollider.handle,
+      arcadeFloorY
     );
 
     // 3. Building static colliders from OSM footprints
@@ -302,10 +385,83 @@ export class PhysicsWorld {
     }
   }
 
-  private spawnVehicle(spec: VehicleSpec): void {
+  private sampleGroundHeight(x: number, z: number): number {
+    if (isInsideArcadeFloorBounds(x, z)) {
+      return this.arcadeFloorY;
+    }
+    return sampleTerrainHeight(x, z);
+  }
+
+  private sampleGroundNormal(x: number, z: number): [number, number, number] {
+    if (isInsideArcadeFloorBounds(x, z)) {
+      return [0, 1, 0];
+    }
+    return sampleTerrainNormal(x, z);
+  }
+
+  public getArcadeFloorY(): number {
+    return this.arcadeFloorY;
+  }
+
+  /**
+   * Raycasts downward against walkable terrain/floor colliders across both campus [-520..520]
+   * and the disconnected Fictional Arcade District [4840..5060], falling back seamlessly to
+   * analytical terrain/arcade elevation when outside collider coverage.
+   */
+  public raycastGround(x: number, z: number, maxProbeHeight = 40): GroundRaycastResult {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      return { y: 0, normal: new THREE.Vector3(0, 1, 0), hit: false };
+    }
+
+    const fallbackY = this.sampleGroundHeight(x, z);
+    const [fnx, fny, fnz] = this.sampleGroundNormal(x, z);
+    const fallbackNormal = new THREE.Vector3(fnx, fny, fnz).normalize();
+
+    const probeUp = Number.isFinite(maxProbeHeight) && maxProbeHeight > 0 ? maxProbeHeight : 40;
+    const startY = fallbackY + probeUp;
+    const ray = new RAPIER.Ray({ x, y: startY, z }, { x: 0, y: -1, z: 0 });
+    const hit = this.world.castRayAndGetNormal(
+      ray,
+      probeUp * 2 + 20,
+      true,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      undefined,
+      this.playerCollider,
+      this.playerBody,
+      (col) => {
+        if (col.handle === this.playerCollider.handle || col.isSensor()) return false;
+        if (
+          col.handle === this.groundColliderHandle ||
+          col.handle === this.arcadeGroundColliderHandle
+        ) {
+          return true;
+        }
+        if (col.shape.type === RAPIER.ShapeType.HeightField) return true;
+        const tag = this.staticObstacleTags.get(col.handle);
+        return tag === "ramp" || tag === "curb";
+      }
+    );
+
+    if (hit && hit.timeOfImpact > 1e-4 && hit.normal.y >= 0.45) {
+      return {
+        y: startY - hit.timeOfImpact,
+        normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z).normalize(),
+        hit: true,
+      };
+    }
+
+    return {
+      y: fallbackY,
+      normal: fallbackNormal,
+      hit: false,
+    };
+  }
+
+  private spawnVehicle(spec: AnyVehicleSpec): void {
     const isTwoWheeler = isTwoWheelerSpec(spec);
+    const isBicycle = isBicycleSpec(spec);
     const [vx, , vz] = spec.spawnPosition;
-    const vy = sampleTerrainHeight(vx, vz) + computeEquilibriumRideHeight(spec) + 0.04;
+    const vy = this.sampleGroundHeight(vx, vz) + computeEquilibriumRideHeight(spec) + 0.04;
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spec.spawnYawRad);
 
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
@@ -361,6 +517,7 @@ export class PhysicsWorld {
     this.vehicleRuntimes.set(spec.id, {
       state,
       isTwoWheeler,
+      isBicycle,
       reverseEngaged: false,
       readyForImmediateReverse: true,
       brakeHoldSec: 0,
@@ -582,7 +739,7 @@ export class PhysicsWorld {
     const baseY =
       overrideGroundY !== undefined && Number.isFinite(overrideGroundY)
         ? overrideGroundY
-        : sampleTerrainHeight(x, z);
+        : this.sampleGroundHeight(x, z);
     const y = baseY + 1.05;
     this.playerBody.setNextKinematicTranslation({ x, y, z });
     this.playerBody.setTranslation({ x, y, z }, true);
@@ -661,10 +818,15 @@ export class PhysicsWorld {
     let ny = cur.y + corrected.y;
     let nz = cur.z + corrected.z;
 
-    // Keep player inside playable H-12 boundary & snap cleanly to analytical ground height
-    nx = Math.max(-505, Math.min(505, nx));
-    nz = Math.max(-505, Math.min(505, nz));
-    const minGroundY = sampleTerrainHeight(nx, nz) + 0.88;
+    // Keep player inside playable H-12 campus or disconnected arcade bounds & snap cleanly to ground height
+    if (isInDisconnectedArcadeSector(cur.x, cur.z)) {
+      nx = clamp(nx, ARCADE_FLOOR_BOUNDS.minX + 4, ARCADE_FLOOR_BOUNDS.maxX - 4);
+      nz = clamp(nz, ARCADE_FLOOR_BOUNDS.minZ + 4, ARCADE_FLOOR_BOUNDS.maxZ - 4);
+    } else {
+      nx = Math.max(-505, Math.min(505, nx));
+      nz = Math.max(-505, Math.min(505, nz));
+    }
+    const minGroundY = this.sampleGroundHeight(nx, nz) + 0.88;
     if (ny <= minGroundY + 0.04 && this.playerVelY <= 0.1) {
       ny = Math.max(ny, minGroundY);
       this.playerVelY = 0;
@@ -755,6 +917,7 @@ export class PhysicsWorld {
       const spec = v.spec;
       const isDriven = id === activeVehicleId;
       const isTwoWheeler = rt.isTwoWheeler;
+      const isBicycle = rt.isBicycle;
       const wheelCount = isTwoWheeler ? 2 : 4;
 
       const appliedThrottle = isDriven ? throttleInput : 0;
@@ -797,14 +960,14 @@ export class PhysicsWorld {
       const angVel = new THREE.Vector3(angVelRaw.x, angVelRaw.y, angVelRaw.z);
 
       const forwardSpeed = vel.dot(forward);
-      const maxSpeedMs = spec.maxSpeedKmh / 3.6;
+      const maxSpeedMs = spec.maxSpeedMs ?? spec.maxSpeedKmh / 3.6;
 
       // Smooth steering angle with speed-sensitive attenuation
-      const speedRatio = Math.min(1, Math.abs(forwardSpeed) / 28);
+      const speedRatio = Math.min(1, Math.abs(forwardSpeed) / (isBicycle ? 12 : 28));
       const targetSteer = isDriven
-        ? -appliedSteer * spec.maxSteerRad * (1 - speedRatio * 0.45)
+        ? -appliedSteer * spec.maxSteerRad * (1 - speedRatio * (isBicycle ? 0.35 : 0.45))
         : 0;
-      v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * 8.5);
+      v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * (isBicycle ? 10.0 : 8.5));
 
       // 2-wheel centerline model for motorcycles/scooters (`PH-04`), 4-wheel model for cars
       const halfWB = spec.wheelbaseM * 0.5;
@@ -878,16 +1041,18 @@ export class PhysicsWorld {
             hitDist = Math.max(0.01, hit.timeOfImpact - rayLiftM);
             hitNormal = new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z).normalize();
           } else {
-            // Analytical terrain fallback ONLY when outside heightfield bounds or if ray missed below tolerance (`PH-05`)
-            const terrainY = sampleTerrainHeight(worldOrigin.x, worldOrigin.z);
+            // Analytical terrain/arcade fallback ONLY when outside heightfield & arcade floor coverage or below tolerance (`PH-05`)
+            const terrainY = this.sampleGroundHeight(worldOrigin.x, worldOrigin.z);
             const analyticalDist = worldOrigin.y - terrainY;
+            const insideArcadeFloor = isInsideArcadeFloorBounds(worldOrigin.x, worldOrigin.z);
             const outOfHeightfield =
-              Math.abs(worldOrigin.x) > HEIGHTFIELD_HALF_EXTENT - 5 ||
-              Math.abs(worldOrigin.z) > HEIGHTFIELD_HALF_EXTENT - 5;
+              !insideArcadeFloor &&
+              (Math.abs(worldOrigin.x) > HEIGHTFIELD_HALF_EXTENT - 5 ||
+                Math.abs(worldOrigin.z) > HEIGHTFIELD_HALF_EXTENT - 5);
             if (outOfHeightfield || analyticalDist <= rayMaxLen - 0.16) {
               if (analyticalDist <= rayMaxLen) {
                 hitDist = Math.max(0.01, analyticalDist);
-                const [nx, ny, nz] = sampleTerrainNormal(worldOrigin.x, worldOrigin.z);
+                const [nx, ny, nz] = this.sampleGroundNormal(worldOrigin.x, worldOrigin.z);
                 hitNormal = new THREE.Vector3(nx, ny, nz).normalize();
                 rt.terrainFallbackCount += 1;
               }
@@ -908,7 +1073,9 @@ export class PhysicsWorld {
           const vAlongNormal = vPoint.dot(hitNormal);
 
           const springForce = compression * spec.suspensionStiffness * (mass * perWheelSpringFactor);
-          const dampingForce = -vAlongNormal * spec.suspensionDamping * (mass * perWheelDampingFactor);
+          const dampingScale = isBicycle ? 1.35 : 1.0;
+          const dampingForce =
+            -vAlongNormal * spec.suspensionDamping * dampingScale * (mass * perWheelDampingFactor);
           const totalForce = clamp(springForce + dampingForce, 0, maxWheelForce);
           const totalImpulse = totalForce * dt;
 
@@ -984,14 +1151,18 @@ export class PhysicsWorld {
       v.braking = false;
 
       if (groundedWheels > 0) {
-        // Touring motorcycle service brake tuned for clean 6-13m stop from 30 km/h (< 15m, PH-14/A10)
-        const serviceBrakeForce = isTwoWheeler
-          ? Math.min(spec.maxBrakeForce, mass * 3.55)
-          : Math.min(spec.maxBrakeForce, mass * 4.8);
-        const handbrakeMaxForce = isTwoWheeler
-          ? Math.min(spec.maxBrakeForce, mass * 6.5)
-          : spec.maxBrakeForce;
-        const maxReverseSpeedMs = maxSpeedMs * 0.38;
+        // Touring motorcycle & bicycle service brakes tuned for smooth, non-flipping stops (`PH-14/A10`, `M07`)
+        const serviceBrakeForce = isBicycle
+          ? Math.min(spec.maxBrakeForce, mass * 4.2)
+          : isTwoWheeler
+            ? Math.min(spec.maxBrakeForce, mass * 3.55)
+            : Math.min(spec.maxBrakeForce, mass * 4.8);
+        const handbrakeMaxForce = isBicycle
+          ? Math.min(spec.maxBrakeForce, mass * 5.8)
+          : isTwoWheeler
+            ? Math.min(spec.maxBrakeForce, mass * 6.5)
+            : spec.maxBrakeForce;
+        const maxReverseSpeedMs = isBicycle ? Math.min(maxSpeedMs * 0.25, 2.2) : maxSpeedMs * 0.38;
 
         if (isDriven) {
           if (appliedHandbrake) {
@@ -1015,7 +1186,15 @@ export class PhysicsWorld {
                 Math.max(0, -slopeGravityAlongFwd);
               driveForce = Math.min(serviceBrakeForce, maxStopForce);
             } else if (slopeForwardSpeed < maxSpeedMs) {
-              driveForce = appliedThrottle * spec.maxEngineForce * groundedFraction;
+              if (isBicycle) {
+                // Agile low-mass pedaling acceleration with gentle cadence taper near top speed
+                const cadenceFactor =
+                  1 - 0.32 * clamp(Math.max(0, slopeForwardSpeed) / Math.max(maxSpeedMs, 1), 0, 1);
+                const pedalForce = Math.min(spec.maxEngineForce, mass * 5.2) * cadenceFactor;
+                driveForce = appliedThrottle * pedalForce * groundedFraction;
+              } else {
+                driveForce = appliedThrottle * spec.maxEngineForce * groundedFraction;
+              }
             } else {
               driveForce = -(slopeForwardSpeed - maxSpeedMs) * mass * 2.0;
             }
@@ -1053,7 +1232,10 @@ export class PhysicsWorld {
               } else {
                 v.braking = false;
                 if (slopeForwardSpeed > -maxReverseSpeedMs) {
-                  driveForce = appliedThrottle * spec.maxEngineForce * 0.65 * groundedFraction;
+                  const reverseEngineForce = isBicycle
+                    ? Math.min(spec.maxEngineForce * 0.45, mass * 2.8)
+                    : spec.maxEngineForce * 0.65;
+                  driveForce = appliedThrottle * reverseEngineForce * groundedFraction;
                 } else {
                   driveForce = -(slopeForwardSpeed + maxReverseSpeedMs) * mass * 3.0;
                 }
@@ -1122,8 +1304,8 @@ export class PhysicsWorld {
             }
           } else if (Math.abs(slopeForwardSpeed) > 0.25) {
             const dirSign = slopeForwardSpeed >= 0 ? 1 : -1;
-            const speedFactor = Math.min(1, Math.abs(slopeForwardSpeed) / 7.5);
-            const desiredYawRate = v.steerAngle * 2.75 * speedFactor * dirSign;
+            const speedFactor = Math.min(1, Math.abs(slopeForwardSpeed) / (isBicycle ? 4.2 : 7.5));
+            const desiredYawRate = v.steerAngle * (isBicycle ? 2.4 : 2.75) * speedFactor * dirSign;
             const yawGain = Math.max(mass * 0.92, iYaw * 4.5);
             const yawImpulse = clamp(
               (desiredYawRate - angVel.y) * yawGain * dt,
@@ -1280,14 +1462,25 @@ export class PhysicsWorld {
         av = v.body.angvel();
       }
 
-      // Soft world boundary containment (instrumented, `PH-12`)
-      if (Math.abs(t.x) > 495 || Math.abs(t.z) > 495) {
-        const clampedX = Math.max(-492, Math.min(492, t.x));
-        const clampedZ = Math.max(-492, Math.min(492, t.z));
+      // Soft world boundary containment across both campus and disconnected arcade (instrumented, `PH-12`, `M34-T01`)
+      const inArcadeSector = isInDisconnectedArcadeSector(t.x, t.z);
+      const outOfBounds = inArcadeSector
+        ? t.x < ARCADE_FLOOR_BOUNDS.minX + 5 ||
+          t.x > ARCADE_FLOOR_BOUNDS.maxX - 5 ||
+          t.z < ARCADE_FLOOR_BOUNDS.minZ + 5 ||
+          t.z > ARCADE_FLOOR_BOUNDS.maxZ - 5
+        : Math.abs(t.x) > 495 || Math.abs(t.z) > 495;
+      if (outOfBounds) {
+        const clampedX = inArcadeSector
+          ? clamp(t.x, ARCADE_FLOOR_BOUNDS.minX + 8, ARCADE_FLOOR_BOUNDS.maxX - 8)
+          : Math.max(-492, Math.min(492, t.x));
+        const clampedZ = inArcadeSector
+          ? clamp(t.z, ARCADE_FLOOR_BOUNDS.minZ + 8, ARCADE_FLOOR_BOUNDS.maxZ - 8)
+          : Math.max(-492, Math.min(492, t.z));
         v.body.setTranslation(
           {
             x: clampedX,
-            y: sampleTerrainHeight(clampedX, clampedZ) + computeEquilibriumRideHeight(spec),
+            y: this.sampleGroundHeight(clampedX, clampedZ) + computeEquilibriumRideHeight(spec),
             z: clampedZ,
           },
           true
@@ -1300,8 +1493,8 @@ export class PhysicsWorld {
         lv = v.body.linvel();
       }
 
-      // Terrain floor guard (instrumented, `PH-12`: should stay 0 on all normal authored routes)
-      const minVehY = sampleTerrainHeight(t.x, t.z) + spec.heightM * 0.42;
+      // Terrain / arcade floor guard (instrumented, `PH-12`: should stay 0 on all normal authored routes)
+      const minVehY = this.sampleGroundHeight(t.x, t.z) + spec.heightM * 0.42;
       if (t.y < minVehY) {
         v.body.setTranslation({ x: t.x, y: minVehY + 0.04, z: t.z }, true);
         if (lv.y < 0) {
@@ -1518,7 +1711,12 @@ export class PhysicsWorld {
     const identityRot = { x: 0, y: 0, z: 0, w: 1 };
     const obstaclePredicate = (col: RAPIER.Collider): boolean => {
       if (col.handle === this.playerCollider.handle || col.isSensor()) return false;
-      if (col.handle === this.groundColliderHandle) return false;
+      if (
+        col.handle === this.groundColliderHandle ||
+        col.handle === this.arcadeGroundColliderHandle
+      ) {
+        return false;
+      }
       if (col.shape.type === RAPIER.ShapeType.HeightField) return false;
       const tag = this.staticObstacleTags.get(col.handle);
       if (tag === "ramp" || tag === "curb") return false;
@@ -1535,7 +1733,7 @@ export class PhysicsWorld {
 
     for (const candidate of candidates) {
       const { x: cx, z: cz, side } = candidate;
-      if (!Number.isFinite(cx) || !Number.isFinite(cz) || Math.abs(cx) > 502 || Math.abs(cz) > 502) {
+      if (!Number.isFinite(cx) || !Number.isFinite(cz) || !isWithinPlayableBounds(cx, cz)) {
         continue;
       }
 
@@ -1576,8 +1774,8 @@ export class PhysicsWorld {
         groundY = probeStartY - groundHit.timeOfImpact;
         groundNormalY = groundHit.normal.y;
       } else {
-        groundY = sampleTerrainHeight(cx, cz);
-        const [, ny] = sampleTerrainNormal(cx, cz);
+        groundY = this.sampleGroundHeight(cx, cz);
+        const [, ny] = this.sampleGroundNormal(cx, cz);
         groundNormalY = ny;
       }
 
@@ -1688,13 +1886,18 @@ export class PhysicsWorld {
     z: number,
     overrideGroundY?: number
   ): { clear: boolean; groundY: number; reason?: string } {
-    if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > 502 || Math.abs(z) > 502) {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !isWithinPlayableBounds(x, z)) {
       return { clear: false, groundY: 0, reason: "out_of_bounds" };
     }
 
     const isWalkableSurface = (col: RAPIER.Collider): boolean => {
       if (col.handle === this.playerCollider.handle || col.isSensor()) return false;
-      if (col.handle === this.groundColliderHandle) return true;
+      if (
+        col.handle === this.groundColliderHandle ||
+        col.handle === this.arcadeGroundColliderHandle
+      ) {
+        return true;
+      }
       if (col.shape.type === RAPIER.ShapeType.HeightField) return true;
       const tag = this.staticObstacleTags.get(col.handle);
       return tag === "ramp" || tag === "curb";
@@ -1706,7 +1909,7 @@ export class PhysicsWorld {
       return true;
     };
 
-    const terrainY = sampleTerrainHeight(x, z);
+    const terrainY = this.sampleGroundHeight(x, z);
     const hasOverrideY = overrideGroundY !== undefined && Number.isFinite(overrideGroundY);
     const probeStartY = hasOverrideY ? overrideGroundY + 1.5 : terrainY + 20.0;
     const probeSpan = hasOverrideY ? 3.5 : 24.0;
@@ -1729,7 +1932,7 @@ export class PhysicsWorld {
       groundNormalY = walkableHit.normal.y;
     } else {
       groundY = hasOverrideY ? overrideGroundY : terrainY;
-      const [, ny] = sampleTerrainNormal(x, z);
+      const [, ny] = this.sampleGroundNormal(x, z);
       groundNormalY = ny;
     }
 
@@ -1847,7 +2050,7 @@ export class PhysicsWorld {
       adjusted: false,
       position: new THREE.Vector3(
         Number.isFinite(x) ? x : 0,
-        Number.isFinite(x) && Number.isFinite(z) ? sampleTerrainHeight(x, z) : 0,
+        Number.isFinite(x) && Number.isFinite(z) ? this.sampleGroundHeight(x, z) : 0,
         Number.isFinite(z) ? z : 0
       ),
       reason: direct.reason ?? "no_clear_on_foot_position",
@@ -1856,7 +2059,7 @@ export class PhysicsWorld {
 
   /** Check whether a candidate exit position beside a vehicle is clear of buildings/walls. */
   public isPositionClearForExit(x: number, z: number): boolean {
-    const y = sampleTerrainHeight(x, z) + 1.1;
+    const y = this.sampleGroundHeight(x, z) + 1.1;
     const ray = new RAPIER.Ray({ x, y: y + 8, z }, { x: 0, y: -1, z: 0 });
     const hit = this.world.castRay(
       ray,
