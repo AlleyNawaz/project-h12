@@ -7,6 +7,7 @@ import {
   type AtmosphereState,
   type EconomyStateSnapshot,
   type NotificationCategory,
+  type OccupancySnapshot,
   type PlayerVitalsSnapshot,
   type ZoneKind,
 } from "@h12/gameplay";
@@ -28,6 +29,20 @@ export interface HudTelemetryData {
   jsHeapMb: number | null;
 }
 
+export interface HudDiagnosticsSummary {
+  occupancyPhase: string;
+  occupancyRevision: number;
+  simTick: number;
+  inputRevision: number;
+  riderReady: boolean;
+  riderMounted: boolean;
+  riderVisibleMeshes: number;
+  saddleErrorM: number | null;
+  wristErrorM: number | null;
+  footErrorM: number | null;
+  freezeClassification: string;
+  floorGuardCount: number;
+}
 export interface HudNotificationItem {
   id: number;
   title: string;
@@ -73,6 +88,8 @@ export interface GameHudViewProps {
   onFastTravel: (x: number, z: number, name: string) => void;
   lastPhotoDataUrl: string | null;
   vitals?: PlayerVitalsSnapshot;
+  occupancy?: OccupancySnapshot;
+  diagnostics?: HudDiagnosticsSummary;
   zoneKind?: ZoneKind;
   arena?: ArenaSnapshot;
   onStartSparring?: () => void;
@@ -123,6 +140,8 @@ export function GameHud({
   onFastTravel,
   lastPhotoDataUrl,
   vitals,
+  occupancy,
+  diagnostics,
   zoneKind,
   arena,
   onStartSparring,
@@ -151,8 +170,13 @@ export function GameHud({
   const staminaPct = clampPercent(resolvedVitals.stamina, resolvedVitals.maxStamina);
   const isLowHealth = healthPct < 35;
 
-  // BUG-01 defensive guard: never render expired or stale vehicle boarding toasts while on foot
-  const isExplicitlyOnFoot = vitals?.occupancy === "on_foot";
+  // BUG-01 / ST-04 / UX-01 guard: derive driving status strictly from authoritative occupancy revision
+  const isAuthoritativelySeated = occupancy
+    ? occupancy.phase === "Seated" || occupancy.phase === "Entering"
+    : vitals
+      ? vitals.occupancy === "driving"
+      : inVehicleName !== null;
+  const isExplicitlyOnFoot = !isAuthoritativelySeated;
   const visibleNotifications = notifications.filter((n) => {
     if (typeof n.remainingSec === "number" && n.remainingSec <= 0) {
       return false;
@@ -276,6 +300,20 @@ export function GameHud({
                 XYZ [{playerPosition[0]}, {playerPosition[1]}, {playerPosition[2]}]
                 {performance.jsHeapMb !== null ? ` | Heap ${performance.jsHeapMb} MB` : ""}
               </p>
+              {diagnostics && (
+                <>
+                  <p className="text-[#a9c49d]">
+                    Occ {diagnostics.occupancyPhase} r{diagnostics.occupancyRevision} | Tick {diagnostics.simTick} | Inp r{diagnostics.inputRevision} | Freeze {diagnostics.freezeClassification}
+                  </p>
+                  <p className="text-[#c8c2b6]">
+                    Rider {diagnostics.riderMounted ? "Mounted" : "OnFoot"} ({diagnostics.riderVisibleMeshes}m)
+                    {diagnostics.saddleErrorM !== null ? ` | Sad ${diagnostics.saddleErrorM.toFixed(3)}m` : ""}
+                    {diagnostics.wristErrorM !== null ? ` | Wr ${diagnostics.wristErrorM.toFixed(3)}m` : ""}
+                    {diagnostics.footErrorM !== null ? ` | Ft ${diagnostics.footErrorM.toFixed(3)}m` : ""}
+                    {` | Guard ${diagnostics.floorGuardCount}`}
+                  </p>
+                </>
+              )}
             </div>
           )}
         </div>

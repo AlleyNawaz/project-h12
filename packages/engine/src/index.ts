@@ -5,4 +5,6 @@ export * from "./camera/CameraController";
 export * from "./perf/PerformanceMonitor";
 export * from "./assets/AssetLoader";
 export * from "./entities/RiggedCharacter";
+export * from "./entities/rider/RiderSeatContract";
+export * from "./physics/VehicleTelemetry";
 export * from "./arena/ActionArenaSystem";

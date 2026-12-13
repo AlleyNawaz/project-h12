@@ -39,12 +39,30 @@ export class CameraController {
     return next;
   }
 
+  public cycleCameraMode(isDriving: boolean): CameraMode {
+    if (isDriving) {
+      const next: CameraMode = this.mode === "first_person" ? "vehicle_chase" : "first_person";
+      this.setMode(next);
+      return next;
+    }
+    return this.cycleOnFootMode();
+  }
+
   public getYaw(): number {
     return this.yaw;
   }
 
+  public getPitch(): number {
+    return this.pitch;
+  }
+
   public setYaw(yaw: number): void {
     this.yaw = yaw;
+  }
+
+  public setOrbitAngles(yaw: number, pitch: number): void {
+    this.yaw = yaw;
+    this.pitch = Math.max(-0.55, Math.min(1.15, pitch));
   }
 
   public applyLookDelta(dx: number, dy: number): void {
@@ -73,7 +91,9 @@ export class CameraController {
       this.mode === "photo_orbit"
         ? "photo_orbit"
         : isDriving
-          ? "vehicle_chase"
+          ? this.mode === "first_person"
+            ? "first_person"
+            : "vehicle_chase"
           : this.mode;
 
     // Gentle chase alignment when driving fast
@@ -86,7 +106,14 @@ export class CameraController {
     }
 
     const pivot = targetPos.clone();
-    pivot.y += effectiveMode === "first_person" ? 1.62 : effectiveMode === "vehicle_chase" ? 1.7 : 1.55;
+    pivot.y +=
+      effectiveMode === "first_person"
+        ? isDriving
+          ? 1.25
+          : 1.62
+        : effectiveMode === "vehicle_chase"
+          ? 1.55
+          : 1.55;
 
     const desiredPos = new THREE.Vector3();
     const desiredLook = pivot.clone();
