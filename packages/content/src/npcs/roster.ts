@@ -86,6 +86,7 @@ export const StoryNpcSchema = z.object({
   personalityNotes: z.string().min(1).default("Grounded adult resident of Sector H-12."),
   modelKey: NpcModelKeySchema.default("man_casual"),
   languageReviewStatus: LanguageReviewStatusSchema.default("english_only"),
+  directionsHint: z.string().min(1).optional(),
   dialogueNodes: z.array(DialogueNodeSchema).optional(),
   relationshipGreetings: RelationshipGreetingsSchema.optional(),
 });
@@ -101,7 +102,7 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     hometown: "Rawalpindi",
     district: "h12_campus_core",
     position: [218.0, 0.0, 314.0],
-    yawRad: -0.6,
+    yawRad: 1.98,
     shirtColor: "#425846",
     pantsColor: "#2d3238",
     modelKey: "man_casual",
@@ -109,6 +110,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     personalityNotes:
       "Practical builder who is quick with self-deprecating humor once relaxed, but clearly uncomfortable asking anyone for a favor.",
     languageReviewStatus: "draft_pending_reviewer",
+    directionsHint:
+      "Take the road west past Knowledge Commons to reach Sana's workshop at the Mehr Bazaar Connector, or walk just southwest across the tiles to Naveed's Chai & Courtyard Canteen.",
     greeting: "Hey. If you have a minute, I promise this is not another half-baked circuit board.",
     dialogueLines: [
       "The tilt bracket on our society showcase frame snapped right before setup. Classic timing.",
@@ -194,7 +197,7 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     hometown: "Faisalabad",
     district: "h12_campus_core",
     position: [221.5, 0.0, 297.0],
-    yawRad: 2.3,
+    yawRad: 0.25,
     shirtColor: "#52604c",
     pantsColor: "#363834",
     modelKey: "man_casual2",
@@ -203,6 +206,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     personalityNotes:
       "Careful with fuel and upkeep budgets, generous with spanners and practical advice, prefers quiet one-on-one coaching over crowds.",
     languageReviewStatus: "draft_pending_reviewer",
+    directionsHint:
+      "Follow Scholar Avenue straight north past Civic Hall to reach the Athletics Sports Lawn, or ride southwest out to the off-campus South Ring Quarry Arena once you finish your warm-up loop.",
     greeting: "Check tire pressure before you turn the key. Saves fuel and saves your rims.",
     dialogueLines: [
       "Good bike, quiet engine. Most new riders rush the first straight and grab the front brake too hard.",
@@ -260,8 +265,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     age: 23,
     hometown: "Multan",
     district: "h12_campus_core",
-    position: [192.0, 0.0, 304.0],
-    yawRad: 0.9,
+    position: [211.5, 0.0, 304.5],
+    yawRad: 1.1,
     shirtColor: "#8f5542",
     pantsColor: "#2e2b29",
     modelKey: "woman_casual",
@@ -270,6 +275,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     personalityNotes:
       "Observant about proportion and daylight, blunt when framing or craft is careless, deeply appreciative of patient work.",
     languageReviewStatus: "draft_pending_reviewer",
+    directionsHint:
+      "Knowledge Commons Plaza opens right in front of the colonnade here. Walk north along Scholar Avenue to frame Civic Hall, or head west toward Concordia West Pavilion for quieter shaded facades.",
     greeting: "Stand two steps left. The shadow line on the travertine makes more sense from there.",
     dialogueLines: [
       "Half the photos posted from this campus are tilted phone snaps taken without checking the cornice line.",
@@ -352,7 +359,7 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     age: 21,
     hometown: "Abbottabad",
     district: "h12_campus_core",
-    position: [234.0, 0.0, -4.0],
+    position: [216.0, 0.0, -4.0],
     yawRad: -1.35,
     shirtColor: "#35536b",
     pantsColor: "#22262b",
@@ -362,6 +369,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     personalityNotes:
       "Fast dry wit, plays campus futsal religiously, habitually finishes other people's sentences half a beat early.",
     languageReviewStatus: "draft_pending_reviewer",
+    directionsHint:
+      "Head straight south down Scholar Avenue past Civic Hall to get back to Knowledge Commons Plaza and Naveed's Chai & Courtyard Canteen.",
     greeting: "Five minutes to kickoff and half my squad is either debugging or buying samosas.",
     dialogueLines: [
       "Before you say you just walked past, yes, I do need a hand rounding up the five-a-side roster.",
@@ -419,8 +428,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     age: 25,
     hometown: "Islamabad",
     district: "mehr_bazaar",
-    position: [-14.0, 0.0, 266.0],
-    yawRad: 0.4,
+    position: [-18.0, 0.0, 254.0],
+    yawRad: 1.1,
     shirtColor: "#3e4b59",
     pantsColor: "#25292e",
     modelKey: "woman_suit",
@@ -429,6 +438,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     personalityNotes:
       "Confident and direct with customers, holds tight fabrication tolerances, consistently overworks and forgets lunch.",
     languageReviewStatus: "draft_pending_reviewer",
+    directionsHint:
+      "Take the connector road east to get back to Knowledge Commons Plaza, or continue west from Mehr Bazaar Connector to reach Concordia West Pavilion.",
     greeting: "If it is about a custom steel cut, give me the drawing number first.",
     dialogueLines: [
       "Tariq's bracket is already deburred, wrapped, and tagged on the bench. Four millimeters thicker than the brittle original.",
@@ -486,6 +497,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     personalityNotes:
       "Delivers big theatrical loudspeaker announcements for closed-course runs, strict about barriers and safety gear, awkwardly brief in casual small talk.",
     languageReviewStatus: "draft_pending_reviewer",
+    directionsHint:
+      "Exit the South Ring Quarry Arena gate and follow the perimeter road northeast to return to Concordia West Pavilion, the Mehr Bazaar Connector, and Knowledge Commons Plaza.",
     greeting: "Welcome to the South Ring Quarry Proving Grounds! Helmet strapped, tires checked, cones respected.",
     dialogueLines: [
       "Everything out here stays strictly inside the South Ring quarry walls. Campus stays quiet; this is where we run closed-course timed lines and padded sparring.",
@@ -572,6 +585,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     personalityNotes:
       "Generous listener with crisp stage poise, quietly irritated whenever clubs expect her to mediate everyone else's dropped deadlines.",
     languageReviewStatus: "draft_pending_reviewer",
+    directionsHint:
+      "Follow the eastbound walkway past the Mehr Bazaar Connector to reach Civic Hall and Knowledge Commons Plaza, or head southwest from Concordia West Pavilion toward the South Ring Quarry Arena.",
     greeting: "Before you ask, no, I am not mediating the sound team's argument again. Tell me what you actually need.",
     dialogueLines: [
       "Concordia Pavilion is finally set, and the evening showcase actually looks like something worth attending.",
@@ -650,7 +665,7 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     hometown: "Rawalpindi",
     district: "h12_campus_core",
     position: [205.5, 0.0, 324.5],
-    yawRad: -2.1,
+    yawRad: 2.18,
     shirtColor: "#6e563f",
     pantsColor: "#282725",
     modelKey: "man_worker",
@@ -659,6 +674,8 @@ export const STORY_NPCS: readonly StoryNpc[] = StoryNpcSchema.array().parse([
     personalityNotes:
       "Remembers regular orders without writing them down, offers gentle teasing that never embarrasses anyone, quietly looking forward to a calm evening.",
     languageReviewStatus: "draft_pending_reviewer",
+    directionsHint:
+      "Step northeast onto Knowledge Commons Plaza for Bilal's bike bay and Tariq's table, walk north toward Civic Hall and the Athletics Sports Lawn, or head west to the Mehr Bazaar Connector.",
     greeting: "Half sugar, strong patti, right? Sit down for two minutes before your next lecture.",
     dialogueLines: [
       "Every semester starts loud and settles into the same rhythm by four o'clock: one kettle on low flame, three tables arguing over group projects.",
