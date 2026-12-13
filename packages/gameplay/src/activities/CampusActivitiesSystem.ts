@@ -55,6 +55,7 @@ export const CampusActivityDefinitionSchema = z.object({
   category: CampusActivityCategorySchema,
   locationName: z.string().min(1),
   location: z.tuple([z.number().finite(), z.number().finite()]),
+  entranceLocation: z.tuple([z.number().finite(), z.number().finite()]).optional(),
   interactionRadiusM: z.number().finite().positive(),
   durationSec: z.number().finite().positive(),
   rewardCredits: z.number().int().positive(),
@@ -76,6 +77,7 @@ const RAW_CAMPUS_ACTIVITIES: CampusActivityDefinition[] = [
     category: "class_attendance",
     locationName: "SEECS",
     location: [-24.9, 286.2],
+    entranceLocation: [-24.9, 313.5],
     interactionRadiusM: 12,
     durationSec: 12,
     rewardCredits: 100,
@@ -137,6 +139,7 @@ const RAW_CAMPUS_ACTIVITIES: CampusActivityDefinition[] = [
     category: "library_study",
     locationName: "NUST Central Library",
     location: [178.7, 311.2],
+    entranceLocation: [212.4, 311.2],
     interactionRadiusM: 12,
     durationSec: 10,
     rewardCredits: 90,
@@ -175,6 +178,7 @@ const RAW_CAMPUS_ACTIVITIES: CampusActivityDefinition[] = [
     category: "sports",
     locationName: "Sports Complex",
     location: [251.4, -8.9],
+    entranceLocation: [216.5, -8.9],
     interactionRadiusM: 12,
     durationSec: 45,
     timeLimitSec: 45,
@@ -188,19 +192,19 @@ const RAW_CAMPUS_ACTIVITIES: CampusActivityDefinition[] = [
       {
         id: "sports_cp_north_turn",
         label: "North Track Turn",
-        position: [251.4, -34.0],
+        position: [251.4, -39.0],
         radiusM: 6.5,
       },
       {
         id: "sports_cp_east_courts",
         label: "East Court Baseline",
-        position: [278.0, -8.9],
+        position: [287.5, -8.9],
         radiusM: 6.5,
       },
       {
         id: "sports_cp_finish_gate",
         label: "Athletics Finish Line",
-        position: [251.4, 14.0],
+        position: [251.4, 21.5],
         radiusM: 6.5,
       },
     ],
@@ -211,6 +215,7 @@ const RAW_CAMPUS_ACTIVITIES: CampusActivityDefinition[] = [
     category: "student_club",
     locationName: "Concordia 1",
     location: [-21.8, -189.0],
+    entranceLocation: [8.5, -189.0],
     interactionRadiusM: 12,
     durationSec: 8,
     rewardCredits: 85,
@@ -522,7 +527,11 @@ export class CampusActivitiesManager {
 
     let nearest: NearestCampusActivity | null = null;
     for (const activity of CAMPUS_ACTIVITY_CATALOG) {
-      const dist = Math.hypot(x - activity.location[0], z - activity.location[1]);
+      const distCenter = Math.hypot(x - activity.location[0], z - activity.location[1]);
+      const distEntrance = activity.entranceLocation
+        ? Math.hypot(x - activity.entranceLocation[0], z - activity.entranceLocation[1])
+        : distCenter;
+      const dist = Math.min(distCenter, distEntrance);
       if (dist <= maxRangeM && (!nearest || dist < nearest.distanceM)) {
         nearest = {
           activity,

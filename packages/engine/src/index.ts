@@ -6,6 +6,7 @@ export * from "./perf/PerformanceMonitor";
 export * from "./assets/AssetLoader";
 export * from "./entities/RiggedCharacter";
 export * from "./entities/NpcAndTrafficSystem";
+export * from "./entities/ShuttleVisualSystem";
 export * from "./entities/population/PopulationDirector";
 export * from "./entities/rider/RiderSeatContract";
 export * from "./entities/VehicleFactory";
