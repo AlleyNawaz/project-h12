@@ -35,12 +35,20 @@ export type SafeExitResult =
   | { ok: true; position: THREE.Vector3; side: string }
   | { ok: false; reason: string };
 
+export interface SafeOnFootPositionResult {
+  ok: boolean;
+  adjusted: boolean;
+  position: THREE.Vector3;
+  reason?: string;
+}
+
 export interface VehicleTelemetrySnapshot {
   ring: readonly VehicleTelemetrySample[];
   freeze: FreezeDetectionStatus;
   floorGuardCount: number;
   boundaryCorrectionCount: number;
   terrainFallbackCount: number;
+  contactImpulseClampCount: number;
 }
 
 export interface PlayerPhysicsOutput {
@@ -84,6 +92,9 @@ interface VehicleRuntime {
   terrainFallbackCount: number;
   floorGuardCount: number;
   boundaryCorrectionCount: number;
+  contactImpulseClampCount: number;
+  lastSafePosition: THREE.Vector3;
+  lastSafeQuaternion: THREE.Quaternion;
   telemetryRing: VehicleTelemetryRing;
   freezeDetector: SuspectedFreezeDetector;
   lastFreezeStatus: FreezeDetectionStatus;
@@ -95,6 +106,13 @@ const REVERSE_HOLD_DELAY_SEC = 0.18;
 const EXIT_MAX_SLOPE_COS = Math.cos((42 * Math.PI) / 180);
 const PLAYER_CAPSULE_HALF_HEIGHT = 0.52;
 const PLAYER_CAPSULE_RADIUS = 0.36;
+const MAX_ALLOWED_DOWN_SPEED_MS = -22.0;
+const MAX_ALLOWED_UP_SPEED_TWO_WHEELER_MS = 11.5;
+const MAX_ALLOWED_UP_SPEED_FOUR_WHEELER_MS = 10.5;
+const MAX_CONTACT_UP_BOUNCE_SPEED_MS = 3.5;
+const MAX_ANGULAR_SPEED_TWO_WHEELER_RAD_S = 6.5;
+const MAX_ANGULAR_SPEED_FOUR_WHEELER_RAD_S = 5.5;
+const MAX_CONTACT_ANGULAR_SPEED_RAD_S = 4.5;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -227,6 +245,18 @@ export class PhysicsWorld {
     // Index all initial colliders into Rapier's broad-phase immediately for pre-step queries
     instance.syncQueryPipeline();
 
+    // Ensure initial on-foot spawn never overlaps a building collider or parked vehicle (`PLAY-01`)
+    const safeSpawn = instance.validateSafeOnFootPosition(sx, sz);
+    if (safeSpawn.ok && safeSpawn.adjusted) {
+      instance.teleportPlayer(
+        safeSpawn.position.x,
+        safeSpawn.position.z,
+        undefined,
+        safeSpawn.position.y
+      );
+      instance.syncQueryPipeline();
+    }
+
     return instance;
   }
 
@@ -346,6 +376,9 @@ export class PhysicsWorld {
       terrainFallbackCount: 0,
       floorGuardCount: 0,
       boundaryCorrectionCount: 0,
+      contactImpulseClampCount: 0,
+      lastSafePosition: new THREE.Vector3(vx, vy, vz),
+      lastSafeQuaternion: q.clone(),
       telemetryRing: new VehicleTelemetryRing(DEFAULT_TELEMETRY_RING_CAPACITY),
       freezeDetector,
       lastFreezeStatus: freezeDetector.getStatus(),
@@ -505,6 +538,8 @@ export class PhysicsWorld {
     const r = v.body.rotation();
     v.position.set(t.x, t.y, t.z);
     v.quaternion.set(r.x, r.y, r.z, r.w);
+    rt.lastSafePosition.set(t.x, t.y, t.z);
+    rt.lastSafeQuaternion.set(r.x, r.y, r.z, r.w);
   }
 
   public getVehicleTelemetry(vehicleId: string): VehicleTelemetrySnapshot {
@@ -522,6 +557,7 @@ export class PhysicsWorld {
         floorGuardCount: 0,
         boundaryCorrectionCount: 0,
         terrainFallbackCount: 0,
+        contactImpulseClampCount: 0,
       };
     }
 
@@ -531,6 +567,7 @@ export class PhysicsWorld {
       floorGuardCount: rt.floorGuardCount,
       boundaryCorrectionCount: rt.boundaryCorrectionCount,
       terrainFallbackCount: rt.terrainFallbackCount,
+      contactImpulseClampCount: rt.contactImpulseClampCount,
     };
   }
 
@@ -1064,23 +1101,38 @@ export class PhysicsWorld {
         const ix = (driveDir.x * driveForce + lateralDir.x * lateralForce) * dt;
         const iy = (driveDir.y * driveForce + lateralDir.y * lateralForce) * dt;
         const iz = (driveDir.z * driveForce + lateralDir.z * lateralForce) * dt;
-        v.body.applyImpulse({ x: ix, y: iy, z: iz }, true);
+        if (Number.isFinite(ix) && Number.isFinite(iy) && Number.isFinite(iz)) {
+          v.body.applyImpulse({ x: ix, y: iy, z: iz }, true);
+        }
 
         // Steering yaw torque (including low-speed pivot torque for obstacle escape)
         if (isDriven) {
+          const maxYawImpulse = iYaw * 8.0;
           if (lowSpeedPivot) {
             const pivotSign = Math.sign(appliedThrottle);
             const desiredYawRate = v.steerAngle * 1.1 * pivotSign;
             const yawGain = Math.max(mass * 1.2, iYaw * 14.0);
-            const yawImpulse = (desiredYawRate - angVel.y) * yawGain * dt;
-            v.body.applyTorqueImpulse({ x: 0, y: yawImpulse, z: 0 }, true);
+            const yawImpulse = clamp(
+              (desiredYawRate - angVel.y) * yawGain * dt,
+              -maxYawImpulse,
+              maxYawImpulse
+            );
+            if (Number.isFinite(yawImpulse)) {
+              v.body.applyTorqueImpulse({ x: 0, y: yawImpulse, z: 0 }, true);
+            }
           } else if (Math.abs(slopeForwardSpeed) > 0.25) {
             const dirSign = slopeForwardSpeed >= 0 ? 1 : -1;
             const speedFactor = Math.min(1, Math.abs(slopeForwardSpeed) / 7.5);
             const desiredYawRate = v.steerAngle * 2.75 * speedFactor * dirSign;
             const yawGain = Math.max(mass * 0.92, iYaw * 4.5);
-            const yawImpulse = (desiredYawRate - angVel.y) * yawGain * dt;
-            v.body.applyTorqueImpulse({ x: 0, y: yawImpulse, z: 0 }, true);
+            const yawImpulse = clamp(
+              (desiredYawRate - angVel.y) * yawGain * dt,
+              -maxYawImpulse,
+              maxYawImpulse
+            );
+            if (Number.isFinite(yawImpulse)) {
+              v.body.applyTorqueImpulse({ x: 0, y: yawImpulse, z: 0 }, true);
+            }
           }
         }
       }
@@ -1107,10 +1159,22 @@ export class PhysicsWorld {
       const kpPitch = iPitch * wnPitch * wnPitch;
       const kdPitch = iPitch * 2.0 * zetaPitch * wnPitch;
 
-      const tauRoll = (rollErr * kpRoll - angVelRoll * kdRoll) * dt;
-      const tauPitch = (pitchErr * kpPitch - angVelPitch * kdPitch) * dt;
+      const tauRoll = clamp(
+        (rollErr * kpRoll - angVelRoll * kdRoll) * dt,
+        -iRoll * 14.0,
+        iRoll * 14.0
+      );
+      const tauPitch = clamp(
+        (pitchErr * kpPitch - angVelPitch * kdPitch) * dt,
+        -iPitch * 14.0,
+        iPitch * 14.0
+      );
 
-      if (Math.abs(tauRoll) > 1e-5 || Math.abs(tauPitch) > 1e-5) {
+      if (
+        Number.isFinite(tauRoll) &&
+        Number.isFinite(tauPitch) &&
+        (Math.abs(tauRoll) > 1e-5 || Math.abs(tauPitch) > 1e-5)
+      ) {
         v.body.applyTorqueImpulse(
           {
             x: forward.x * tauRoll + right.x * tauPitch,
@@ -1164,6 +1228,57 @@ export class PhysicsWorld {
       const spec = v.spec;
 
       let t = v.body.translation();
+      let r = v.body.rotation();
+      let lv = v.body.linvel();
+      let av = v.body.angvel();
+
+      // Non-finite / NaN recovery guard (`PLAY-05`): recover cleanly to last known safe transform
+      const quatNormSq = r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w;
+      const hasInvalidState =
+        !Number.isFinite(t.x) ||
+        !Number.isFinite(t.y) ||
+        !Number.isFinite(t.z) ||
+        !Number.isFinite(r.x) ||
+        !Number.isFinite(r.y) ||
+        !Number.isFinite(r.z) ||
+        !Number.isFinite(r.w) ||
+        !Number.isFinite(quatNormSq) ||
+        quatNormSq < 1e-6 ||
+        !Number.isFinite(lv.x) ||
+        !Number.isFinite(lv.y) ||
+        !Number.isFinite(lv.z) ||
+        !Number.isFinite(av.x) ||
+        !Number.isFinite(av.y) ||
+        !Number.isFinite(av.z);
+
+      if (hasInvalidState) {
+        v.body.setTranslation(
+          {
+            x: rt.lastSafePosition.x,
+            y: rt.lastSafePosition.y,
+            z: rt.lastSafePosition.z,
+          },
+          true
+        );
+        v.body.setRotation(
+          {
+            x: rt.lastSafeQuaternion.x,
+            y: rt.lastSafeQuaternion.y,
+            z: rt.lastSafeQuaternion.z,
+            w: rt.lastSafeQuaternion.w,
+          },
+          true
+        );
+        v.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        v.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        if (isNewTick) {
+          rt.contactImpulseClampCount += 1;
+        }
+        t = v.body.translation();
+        r = v.body.rotation();
+        lv = v.body.linvel();
+        av = v.body.angvel();
+      }
 
       // Soft world boundary containment (instrumented, `PH-12`)
       if (Math.abs(t.x) > 495 || Math.abs(t.z) > 495) {
@@ -1182,15 +1297,16 @@ export class PhysicsWorld {
           rt.boundaryCorrectionCount += 1;
         }
         t = v.body.translation();
+        lv = v.body.linvel();
       }
 
       // Terrain floor guard (instrumented, `PH-12`: should stay 0 on all normal authored routes)
       const minVehY = sampleTerrainHeight(t.x, t.z) + spec.heightM * 0.42;
       if (t.y < minVehY) {
-        const lv = v.body.linvel();
         v.body.setTranslation({ x: t.x, y: minVehY + 0.04, z: t.z }, true);
         if (lv.y < 0) {
           v.body.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
+          lv = v.body.linvel();
         }
         if (isNewTick) {
           rt.floorGuardCount += 1;
@@ -1198,9 +1314,73 @@ export class PhysicsWorld {
         t = v.body.translation();
       }
 
-      const r = v.body.rotation();
-      const lv = v.body.linvel();
-      const av = v.body.angvel();
+      const contacts = isNewTick
+        ? this.queryChassisContacts(v)
+        : { count: rt.lastChassisContactCount, normalY: rt.lastChassisContactNormalY };
+
+      // Bounded contact & velocity spike clamping (`PLAY-05`):
+      // Prevents extreme instantaneous contact impulses (curb corner, pole, traffic/vehicle hit)
+      // from launching motorcycles skyward, slamming them through terrain, or spinning into NaN.
+      const maxHorizSpeedMs = Math.max((spec.maxSpeedKmh / 3.6) * 1.45, 36.0);
+      const isObstacleContact = isNewTick && contacts.count > 0 && contacts.normalY < 0.7;
+      const maxUpSpeedMs = isObstacleContact
+        ? MAX_CONTACT_UP_BOUNCE_SPEED_MS
+        : rt.isTwoWheeler
+          ? MAX_ALLOWED_UP_SPEED_TWO_WHEELER_MS
+          : MAX_ALLOWED_UP_SPEED_FOUR_WHEELER_MS;
+      const maxAngSpeedRadS = isObstacleContact
+        ? MAX_CONTACT_ANGULAR_SPEED_RAD_S
+        : rt.isTwoWheeler
+          ? MAX_ANGULAR_SPEED_TWO_WHEELER_RAD_S
+          : MAX_ANGULAR_SPEED_FOUR_WHEELER_RAD_S;
+
+      let clampedVx = lv.x;
+      let clampedVy = lv.y;
+      let clampedVz = lv.z;
+      let linClamped = false;
+
+      const horizSpeed = Math.hypot(clampedVx, clampedVz);
+      if (horizSpeed > maxHorizSpeedMs) {
+        const scale = maxHorizSpeedMs / horizSpeed;
+        clampedVx *= scale;
+        clampedVz *= scale;
+        linClamped = true;
+      }
+      if (clampedVy > maxUpSpeedMs) {
+        clampedVy = maxUpSpeedMs;
+        linClamped = true;
+      } else if (clampedVy < MAX_ALLOWED_DOWN_SPEED_MS) {
+        clampedVy = MAX_ALLOWED_DOWN_SPEED_MS;
+        linClamped = true;
+      }
+      if (linClamped) {
+        v.body.setLinvel({ x: clampedVx, y: clampedVy, z: clampedVz }, true);
+        lv = v.body.linvel();
+      }
+
+      let clampedAx = av.x;
+      let clampedAy = av.y;
+      let clampedAz = av.z;
+      let angClamped = false;
+      const angMag = Math.hypot(clampedAx, clampedAy, clampedAz);
+      if (angMag > maxAngSpeedRadS) {
+        const scale = maxAngSpeedRadS / angMag;
+        clampedAx *= scale;
+        clampedAy *= scale;
+        clampedAz *= scale;
+        angClamped = true;
+      }
+      if (angClamped) {
+        v.body.setAngvel({ x: clampedAx, y: clampedAy, z: clampedAz }, true);
+        av = v.body.angvel();
+      }
+      if ((linClamped || angClamped) && isNewTick) {
+        rt.contactImpulseClampCount += 1;
+      }
+
+      r = v.body.rotation();
+      rt.lastSafePosition.set(t.x, t.y, t.z);
+      rt.lastSafeQuaternion.set(r.x, r.y, r.z, r.w);
 
       v.position.set(t.x, t.y, t.z);
       v.quaternion.set(r.x, r.y, r.z, r.w);
@@ -1215,7 +1395,6 @@ export class PhysicsWorld {
         v.wheelSpinRad =
           (v.wheelSpinRad + ((forwardSpeed * spinScale) / spec.wheelRadiusM) * dt) % (Math.PI * 2);
 
-        const contacts = this.queryChassisContacts(v);
         rt.lastChassisContactCount = contacts.count;
         rt.lastChassisContactNormalY = contacts.normalY;
 
@@ -1498,6 +1677,181 @@ export class PhysicsWorld {
     }
 
     return { ok: false, reason: "all_exit_candidates_obstructed" };
+  }
+
+  /**
+   * Evaluates whether a world (x, z) on-foot position has walkable ground, acceptable slope,
+   * and zero player-capsule or overhead overlap with buildings, walls, poles, or parked vehicles.
+   */
+  private evaluateOnFootClearance(
+    x: number,
+    z: number,
+    overrideGroundY?: number
+  ): { clear: boolean; groundY: number; reason?: string } {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > 502 || Math.abs(z) > 502) {
+      return { clear: false, groundY: 0, reason: "out_of_bounds" };
+    }
+
+    const isWalkableSurface = (col: RAPIER.Collider): boolean => {
+      if (col.handle === this.playerCollider.handle || col.isSensor()) return false;
+      if (col.handle === this.groundColliderHandle) return true;
+      if (col.shape.type === RAPIER.ShapeType.HeightField) return true;
+      const tag = this.staticObstacleTags.get(col.handle);
+      return tag === "ramp" || tag === "curb";
+    };
+
+    const isSolidObstacle = (col: RAPIER.Collider): boolean => {
+      if (col.handle === this.playerCollider.handle || col.isSensor()) return false;
+      if (isWalkableSurface(col)) return false;
+      return true;
+    };
+
+    const terrainY = sampleTerrainHeight(x, z);
+    const hasOverrideY = overrideGroundY !== undefined && Number.isFinite(overrideGroundY);
+    const probeStartY = hasOverrideY ? overrideGroundY + 1.5 : terrainY + 20.0;
+    const probeSpan = hasOverrideY ? 3.5 : 24.0;
+    const downRay = new RAPIER.Ray({ x, y: probeStartY, z }, { x: 0, y: -1, z: 0 });
+    const walkableHit = this.world.castRayAndGetNormal(
+      downRay,
+      probeSpan,
+      true,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      undefined,
+      this.playerCollider,
+      this.playerBody,
+      isWalkableSurface
+    );
+
+    let groundY: number;
+    let groundNormalY: number;
+    if (walkableHit && walkableHit.timeOfImpact > 1e-4) {
+      groundY = probeStartY - walkableHit.timeOfImpact;
+      groundNormalY = walkableHit.normal.y;
+    } else {
+      groundY = hasOverrideY ? overrideGroundY : terrainY;
+      const [, ny] = sampleTerrainNormal(x, z);
+      groundNormalY = ny;
+    }
+
+    if (!Number.isFinite(groundY) || !Number.isFinite(groundNormalY)) {
+      return { clear: false, groundY: terrainY, reason: "invalid_ground" };
+    }
+    if (groundNormalY <= EXIT_MAX_SLOPE_COS) {
+      return { clear: false, groundY, reason: "steep_slope" };
+    }
+
+    const spawnCapsule = new RAPIER.Capsule(
+      PLAYER_CAPSULE_HALF_HEIGHT,
+      PLAYER_CAPSULE_RADIUS + 0.06
+    );
+    const capsuleCenterY = groundY + PLAYER_CAPSULE_RADIUS + PLAYER_CAPSULE_HALF_HEIGHT + 0.1;
+    const overlap = this.world.intersectionWithShape(
+      { x, y: capsuleCenterY, z },
+      { x: 0, y: 0, z: 0, w: 1 },
+      spawnCapsule,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+      undefined,
+      this.playerCollider,
+      this.playerBody,
+      isSolidObstacle
+    );
+    if (overlap !== null) {
+      return { clear: false, groundY, reason: "obstacle_overlap" };
+    }
+
+    const probeOffsets: ReadonlyArray<readonly [number, number]> = [
+      [0, 0],
+      [PLAYER_CAPSULE_RADIUS * 0.9, 0],
+      [-PLAYER_CAPSULE_RADIUS * 0.9, 0],
+      [0, PLAYER_CAPSULE_RADIUS * 0.9],
+      [0, -PLAYER_CAPSULE_RADIUS * 0.9],
+    ];
+    const topY = groundY + 2.2;
+    const raySpan = 1.95;
+    for (const [ox, oz] of probeOffsets) {
+      const vertRay = new RAPIER.Ray({ x: x + ox, y: topY, z: z + oz }, { x: 0, y: -1, z: 0 });
+      const hit = this.world.castRay(
+        vertRay,
+        raySpan,
+        true,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        undefined,
+        this.playerCollider,
+        this.playerBody,
+        isSolidObstacle
+      );
+      if (hit !== null) {
+        return { clear: false, groundY, reason: "overhead_obstructed" };
+      }
+    }
+
+    return { clear: true, groundY };
+  }
+
+  /**
+   * Returns true iff (x, z) is a walkable, slope-valid on-foot spawn/recovery location
+   * completely clear of buildings, walls, poles, and parked vehicles (`PLAY-01`, `PLAY-06`).
+   */
+  public isSpawnPositionClear(x: number, z: number, overrideGroundY?: number): boolean {
+    return this.evaluateOnFootClearance(x, z, overrideGroundY).clear;
+  }
+
+  /**
+   * Validates an on-foot spawn or recovery coordinate against buildings, static obstacles,
+   * and parked vehicles; if obstructed, deterministically locates the nearest clear walkable
+   * coordinate within `maxSearchRadiusM` (`PLAY-01`, `PLAY-06`).
+   */
+  public validateSafeOnFootPosition(
+    x: number,
+    z: number,
+    maxSearchRadiusM = 12,
+    overrideGroundY?: number
+  ): SafeOnFootPositionResult {
+    const direct = this.evaluateOnFootClearance(x, z, overrideGroundY);
+    if (direct.clear) {
+      return {
+        ok: true,
+        adjusted: false,
+        position: new THREE.Vector3(x, direct.groundY, z),
+      };
+    }
+
+    const baseRadii = [1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 12.0];
+    const searchRadii = baseRadii.filter((rad) => rad <= maxSearchRadiusM);
+    if (
+      maxSearchRadiusM > 0 &&
+      (searchRadii.length === 0 || searchRadii[searchRadii.length - 1]! < maxSearchRadiusM)
+    ) {
+      searchRadii.push(maxSearchRadiusM);
+    }
+
+    const angleSteps = 16;
+    for (const radius of searchRadii) {
+      for (let i = 0; i < angleSteps; i += 1) {
+        const angle = (i / angleSteps) * Math.PI * 2;
+        const cx = x + Math.cos(angle) * radius;
+        const cz = z + Math.sin(angle) * radius;
+        const candidate = this.evaluateOnFootClearance(cx, cz, overrideGroundY);
+        if (candidate.clear) {
+          return {
+            ok: true,
+            adjusted: true,
+            position: new THREE.Vector3(cx, candidate.groundY, cz),
+          };
+        }
+      }
+    }
+
+    return {
+      ok: false,
+      adjusted: false,
+      position: new THREE.Vector3(
+        Number.isFinite(x) ? x : 0,
+        Number.isFinite(x) && Number.isFinite(z) ? sampleTerrainHeight(x, z) : 0,
+        Number.isFinite(z) ? z : 0
+      ),
+      reason: direct.reason ?? "no_clear_on_foot_position",
+    };
   }
 
   /** Check whether a candidate exit position beside a vehicle is clear of buildings/walls. */
