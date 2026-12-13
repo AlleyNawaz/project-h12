@@ -90,7 +90,9 @@ export interface ActiveDialogueChoiceView {
 export interface ActiveDialogueState {
   npc: StoryNpc;
   lineIndex: number;
+  totalSteps?: number;
   nodeId?: string;
+  nodeText?: string | null;
   choices?: readonly ActiveDialogueChoiceView[];
   urduDraft?: string | null;
   languageReviewStatus?: string | null;
@@ -694,7 +696,7 @@ export class H12Engine {
 
   public requestPointerLock(): void {
     this.audio.unlock();
-    if (this.state === "running" && !this.mapOpen && !this.activeDialogue) {
+    if (this.state === "running" && !this.mapOpen && !this.activeDialogue && !this.activeFoodMenu) {
       this.input.requestPointerLock();
     }
   }
@@ -723,12 +725,13 @@ export class H12Engine {
     }
 
     const inputState = this.input.sampleAndConsumeLook();
-    if (!this.mapOpen && !this.activeDialogue) {
+    if (!this.mapOpen && !this.activeDialogue && !this.activeFoodMenu) {
       this.cameraCtrl.applyLookDelta(inputState.lookDeltaX, inputState.lookDeltaY);
     }
 
     const physStart = performance.now();
-    const simPausedByModal = this.photoMode || this.activeDialogue !== null || this.mapOpen;
+    const simPausedByModal =
+      this.photoMode || this.activeDialogue !== null || this.activeFoodMenu !== null || this.mapOpen;
 
     if (!simPausedByModal) {
       this.clock.advance(rawDt, (dt) => {
@@ -1078,6 +1081,35 @@ export class H12Engine {
     return null;
   }
 
+  private selectInitialDialogueNode(npc: StoryNpc): { node: DialogueNode | undefined; index: number } {
+    const nodes = npc.dialogueNodes;
+    if (!nodes || nodes.length === 0) return { node: undefined, index: 0 };
+
+    const activeObj = this.missions.getActiveObjective();
+    if (
+      activeObj &&
+      (!activeObj.targetNpcId || activeObj.targetNpcId === npc.id) &&
+      (activeObj.type === "choice_branch" || activeObj.type === "arena_event")
+    ) {
+      const choiceOpts = activeObj.choiceOptions ?? [];
+      const matchIdx = nodes.findIndex((n) =>
+        Boolean(
+          n.choices?.some(
+            (c) =>
+              (activeObj.type === "arena_event" && c.missionAction === "decline_sparring") ||
+              choiceOpts.includes(c.id) ||
+              (c.worldFlag !== undefined && choiceOpts.includes(c.worldFlag)) ||
+              (c.missionAction !== undefined && choiceOpts.includes(c.missionAction))
+          )
+        )
+      );
+      if (matchIdx >= 0) {
+        return { node: nodes[matchIdx], index: matchIdx };
+      }
+    }
+    return { node: nodes[0], index: 0 };
+  }
+
   private buildDialogueStateForNode(
     npc: StoryNpc,
     node: DialogueNode | undefined,
@@ -1101,10 +1133,16 @@ export class H12Engine {
         label: "Open Chai & Courtyard Canteen Menu",
       });
     }
+    const totalSteps =
+      npc.dialogueNodes && npc.dialogueNodes.length > 0
+        ? npc.dialogueNodes.length
+        : npc.dialogueLines.length;
     return {
       npc,
       lineIndex,
+      totalSteps,
       nodeId: node?.id,
+      nodeText: node?.text ?? null,
       choices: baseChoices.length > 0 ? baseChoices : undefined,
       urduDraft: node?.urduDraftText ?? null,
       languageReviewStatus: npc.languageReviewStatus ?? null,
@@ -1141,8 +1179,8 @@ export class H12Engine {
         }
       }
     }
-    const firstNode = npc.dialogueNodes?.[0];
-    this.activeDialogue = this.buildDialogueStateForNode(npc, firstNode, 0, null);
+    const { node: initialNode, index: initialIdx } = this.selectInitialDialogueNode(npc);
+    this.activeDialogue = this.buildDialogueStateForNode(npc, initialNode, initialIdx, null);
     this.emitHudSnapshot();
   }
 
@@ -1364,7 +1402,7 @@ export class H12Engine {
   public handleVehicleToggle(): void {
     if (this.state !== "running") return;
     this.audio.unlock();
-    if (this.photoMode || this.mapOpen || this.activeDialogue) return;
+    if (this.photoMode || this.mapOpen || this.activeDialogue || this.activeFoodMenu) return;
 
     const simSec = this.clock.getSimulationTime();
     const occ = this.occupancy.getSnapshot();
@@ -1501,7 +1539,15 @@ export class H12Engine {
   }
 
   public triggerArenaStrike(): void {
-    if (this.state !== "running" || this.getActiveVehicleId() || this.photoMode || this.mapOpen || this.activeDialogue) return;
+    if (
+      this.state !== "running" ||
+      this.getActiveVehicleId() ||
+      this.photoMode ||
+      this.mapOpen ||
+      this.activeDialogue ||
+      this.activeFoodMenu
+    )
+      return;
     const pos = this.physics.getPlayerPosition();
     if (!isInActionArena(pos.x, pos.z)) {
       return;
@@ -1521,7 +1567,15 @@ export class H12Engine {
   }
 
   public triggerArenaDodge(): void {
-    if (this.state !== "running" || this.getActiveVehicleId() || this.photoMode || this.mapOpen || this.activeDialogue) return;
+    if (
+      this.state !== "running" ||
+      this.getActiveVehicleId() ||
+      this.photoMode ||
+      this.mapOpen ||
+      this.activeDialogue ||
+      this.activeFoodMenu
+    )
+      return;
     const pos = this.physics.getPlayerPosition();
     if (!isInActionArena(pos.x, pos.z)) return;
     if (!this.vitals.consumeStamina(16)) return;

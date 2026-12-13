@@ -861,13 +861,19 @@ export class NpcAndTrafficSystem {
       fillerIdx++;
     }
 
+    const scheduledAgents = this.campusSchedules.getAgents();
     for (let i = 0; i < routes.length; i++) {
       const route = routes[i]!;
-      const preset = PEDESTRIAN_ROSTER[i % PEDESTRIAN_ROSTER.length]!;
+      const scheduledAgent = scheduledAgents[i];
+      const fallbackPreset = PEDESTRIAN_ROSTER[i % PEDESTRIAN_ROSTER.length]!;
+      const modelKey: CharacterModelKey = scheduledAgent
+        ? (scheduledAgent.modelKey as CharacterModelKey)
+        : fallbackPreset.key;
+      const baseHeightM = modelKey.startsWith("woman_") ? 1.71 : 1.79;
       // Subtle height variation within 1.70–1.83 m
       const heightJitter = (seededFraction(i * 17 + 3) - 0.5) * 0.06;
-      const heightM = clamp(preset.heightM + heightJitter, 1.7, 1.83);
-      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[preset.key], heightM);
+      const heightM = clamp(baseHeightM + heightJitter, 1.7, 1.83);
+      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], heightM);
 
       const g = new THREE.Group();
       g.name = `Pedestrian_${i}`;

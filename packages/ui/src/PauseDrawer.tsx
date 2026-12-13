@@ -227,6 +227,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
       if (rebindingAction) {
         event.preventDefault();
         event.stopPropagation();
+        event.stopImmediatePropagation();
 
         if (event.key === "Escape") {
           setRebindingAction(null);
@@ -262,12 +263,14 @@ export function PauseDrawer(props: PauseDrawerProps) {
 
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         onClose();
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, rebindingAction, keyBindings, onUpdateKeyBindings, onClose]);
 
   if (!open) return null;

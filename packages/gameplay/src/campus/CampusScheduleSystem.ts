@@ -196,12 +196,12 @@ const MUTUAL_PASS_RADIUS_M = 1.9;
 const MAX_WALK_SPEED_MS = 1.95;
 
 export const CAFETERIA_SEAT_SPOTS: readonly CafeteriaSeatSpot[] = [
-  { seatId: "cafe_seat_01", position: [209.69, 325.24], facingYawRad: 2.37 },
-  { seatId: "cafe_seat_02", position: [210.7, 324.2], facingYawRad: -0.77 },
-  { seatId: "cafe_seat_03", position: [208.37, 323.94], facingYawRad: 2.37 },
-  { seatId: "cafe_seat_04", position: [209.37, 322.91], facingYawRad: -0.77 },
-  { seatId: "cafe_seat_05", position: [207.04, 322.65], facingYawRad: 2.37 },
-  { seatId: "cafe_seat_06", position: [208.05, 321.62], facingYawRad: -0.77 },
+  { seatId: "cafe_seat_01", position: [212.94, 332.12], facingYawRad: 2.72 },
+  { seatId: "cafe_seat_02", position: [213.52, 330.8], facingYawRad: -0.42 },
+  { seatId: "cafe_seat_03", position: [211.25, 331.37], facingYawRad: 2.72 },
+  { seatId: "cafe_seat_04", position: [211.83, 330.05], facingYawRad: -0.42 },
+  { seatId: "cafe_seat_05", position: [209.56, 330.61], facingYawRad: 2.72 },
+  { seatId: "cafe_seat_06", position: [210.14, 329.3], facingYawRad: -0.42 },
 ];
 
 export const CAFETERIA_QUEUE_SLOTS: readonly (readonly [number, number])[] = [

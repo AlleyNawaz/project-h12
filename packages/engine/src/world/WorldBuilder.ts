@@ -1945,13 +1945,14 @@ export function buildH12World(
   );
 
   // 1) Naveed Ansari's Chai & Courtyard Canteen Pergola + 3 Cafe Tables (6 seats)
+  // Positioned cleanly south of the stone planter (210.4, 322.2) and outside Knowledge Commons colonnade
   const cafeGroup = new THREE.Group();
   cafeGroup.name = "H12_CafeteriaCourtyard_Pergola";
-  const cafeX = 208.8;
-  const cafeZ = 323.5;
+  const cafeX = 211.5;
+  const cafeZ = 330.8;
   const cafeY = sampleTerrainHeight(cafeX, cafeZ);
   cafeGroup.position.set(cafeX, cafeY, cafeZ);
-  cafeGroup.rotation.y = Math.atan2(220 - cafeX, 312 - cafeZ);
+  cafeGroup.rotation.y = Math.atan2(219 - cafeX, 314 - cafeZ);
 
   const pergolaDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.4, 0.12, 4.4)), pbr.travertine);
   pergolaDeck.position.set(0, 0.05, 0);
@@ -2122,10 +2123,10 @@ export function buildH12World(
     lines: readonly string[];
   }> = [
     {
-      x: 221.2,
-      z: 308.0,
-      faceX: 224.4,
-      faceZ: 311.2,
+      x: 226.2,
+      z: 314.0,
+      faceX: 221.0,
+      faceZ: 311.0,
       heading: "KNOWLEDGE COMMONS",
       lines: ["^ Civic Hall Plaza", "< Chai & Canteen", "> Commuter Bike Bay", "v South Ring (Off-Campus)"],
     },
