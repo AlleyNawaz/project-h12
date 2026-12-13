@@ -92,7 +92,8 @@
       "title": "HUD overhaul (health/stamina bars, TTL toasts, zone badge, combat/arena prompts, rigged character wardrobe)",
       "owner": "delegate-worktree",
       "branch": "feat/h12-w3b-hud-overhaul",
-      "status": "planned",
+      "pushedSha": "cb7a852f50f563b9a6dfcd69b77d37dd8e711f08",
+      "status": "verified",
       "dependencies": ["W1-A"],
       "writablePaths": ["packages/ui/src/GameHud.tsx", "packages/ui/src/PauseDrawer.tsx", "packages/ui/src/Minimap.tsx"]
     },
