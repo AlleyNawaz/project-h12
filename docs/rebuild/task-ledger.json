@@ -30,7 +30,8 @@
       "title": "GLB AssetLoader, Poly Haven 1K PBR Texture suite, and Poly Haven HDRI PMREM IBL sky system",
       "owner": "delegate-worktree",
       "branch": "feat/h12-w1b-pbr-hdri-assets",
-      "status": "planned",
+      "pushedSha": "90abe46e10657e22da6eb0e9f5d99c67a39e50ed",
+      "status": "verified",
       "dependencies": ["W0-ASSETS-DOCS"],
       "writablePaths": ["packages/engine/src/assets/**", "packages/engine/src/materials/ProceduralPBR.ts", "packages/engine/src/sky/AtmosphereSystem.ts"]
     },
