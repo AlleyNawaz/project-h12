@@ -37,8 +37,15 @@ export function LiveHeroCanvas() {
             preview.resize(canvasRef.current.clientWidth, canvasRef.current.clientHeight);
           }
         };
+        const onPageHide = () => {
+          preview.dispose();
+        };
         window.addEventListener("resize", onResize);
-        return () => window.removeEventListener("resize", onResize);
+        window.addEventListener("pagehide", onPageHide);
+        return () => {
+          window.removeEventListener("resize", onResize);
+          window.removeEventListener("pagehide", onPageHide);
+        };
       } catch (err) {
         if (active) {
           setErrorMsg(err instanceof Error ? err.message : "Live 3D preview unavailable.");

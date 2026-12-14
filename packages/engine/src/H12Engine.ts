@@ -1747,18 +1747,22 @@ export class H12Engine {
 
     const pos = this.physics.getPlayerPosition();
     const boardableShuttle = this.shuttleSim.findBoardableShuttle(pos.x, pos.z, 10.5);
-    if (boardableShuttle) {
-      return `Press B to board ${boardableShuttle.shuttle.name} (${boardableShuttle.availableSeats} seats open)`;
-    }
+    const shuttleSuffix = boardableShuttle
+      ? ` | Press B to board ${boardableShuttle.shuttle.name}`
+      : "";
 
     const npc = this.npcTraffic.findNearestStoryNpc(pos, 5.5);
-    if (npc) return `Press E to speak with ${npc.name} (${npc.role})`;
+    if (npc) return `Press E to speak with ${npc.name} (${npc.role})${shuttleSuffix}`;
 
     const vehId = this.findNearestVehicle(pos, 5.5);
     if (vehId) {
       const spec = this.runtimeVehicleSpecs.find((v) => v.id === vehId);
       const verb = spec?.vehicleClass === "bicycle" ? "ride" : "drive";
-      return `Press F to ${verb} ${spec?.name ?? "vehicle"}`;
+      return `Press F to ${verb} ${spec?.name ?? "vehicle"}${shuttleSuffix}`;
+    }
+
+    if (boardableShuttle) {
+      return `Press B to board ${boardableShuttle.shuttle.name} (${boardableShuttle.availableSeats} seats open)`;
     }
 
     if (!isInActionArena(pos.x, pos.z) && !this.campusActivities.getSnapshot().activeActivity) {
