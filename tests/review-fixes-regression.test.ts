@@ -321,9 +321,10 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     }
   });
 
-  it("P2-2: extended 600-second coupled shuttle + traffic simulation maintains >= 4.0 m car separation, >= 8.5 m inter-shuttle separation, and zero deadlocks on both networks", () => {
+  it("P2-2: extended 600-second coupled shuttle + traffic simulation maintains >= 4.0 m vehicle separation (including parked cars), >= 8.5 m inter-shuttle separation, and zero deadlocks on both networks + parked-on-lane bypass", () => {
     const runCoupledSimulation = (
-      useRuntimeNetwork: boolean
+      useRuntimeNetwork: boolean,
+      extraParkedObstacles: ReadonlyArray<{ id: string; x: number; z: number; radiusM: number }> = []
     ): {
       minCarShuttleDistM: number;
       minShuttleShuttleDistM: number;
@@ -338,17 +339,21 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
         trafficSim.spawnVehicle(spec);
       }
 
-      const staticParkedObstacles = useRuntimeNetwork
-        ? [
-            ...ALL_PLAYABLE_VEHICLE_SPECS.map((spec) => ({
+      const parkedVehicleObstacles = [
+        ...(useRuntimeNetwork
+          ? ALL_PLAYABLE_VEHICLE_SPECS.map((spec) => ({
               id: spec.id,
               x: spec.spawnPosition[0],
               z: spec.spawnPosition[2],
               radiusM: spec.vehicleClass === "bicycle" ? 0.9 : 1.7,
-            })),
-            { id: "player_spawn", x: 224.43, z: 311.2, radiusM: 0.85 },
-          ]
-        : [];
+            }))
+          : []),
+        ...extraParkedObstacles,
+      ];
+      const staticObstacles = [
+        ...parkedVehicleObstacles,
+        ...(useRuntimeNetwork ? [{ id: "player_spawn", x: 224.43, z: 311.2, radiusM: 0.85 }] : []),
+      ];
 
       let minCarShuttleDistM = Number.POSITIVE_INFINITY;
       let minShuttleShuttleDistM = Number.POSITIVE_INFINITY;
@@ -369,7 +374,7 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
 
         shuttleSim.step(dt, {
           timeOfDayHours: 14.0,
-          obstaclePositions: [...staticParkedObstacles, ...trafficObstacles],
+          obstaclePositions: [...staticObstacles, ...trafficObstacles],
         });
 
         const shuttleZones = shuttleSim.getShuttles().map((s) => ({
@@ -404,12 +409,18 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
           } else {
             stationarySec[k] = 0;
           }
+          // Measure against active traffic vehicles AND parked car/motorcycle obstacles (>= 1.5 m)
           for (const car of vehicles) {
             if (car.offscreen || car.parkingPhase === "parked") continue;
             const d = Math.hypot(
               sh.position[0] - car.position[0],
               sh.position[1] - car.position[1]
             );
+            if (d < minCarShuttleDistM) minCarShuttleDistM = d;
+          }
+          for (const parked of parkedVehicleObstacles) {
+            if (parked.radiusM < 1.5) continue;
+            const d = Math.hypot(sh.position[0] - parked.x, sh.position[1] - parked.z);
             if (d < minCarShuttleDistM) minCarShuttleDistM = d;
           }
         }
@@ -435,7 +446,45 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     expect(runtimeRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
     expect(runtimeRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
     expect(runtimeRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
-  }, 20000);
+
+    // Review #4 exact repro: sedan parked directly on the shuttle lane at [295, 114] (radius 1.7 m)
+    const parkedOnLaneRes = runCoupledSimulation(true, [
+      { id: "h12-sedan-on-lane", x: 295.0, z: 114.0, radiusM: 1.7 },
+    ]);
+    expect(parkedOnLaneRes.minCarShuttleDistM).toBeGreaterThanOrEqual(4.0);
+    expect(parkedOnLaneRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
+    expect(parkedOnLaneRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
+    expect(parkedOnLaneRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
+
+    // Impassable 3-wide parked blockade: recovery expires cleanly without ever snapping into obstacles
+    const barricadeSim = new CampusShuttleSystem({ enableAmbientQueues: false });
+    const barricade = [
+      { id: "wall_left", x: 289.0, z: 114.0, radiusM: 1.7 },
+      { id: "wall_center", x: 294.5, z: 114.0, radiusM: 1.7 },
+      { id: "wall_right", x: 300.0, z: 114.0, radiusM: 1.7 },
+    ];
+    let minBarricadeDist = Number.POSITIVE_INFINITY;
+    let minBarricadeBusDist = Number.POSITIVE_INFINITY;
+    for (let tick = 0; tick < 60 * 60; tick++) {
+      const snap = barricadeSim.step(1 / 60, { timeOfDayHours: 14.0, obstaclePositions: barricade });
+      const s0 = snap.shuttles[0]!;
+      const s1 = snap.shuttles[1]!;
+      minBarricadeBusDist = Math.min(
+        minBarricadeBusDist,
+        Math.hypot(s0.position[0] - s1.position[0], s0.position[1] - s1.position[1])
+      );
+      for (const sh of snap.shuttles) {
+        for (const obs of barricade) {
+          minBarricadeDist = Math.min(
+            minBarricadeDist,
+            Math.hypot(sh.position[0] - obs.x, sh.position[1] - obs.z)
+          );
+        }
+      }
+    }
+    expect(minBarricadeDist).toBeGreaterThanOrEqual(4.0);
+    expect(minBarricadeBusDist).toBeGreaterThanOrEqual(8.5);
+  }, 25000);
 
   it("P2-3: pending campus activity prompt blocks handleInteract() NPC dialogue and openFoodMenu()", () => {
     const campusActivities = new CampusActivitiesManager();
