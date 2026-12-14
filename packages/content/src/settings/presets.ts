@@ -728,20 +728,29 @@ export function sanitizeKeyBindings(raw: unknown): RemappableKeyBindings {
   return result;
 }
 
+const LEGACY_EXTRA_FALLBACK_CODES: ReadonlyArray<string> = [
+  "Space",
+  "ControlLeft",
+  "KeyR",
+  "KeyC",
+  "KeyZ",
+  "KeyX",
+  "KeyQ",
+  "KeyV",
+  "KeyG",
+];
+
 /**
  * Projects a sanitized `RemappableKeyBindings` map onto the 13-action `KeyBindings`
- * structure consumed by UI controls and legacy saves without losing jump/crouch/recover.
+ * structure consumed by UI controls, InputManager, and legacy saves, resolving any conflicts
+ * with legacy `jump`, `crouch`, or `recover` deterministically from a single source of truth.
  */
 export function toLegacyKeyBindings(
   remappable: RemappableKeyBindings,
   base?: Partial<KeyBindings>
 ): KeyBindings {
-  return {
-    forward: remappable.moveForward,
-    backward: remappable.moveBackward,
-    left: remappable.moveLeft,
-    right: remappable.moveRight,
-    sprint: remappable.sprint,
+  const used = new Set<string>(Object.values(remappable));
+  const rawExtras: Record<"jump" | "crouch" | "recover", string> = {
     jump:
       typeof base?.jump === "string" && base.jump.trim().length > 0
         ? base.jump.trim()
@@ -750,15 +759,43 @@ export function toLegacyKeyBindings(
       typeof base?.crouch === "string" && base.crouch.trim().length > 0
         ? base.crouch.trim()
         : DEFAULT_KEY_BINDINGS.crouch,
+    recover:
+      typeof base?.recover === "string" && base.recover.trim().length > 0
+        ? base.recover.trim()
+        : DEFAULT_KEY_BINDINGS.recover,
+  };
+  const defaults: Record<"jump" | "crouch" | "recover", string> = {
+    jump: DEFAULT_KEY_BINDINGS.jump,
+    crouch: DEFAULT_KEY_BINDINGS.crouch,
+    recover: DEFAULT_KEY_BINDINGS.recover,
+  };
+  for (const key of ["jump", "crouch", "recover"] as const) {
+    if (used.has(rawExtras[key])) {
+      const replacement =
+        LEGACY_EXTRA_FALLBACK_CODES.find(
+          (cand) =>
+            !used.has(cand) &&
+            !Object.entries(rawExtras).some(([k, v]) => k !== key && v === cand)
+        ) ?? defaults[key];
+      rawExtras[key] = replacement;
+    }
+    used.add(rawExtras[key]);
+  }
+
+  return {
+    forward: remappable.moveForward,
+    backward: remappable.moveBackward,
+    left: remappable.moveLeft,
+    right: remappable.moveRight,
+    sprint: remappable.sprint,
+    jump: rawExtras.jump,
+    crouch: rawExtras.crouch,
     interact: remappable.interact,
     vehicle: remappable.vehicleToggle,
     camera: remappable.cameraToggle,
     map: remappable.mapToggle,
     photo: remappable.photoToggle,
-    recover:
-      typeof base?.recover === "string" && base.recover.trim().length > 0
-        ? base.recover.trim()
-        : DEFAULT_KEY_BINDINGS.recover,
+    recover: rawExtras.recover,
   };
 }
 

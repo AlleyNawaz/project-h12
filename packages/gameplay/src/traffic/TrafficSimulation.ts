@@ -1621,18 +1621,29 @@ export class TrafficSimulation {
         (state.speedMs * state.speedMs) / (2 * Math.max(1, internal.spec.maxBrakeDecelMs2)) + 8.5
       );
       for (const zone of context.blockedZones) {
+        const isLargeVehicleZone = zone.radiusM >= 2.0;
         const dx = zone.x - state.position[0];
         const dz = zone.z - state.position[1];
         const ahead = dx * pose.fwdX + dz * pose.fwdZ;
         const lat = Math.abs(dx * pose.leftX + dz * pose.leftZ);
+        const centerDist = Math.hypot(dx, dz);
+        const closeZoneConflict =
+          isLargeVehicleZone && ahead > -1.0 && centerDist < halfLen + zone.radiusM + 1.0;
+        const lookaheadM = isLargeVehicleZone ? dynamicZoneLookaheadM : 18.0;
+        const latMarginM = isLargeVehicleZone ? 1.35 : 0.45;
+        const minAheadM = isLargeVehicleZone ? -0.25 : 0.2;
         if (
-          ahead > -0.25 &&
-          ahead < dynamicZoneLookaheadM + zone.radiusM &&
-          lat < halfWidth + zone.radiusM + 1.15
+          closeZoneConflict ||
+          (ahead > minAheadM &&
+            ahead < lookaheadM + zone.radiusM &&
+            lat < halfWidth + zone.radiusM + latMarginM)
         ) {
-          const netGap = Math.max(0, ahead - halfLen - zone.radiusM - 1.35);
+          const bufferM = isLargeVehicleZone ? 1.5 : 1.0;
+          const netGap = closeZoneConflict
+            ? 0
+            : Math.max(0, ahead - halfLen - zone.radiusM - bufferM);
           const accel =
-            netGap <= 1.25
+            isLargeVehicleZone && netGap <= 1.4
               ? -internal.spec.maxBrakeDecelMs2
               : computeIdmInteractionAccel(
                   state.speedMs,
@@ -1640,8 +1651,8 @@ export class TrafficSimulation {
                   netGap,
                   0,
                   internal.spec,
-                  1.4,
-                  1.1
+                  isLargeVehicleZone ? 1.4 : 1.2,
+                  isLargeVehicleZone ? 1.1 : 0.9
                 );
           constraints.push({
             accelMs2: accel,

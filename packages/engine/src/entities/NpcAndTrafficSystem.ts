@@ -750,7 +750,7 @@ function collectAndTuneVehicleMaterials(
  * parking bay (`X:[210..226], Z:[298..315]`) so autonomous traffic never encroaches
  * on the parked Potohar Touring Sedan or player spawn (`GAME-01`).
  */
-function createArrivalClearedTrafficNetwork(): TrafficNetwork {
+export function createArrivalClearedTrafficNetwork(): TrafficNetwork {
   const network = createDefaultH12TrafficNetwork();
   const clearedPoints: Array<[number, number]> = [
     [215, 228],

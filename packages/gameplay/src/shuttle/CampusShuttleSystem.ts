@@ -1030,15 +1030,19 @@ export class CampusShuttleSystem {
 
       const stopWindowM = isVehicleObstacle ? dynamicLookaheadM : this.obstacleStopDistanceM;
       const corridorHalfM =
-        SHUTTLE_CORRIDOR_HALF_WIDTH_M + radiusM + (isVehicleObstacle ? 1.15 : 0);
-      const clearanceM = longDist - radiusM - (isVehicleObstacle ? 2.45 : 0);
+        SHUTTLE_CORRIDOR_HALF_WIDTH_M + radiusM + (isVehicleObstacle ? 1.45 : 0);
+      const clearanceM = longDist - radiusM - (isVehicleObstacle ? 2.65 : 0);
+      const centerDistM = Math.hypot(dx, dz);
+      const closeVehicleConflict =
+        isVehicleObstacle && longDist > -1.2 && centerDistM < radiusM + 3.1;
       if (
-        longDist > (isVehicleObstacle ? -0.5 : 0.25) &&
-        clearanceM < stopWindowM &&
-        Math.abs(latDist) < corridorHalfM
+        closeVehicleConflict ||
+        (longDist > (isVehicleObstacle ? -0.5 : 0.25) &&
+          clearanceM < stopWindowM &&
+          Math.abs(latDist) < corridorHalfM)
       ) {
         blocked = true;
-        const clampedClearance = Math.max(0.1, clearanceM);
+        const clampedClearance = closeVehicleConflict ? 0.1 : Math.max(0.1, clearanceM);
         if (clampedClearance < minClearanceM) {
           minClearanceM = clampedClearance;
           obstacleLateralOffsetM = latDist;
@@ -1172,11 +1176,11 @@ export class CampusShuttleSystem {
       totalLen
     );
 
-    // Case 2: Active bounded creep/bypass recovery maneuver
+    // Case 2: Active bounded creep/bypass recovery maneuver (with live obstacle occupancy validation)
     if (shuttle.recoveryActive) {
-      shuttle.recoveryTimerSec = Math.max(0, shuttle.recoveryTimerSec - dtSec);
+      const nextTimerSec = Math.max(0, shuttle.recoveryTimerSec - dtSec);
       const progress = clamp(
-        1 - shuttle.recoveryTimerSec / RECOVERY_MANEUVER_DURATION_SEC,
+        1 - nextTimerSec / RECOVERY_MANEUVER_DURATION_SEC,
         0,
         1
       );
@@ -1186,24 +1190,61 @@ export class CampusShuttleSystem {
         RECOVERY_CREEP_SPEED_MS,
         distToNextStop > 2.0 ? RECOVERY_CREEP_SPEED_MS : 1.2
       );
-      if (shuttle.speedMs < targetSpeed) {
-        shuttle.speedMs = Math.min(targetSpeed, shuttle.speedMs + 2.2 * dtSec);
-      } else {
-        shuttle.speedMs = Math.max(targetSpeed, shuttle.speedMs - this.comfortDecelMs2 * dtSec);
+      const candidateSpeed =
+        shuttle.speedMs < targetSpeed
+          ? Math.min(targetSpeed, shuttle.speedMs + 2.2 * dtSec)
+          : Math.max(targetSpeed, shuttle.speedMs - this.comfortDecelMs2 * dtSec);
+
+      const advanceM = Math.min(candidateSpeed * dtSec, Math.max(0, distToNextStop));
+      const candidateS = wrapLoopDistance(shuttle.routeDistanceM + advanceM, totalLen);
+      const lateralMag = Math.sin(Math.PI * progress) * RECOVERY_MAX_LATERAL_M;
+
+      const isPoseClearOfVehicles = (pose: ShuttleRouteSample): boolean => {
+        for (let i = 0; i < obstacles.length; i++) {
+          const obs = obstacles[i]!;
+          if (!Number.isFinite(obs.x) || !Number.isFinite(obs.z)) continue;
+          const r = Number.isFinite(obs.radiusM) && obs.radiusM > 0 ? obs.radiusM : 0.6;
+          if (r < 1.5) continue; // Small pedestrian/cone bypasses use normal lateral sweep
+          const d = Math.hypot(pose.x - obs.x, pose.z - obs.z);
+          if (d < r + 2.65) {
+            return false;
+          }
+        }
+        return true;
+      };
+
+      let nextPose = sampleClosedRoute(
+        this.route,
+        candidateS,
+        shuttle.recoveryBypassSign * lateralMag
+      );
+      if (!isPoseClearOfVehicles(nextPose)) {
+        const altPose = sampleClosedRoute(
+          this.route,
+          candidateS,
+          -shuttle.recoveryBypassSign * lateralMag
+        );
+        if (isPoseClearOfVehicles(altPose)) {
+          shuttle.recoveryBypassSign = shuttle.recoveryBypassSign === 1 ? -1 : 1;
+          nextPose = altPose;
+        } else {
+          // Hold safely without advancing into an occupied vehicle corridor until it clears
+          shuttle.speedMs = 0;
+          shuttle.phase = "yield_blocked";
+          return;
+        }
       }
 
-      const advanceM = Math.min(shuttle.speedMs * dtSec, Math.max(0, distToNextStop));
+      shuttle.recoveryTimerSec = nextTimerSec;
+      shuttle.speedMs = candidateSpeed;
       const prevS = shuttle.routeDistanceM;
-      shuttle.routeDistanceM = wrapLoopDistance(shuttle.routeDistanceM + advanceM, totalLen);
+      shuttle.routeDistanceM = candidateS;
       shuttle.wheelSpinRad += advanceM / this.wheelRadiusM;
 
       if (prevS > shuttle.routeDistanceM) {
         shuttle.hasPassedStopZero = true;
       }
 
-      const lateralBypassM =
-        shuttle.recoveryBypassSign * Math.sin(Math.PI * progress) * RECOVERY_MAX_LATERAL_M;
-      const nextPose = sampleClosedRoute(this.route, shuttle.routeDistanceM, lateralBypassM);
       shuttle.position = [nextPose.x, nextPose.z];
       shuttle.yawRad = nextPose.yawRad;
 

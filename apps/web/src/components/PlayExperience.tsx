@@ -1089,14 +1089,19 @@ export function PlayExperience() {
                 .replace(/^Digit/, "") || "B"
             }
             mapKeyLabel={
-              hud.settings.accessibility.keyBindings?.mapToggle
+              (hud.settings.accessibility.keyBindings?.mapToggle ?? hud.settings.keyBindings.map)
                 ?.replace(/^Key/, "")
                 .replace(/^Digit/, "") || "M"
             }
             photoKeyLabel={
-              hud.settings.accessibility.keyBindings?.photoToggle
+              (hud.settings.accessibility.keyBindings?.photoToggle ?? hud.settings.keyBindings.photo)
                 ?.replace(/^Key/, "")
                 .replace(/^Digit/, "") || "P"
+            }
+            interactKeyLabel={
+              (hud.settings.accessibility.keyBindings?.interact ?? hud.settings.keyBindings.interact)
+                ?.replace(/^Key/, "")
+                .replace(/^Digit/, "") || "E"
             }
             shuttlePositions={hud.shuttlePositions}
             shuttleStops={hud.shuttleStops}

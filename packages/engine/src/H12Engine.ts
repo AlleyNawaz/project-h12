@@ -994,7 +994,7 @@ export class H12Engine {
       this.triggerArenaDodge();
     });
     this.input.onAction("camera", () => {
-      if (this.state !== "running" || this.photoMode) return;
+      if (this.state !== "running" || this.photoMode || this.hasPendingActivityPrompt()) return;
       const ridingShuttleId = this.getRidingShuttleId();
       if (ridingShuttleId) {
         const nextMode: CameraMode =
@@ -1036,17 +1036,17 @@ export class H12Engine {
       this.emitHudSnapshot();
     });
     this.input.onAction("map", () => {
-      if (this.state !== "running") return;
+      if (this.state !== "running" || this.hasPendingActivityPrompt()) return;
       this.mapOpen = !this.mapOpen;
       if (this.mapOpen) this.input.exitPointerLock();
       this.emitHudSnapshot();
     });
     this.input.onAction("photo", () => {
-      if (this.state !== "running") return;
+      if (this.state !== "running" || this.hasPendingActivityPrompt()) return;
       this.togglePhotoMode();
     });
     this.input.onAction("recover", () => {
-      if (this.state !== "running") return;
+      if (this.state !== "running" || this.hasPendingActivityPrompt()) return;
       this.recoverPlayer();
     });
     this.input.onAction("pause", () => {
@@ -1536,29 +1536,32 @@ export class H12Engine {
       beaconTarget
     );
 
-    // Update rigged pedestrians (scheduled adult students) & active sculpted road traffic with shuttle coordination
-    const shuttleBlockedZones = this.shuttleSim.getShuttles().map((sh) => ({
-      x: sh.position[0],
-      z: sh.position[1],
-      radiusM: 3.1,
-    }));
-    this.npcTraffic.update(dt, focusPos, atm.daylightFactor, {
-      timeOfDayHours: atm.timeOfDayHours,
-      rainIntensity: atm.rainIntensity,
-      externalBlockedZones: shuttleBlockedZones,
-    });
-
-    // Update isolated Fictional Arcade District visuals & rivals
-    this.arenaVisuals.update(dt, this.arenaManager.getSnapshot(), focusPos, atm.streetLightsOn);
-
-    // Advance mission objectives & landmark discovery (pauses consistently with modal policy ST-09)
-    const posTuple: [number, number, number] = [focusPos.x, focusPos.y, focusPos.z];
+    // Advance rigged pedestrians, active sculpted road traffic, and mission objectives
+    // (consistently paused whenever a modal or pending activity choice prompt is active — ST-09)
     const modalPaused =
       this.photoMode ||
       this.mapOpen ||
       Boolean(this.activeDialogue) ||
       Boolean(this.activeFoodMenu) ||
       this.hasPendingActivityPrompt();
+
+    if (!modalPaused) {
+      const shuttleBlockedZones = this.shuttleSim.getShuttles().map((sh) => ({
+        x: sh.position[0],
+        z: sh.position[1],
+        radiusM: 3.1,
+      }));
+      this.npcTraffic.update(dt, focusPos, atm.daylightFactor, {
+        timeOfDayHours: atm.timeOfDayHours,
+        rainIntensity: atm.rainIntensity,
+        externalBlockedZones: shuttleBlockedZones,
+      });
+    }
+
+    // Update isolated Fictional Arcade District visuals & rivals
+    this.arenaVisuals.update(dt, this.arenaManager.getSnapshot(), focusPos, atm.streetLightsOn);
+
+    const posTuple: [number, number, number] = [focusPos.x, focusPos.y, focusPos.z];
     if (!modalPaused) {
       this.missions.tick(dt, posTuple, activeVehicleId ?? ridingShuttleId, {
         prevPlayerPos: this.prevFocusPos ?? posTuple,
@@ -2772,6 +2775,7 @@ export class H12Engine {
 
   public togglePhotoMode(): void {
     if (this.state !== "running" && !this.photoMode) return;
+    if (!this.photoMode && this.hasPendingActivityPrompt()) return;
     this.photoMode = !this.photoMode;
     if (this.photoMode) {
       this.input.exitPointerLock();
@@ -2824,11 +2828,21 @@ export class H12Engine {
   }
 
   public recoverPlayer(): void {
+    if (this.hasPendingActivityPrompt()) return;
     const occ = this.occupancy.getSnapshot();
-    if (occ.phase === "Seated" && occ.vehicleId) {
+    const curPos = this.getCurrentFocusPosition();
+    const inArcadeRegion =
+      isInActionArena(curPos.x, curPos.z) ||
+      (curPos.x > 2500 && curPos.z > 2500) ||
+      occ.vehicleId === "arcade-proving-gt";
+
+    if (occ.phase === "Seated" && occ.vehicleId && !this.occupancy.isShuttlePassenger()) {
       const veh = this.physics.getVehicleState(occ.vehicleId);
       if (veh) {
-        const y = sampleTerrainHeight(veh.position.x, veh.position.z) + 1.25;
+        const y =
+          (inArcadeRegion
+            ? this.physics.getArcadeFloorY()
+            : sampleTerrainHeight(veh.position.x, veh.position.z)) + 1.25;
         this.physics.resetVehicleControlState(occ.vehicleId, {
           x: veh.position.x,
           y,
@@ -2847,6 +2861,27 @@ export class H12Engine {
         return;
       }
     }
+
+    if (inArcadeRegion) {
+      // Keep manual recovery inside the disconnected Fictional Arcade; explicit campus return uses returnToCampus()
+      this.forceRecoverToOnFoot(
+        "arcade_manual_recover",
+        ACTION_ARENA_ENTRY[0],
+        ACTION_ARENA_ENTRY[2],
+        0,
+        this.physics.getArcadeFloorY()
+      );
+      this.pushNotification(
+        "system",
+        "Position Recovered",
+        "Restored cleanly to South Ring Proving Ground entry. Use Return to Campus to leave.",
+        "info",
+        3.2
+      );
+      this.emitHudSnapshot();
+      return;
+    }
+
     const [sx, , sz] = this.worldData.spawnPoint;
     this.forceRecoverToOnFoot("manual_recover", sx, sz);
     this.pushNotification("system", "Position Recovered", "Restored cleanly to safe campus ground.", "info", 3.2);
@@ -2945,22 +2980,63 @@ export class H12Engine {
     this.emitHudSnapshot();
   }
 
+  private syncEffectiveKeyBindingsToSettings(): void {
+    const eff = this.input.getKeyBindings();
+    const resolvedLegacy: KeyBindings = {
+      forward: eff.forward,
+      backward: eff.backward,
+      left: eff.left,
+      right: eff.right,
+      sprint: eff.sprint,
+      jump: eff.jump,
+      crouch: eff.crouch,
+      interact: eff.interact,
+      vehicle: eff.vehicle,
+      camera: eff.camera,
+      map: eff.map,
+      photo: eff.photo,
+      recover: eff.recover,
+    };
+    const resolvedRemappable = {
+      moveForward: eff.moveForward,
+      moveBackward: eff.moveBackward,
+      moveLeft: eff.moveLeft,
+      moveRight: eff.moveRight,
+      sprint: eff.sprint,
+      interact: eff.interact,
+      vehicleToggle: eff.vehicleToggle,
+      cameraToggle: eff.cameraToggle,
+      mapToggle: eff.mapToggle,
+      photoToggle: eff.photoToggle,
+      shuttleToggle: eff.shuttleToggle,
+    };
+    this.settings = {
+      ...this.settings,
+      keyBindings: { ...resolvedLegacy } as SavePayload["settings"]["keyBindings"],
+      accessibility: {
+        ...this.settings.accessibility,
+        keyBindings: resolvedRemappable,
+      },
+    };
+  }
+
   public updateAccessibilitySettings(next: AccessibilitySettings): void {
     this.settings = { ...this.settings, accessibility: { ...next } };
     this.input.setSensitivity(next.mouseSensitivity, next.invertY);
     if (next.keyBindings) {
       this.input.setKeyBindings(next.keyBindings);
+      this.syncEffectiveKeyBindingsToSettings();
     }
     this.emitHudSnapshot();
   }
 
   public updateKeyBindings(next: KeyBindings): void {
     const prevShuttle = this.settings.accessibility.keyBindings?.shuttleToggle;
-    this.settings = { ...this.settings, keyBindings: { ...next } };
     this.input.setBindings({
       ...next,
       ...(prevShuttle ? { shuttleToggle: prevShuttle } : {}),
     });
+    this.syncEffectiveKeyBindingsToSettings();
     this.emitHudSnapshot();
   }
 
@@ -2978,6 +3054,7 @@ export class H12Engine {
   }
 
   public setMapOpen(open: boolean): void {
+    if (open && this.hasPendingActivityPrompt()) return;
     this.mapOpen = open;
     if (open) this.input.exitPointerLock();
     this.emitHudSnapshot();
@@ -3256,13 +3333,14 @@ export class H12Engine {
       !inArena && !actSnap.activeActivity && occ.phase === "OnFoot"
         ? this.campusActivities.findNearestActivity(pos.x, pos.z, 12.0)
         : null;
+    const interactKeyLabel = formatKeyCodeLabel(this.input.getKeyBindings().interact) || "E";
     const campusActivity: EngineCampusActivityView | null =
       actSnap.activeActivity || nearAct
         ? {
             activeTitle: actSnap.activeActivity ? actSnap.activeActivity.title : null,
             progressFraction: actSnap.progressFraction,
             statusMessage: actSnap.activeActivity ? actSnap.statusMessage : null,
-            nearbyPrompt: nearAct ? `Press E to join ${nearAct.activity.title}` : null,
+            nearbyPrompt: nearAct ? `Press ${interactKeyLabel} to join ${nearAct.activity.title}` : null,
             pendingPrompt: actSnap.pendingPrompt
               ? {
                   question: actSnap.pendingPrompt.promptText,

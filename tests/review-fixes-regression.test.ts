@@ -3,7 +3,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ALL_PLAYABLE_VEHICLE_SPECS,
+  DEFAULT_REMAPPABLE_KEY_BINDINGS,
   getH12World,
+  toLegacyKeyBindings,
   VERIFIED_CAMPUS_LANDMARKS,
 } from "@h12/content";
 import {
@@ -21,6 +23,7 @@ import {
   buildElectricShuttleVisual,
   CHARACTER_MODEL_URLS,
   clearCharacterTemplateCache,
+  createArrivalClearedTrafficNetwork,
   formatKeyCodeLabel,
   InputManager,
   parseCharacterGlbBuffer,
@@ -29,6 +32,7 @@ import {
 } from "@h12/engine";
 import { PlayerAvatar } from "../packages/engine/src/entities/PlayerAvatar";
 import { PhysicsWorld } from "../packages/engine/src/physics/PhysicsWorld";
+import { SHOWCASE_SHOPFRONT_PLACEMENTS } from "../packages/engine/src/world/WorldBuilder";
 
 const PUBLIC_ROOT = path.resolve(process.cwd(), "apps/web/public");
 
@@ -249,59 +253,145 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     visual.dispose();
   });
 
-  it("P2-2: coupled 120-second shuttle + traffic simulation maintains safe separation with reciprocal obstacles", () => {
+  it("P1-shopfronts: verifies all decorative showcase shopfront pads stay clear of runtime traffic lanes, parking bays, shuttle circuit, and Rapier colliders", () => {
+    const runtimeNet = createArrivalClearedTrafficNetwork();
     const shuttleSim = new CampusShuttleSystem({ enableAmbientQueues: false });
-    const trafficSim = new TrafficSimulation(createDefaultH12TrafficNetwork());
-    for (const spec of DEFAULT_H12_FLEET_SPECS) {
-      trafficSim.spawnVehicle(spec);
-    }
+    const totalLen = shuttleSim.getTotalLoopLengthM();
 
-    let minCenterDistM = Number.POSITIVE_INFINITY;
-    const dt = 1 / 60;
+    const distToSeg = (
+      px: number,
+      pz: number,
+      ax: number,
+      az: number,
+      bx: number,
+      bz: number
+    ): number => {
+      const dx = bx - ax;
+      const dz = bz - az;
+      const l2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2));
+      return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+    };
 
-    for (let tick = 0; tick < 120 * 60; tick++) {
-      const trafficObstacles = trafficSim
-        .getVehicles()
-        .filter((v) => !v.offscreen && v.parkingPhase !== "parked")
-        .map((v) => ({
-          id: `traffic_${v.id}`,
-          x: v.position[0],
-          z: v.position[1],
-          radiusM: 2.35,
-        }));
+    for (const shop of SHOWCASE_SHOPFRONT_PLACEMENTS) {
+      const padRadiusM = Math.hypot(shop.padW * 0.5, shop.padD * 0.5);
 
-      shuttleSim.step(dt, {
-        timeOfDayHours: 14.0,
-        obstaclePositions: trafficObstacles,
-      });
+      // Clear of all Rapier3D building colliders at shop center
+      const centerRes = physics.validateSafeOnFootPosition(shop.x, shop.z, 0);
+      expect(
+        centerRes.ok && !centerRes.adjusted,
+        `Showcase prop ${shop.name} center [${shop.x}, ${shop.z}] overlaps Rapier collider`
+      ).toBe(true);
 
-      const shuttleZones = shuttleSim.getShuttles().map((s) => ({
-        x: s.position[0],
-        z: s.position[1],
-        radiusM: 3.1,
-      }));
-
-      trafficSim.step(dt, {
-        pedestrians: [],
-        blockedZones: shuttleZones,
-      });
-
-      const shuttles = shuttleSim.getShuttles();
-      const vehicles = trafficSim.getVehicles();
-      for (const sh of shuttles) {
-        for (const car of vehicles) {
-          if (car.offscreen || car.parkingPhase === "parked") continue;
-          const d = Math.hypot(
-            sh.position[0] - car.position[0],
-            sh.position[1] - car.position[1]
-          );
-          if (d < minCenterDistM) minCenterDistM = d;
+      // Clear of every traffic lane centerline + Pakistani left-hand offset + vehicle half-width
+      for (const lane of runtimeNet.lanes) {
+        const minRequiredM = padRadiusM + Math.abs(lane.leftHandOffsetM) + 1.25;
+        for (let i = 0; i < lane.points.length - 1; i++) {
+          const a = lane.points[i]!;
+          const b = lane.points[i + 1]!;
+          const d = distToSeg(shop.x, shop.z, a[0], a[1], b[0], b[1]);
+          expect(
+            d,
+            `Showcase prop ${shop.name} [${shop.x},${shop.z}] too close (${d.toFixed(2)}m) to lane ${lane.id}`
+          ).toBeGreaterThanOrEqual(minRequiredM);
         }
       }
-    }
 
-    expect(minCenterDistM).toBeGreaterThanOrEqual(4.0);
+      // Clear of every curbside parking bay
+      for (const bay of runtimeNet.parkingBays) {
+        const d = Math.hypot(shop.x - bay.position[0], shop.z - bay.position[1]);
+        expect(
+          d,
+          `Showcase prop ${shop.name} too close (${d.toFixed(2)}m) to parking bay ${bay.id}`
+        ).toBeGreaterThanOrEqual(padRadiusM + 2.5);
+      }
+
+      // Clear of the entire closed Electric Shuttle circuit
+      for (let s = 0; s < totalLen; s += 2.0) {
+        const pose = shuttleSim.sampleRouteAt(s, 0);
+        const d = Math.hypot(shop.x - pose.x, shop.z - pose.z);
+        expect(
+          d,
+          `Showcase prop ${shop.name} too close (${d.toFixed(2)}m) to shuttle circuit at s=${s}m`
+        ).toBeGreaterThanOrEqual(padRadiusM + 2.5);
+      }
+    }
   });
+
+  it("P2-2: extended 600-second coupled shuttle + traffic simulation maintains >= 4.0 m separation on both default and runtime arrival-cleared networks", () => {
+    const runCoupledSimulation = (useRuntimeNetwork: boolean): number => {
+      const shuttleSim = new CampusShuttleSystem({ enableAmbientQueues: false });
+      const trafficSim = new TrafficSimulation(
+        useRuntimeNetwork ? createArrivalClearedTrafficNetwork() : createDefaultH12TrafficNetwork()
+      );
+      for (const spec of DEFAULT_H12_FLEET_SPECS) {
+        trafficSim.spawnVehicle(spec);
+      }
+
+      const staticParkedObstacles = useRuntimeNetwork
+        ? [
+            ...ALL_PLAYABLE_VEHICLE_SPECS.map((spec) => ({
+              id: spec.id,
+              x: spec.spawnPosition[0],
+              z: spec.spawnPosition[2],
+              radiusM: spec.vehicleClass === "bicycle" ? 0.9 : 1.7,
+            })),
+            { id: "player_spawn", x: 224.43, z: 311.2, radiusM: 0.85 },
+          ]
+        : [];
+
+      let minCenterDistM = Number.POSITIVE_INFINITY;
+      const dt = 1 / 60;
+
+      for (let tick = 0; tick < 600 * 60; tick++) {
+        const trafficObstacles = trafficSim
+          .getVehicles()
+          .filter((v) => !v.offscreen && v.parkingPhase !== "parked")
+          .map((v) => ({
+            id: `traffic_${v.id}`,
+            x: v.position[0],
+            z: v.position[1],
+            radiusM: 2.35,
+          }));
+
+        shuttleSim.step(dt, {
+          timeOfDayHours: 14.0,
+          obstaclePositions: [...staticParkedObstacles, ...trafficObstacles],
+        });
+
+        const shuttleZones = shuttleSim.getShuttles().map((s) => ({
+          x: s.position[0],
+          z: s.position[1],
+          radiusM: 3.1,
+        }));
+
+        trafficSim.step(dt, {
+          pedestrians: [],
+          blockedZones: shuttleZones,
+        });
+
+        const shuttles = shuttleSim.getShuttles();
+        const vehicles = trafficSim.getVehicles();
+        for (const sh of shuttles) {
+          for (const car of vehicles) {
+            if (car.offscreen || car.parkingPhase === "parked") continue;
+            const d = Math.hypot(
+              sh.position[0] - car.position[0],
+              sh.position[1] - car.position[1]
+            );
+            if (d < minCenterDistM) minCenterDistM = d;
+          }
+        }
+      }
+      return minCenterDistM;
+    };
+
+    const defaultNetMinDist = runCoupledSimulation(false);
+    expect(defaultNetMinDist).toBeGreaterThanOrEqual(4.0);
+
+    const runtimeNetMinDist = runCoupledSimulation(true);
+    expect(runtimeNetMinDist).toBeGreaterThanOrEqual(4.0);
+  }, 20000);
 
   it("P2-4: restoring an empty activity ledger resets completed activities so rewards are not suppressed", () => {
     const mgr = new CampusActivitiesManager();
@@ -335,7 +425,7 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     expect(creditsAwarded).toBe(90);
   });
 
-  it("P2-5: formats remapped key labels cleanly and resolves conflicts against legacy jump/crouch/recover controls", () => {
+  it("P2-5: formats remapped key labels cleanly and keeps InputManager & PauseDrawer toLegacyKeyBindings 100% synchronized", () => {
     expect(formatKeyCodeLabel("KeyG")).toBe("G");
     expect(formatKeyCodeLabel("Digit4")).toBe("4");
     expect(formatKeyCodeLabel("Space")).toBe("Space");
@@ -347,5 +437,14 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     expect(bindings.jump).not.toBe("Space");
     expect(bindings.shuttleToggle).toBe("KeyR");
     expect(bindings.recover).not.toBe("KeyR");
+
+    const projected = toLegacyKeyBindings({
+      ...DEFAULT_REMAPPABLE_KEY_BINDINGS,
+      interact: "Space",
+      shuttleToggle: "KeyR",
+    });
+    expect(projected.jump).toBe(bindings.jump);
+    expect(projected.crouch).toBe(bindings.crouch);
+    expect(projected.recover).toBe(bindings.recover);
   });
 });

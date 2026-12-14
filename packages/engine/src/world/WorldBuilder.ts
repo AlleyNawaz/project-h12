@@ -79,11 +79,60 @@ interface BakedGltfPart {
   isLampBulb: boolean;
 }
 
+export interface ShowcaseShopfrontPlacement {
+  readonly name: string;
+  readonly url: string;
+  readonly x: number;
+  readonly z: number;
+  readonly targetHeightM: number;
+  readonly rotY: number;
+  readonly padW: number;
+  readonly padD: number;
+}
+
 const ARCHITECTURE_ASSET_PATHS = {
   cafeSign: "/assets/models/architecture/cafe_sign.glb",
   shopColumns: "/assets/models/architecture/shop_columns.glb",
   shopBalcony: "/assets/models/architecture/shop_balcony.glb",
 } as const;
+
+/**
+ * Authoritative coordinates for decorative architectural showcase props around the Central Library
+ * plaza. Positioned clear of all 66 building footprints, the closed Electric Shuttle loop,
+ * and every lane/parking bay of `createArrivalClearedTrafficNetwork()`.
+ */
+export const SHOWCASE_SHOPFRONT_PLACEMENTS: ReadonlyArray<ShowcaseShopfrontPlacement> = [
+  {
+    name: "KnowledgeCommons_EspressoKiosk",
+    url: ARCHITECTURE_ASSET_PATHS.cafeSign,
+    x: 203.0,
+    z: 326.0,
+    targetHeightM: 5.2,
+    rotY: Math.atan2(219.0 - 203.0, 311.0 - 326.0),
+    padW: 7.4,
+    padD: 7.4,
+  },
+  {
+    name: "ScholarOverlook_ShopColumns",
+    url: ARCHITECTURE_ASSET_PATHS.shopColumns,
+    x: 262.0,
+    z: 348.0,
+    targetHeightM: 9.5,
+    rotY: Math.atan2(224.0 - 262.0, 312.0 - 348.0),
+    padW: 8.8,
+    padD: 9.8,
+  },
+  {
+    name: "ScholarOverlook_ShopBalcony",
+    url: ARCHITECTURE_ASSET_PATHS.shopBalcony,
+    x: 274.0,
+    z: 348.0,
+    targetHeightM: 9.5,
+    rotY: Math.atan2(224.0 - 274.0, 312.0 - 348.0),
+    padW: 8.6,
+    padD: 9.4,
+  },
+];
 
 const PROP_ASSET_PATHS = {
   lightCurved: "/assets/models/props/light_curved.glb",
@@ -1982,8 +2031,8 @@ export function buildH12World(
     { x: -128.0, z: -118.0, radius: 3.0 }, // Parked E-Scooter
     { x: sx - 14, z: sz + 11, radius: 3.8 }, // Plaza Planter
     { x: 203.0, z: 326.0, radius: 4.6 }, // Espresso Kiosk
-    { x: 252.0, z: 316.0, radius: 5.4 }, // Shop Columns (south-east plaza edge, clear of shuttle lane)
-    { x: 266.0, z: 316.0, radius: 5.4 }, // Shop Balcony (south-east plaza edge, clear of Main Office & shuttle)
+    { x: 262.0, z: 348.0, radius: 5.4 }, // Shop Columns (clear of all traffic lanes, shuttle & buildings)
+    { x: 274.0, z: 348.0, radius: 5.4 }, // Shop Balcony (clear of all traffic lanes, shuttle & buildings)
     ...shuttleStopSpecs.map((st) => ({ x: st.x, z: st.z, radius: 3.6 })),
   ];
 
@@ -2917,47 +2966,7 @@ export function buildH12World(
   // ---------------------------------------------------------------------------
   // 6b. Vertical Slice Architectural Showcase Shopfronts & Cafe Pavilion (CC0 GLB)
   // ---------------------------------------------------------------------------
-  const showcaseBuildings: ReadonlyArray<{
-    name: string;
-    url: string;
-    x: number;
-    z: number;
-    targetHeightM: number;
-    rotY: number;
-    padW: number;
-    padD: number;
-  }> = [
-    {
-      name: "KnowledgeCommons_EspressoKiosk",
-      url: ARCHITECTURE_ASSET_PATHS.cafeSign,
-      x: 203.0,
-      z: 326.0,
-      targetHeightM: 5.2,
-      rotY: Math.atan2(219.0 - 203.0, 311.0 - 326.0),
-      padW: 7.4,
-      padD: 7.4,
-    },
-    {
-      name: "ScholarOverlook_ShopColumns",
-      url: ARCHITECTURE_ASSET_PATHS.shopColumns,
-      x: 252.0,
-      z: 316.0,
-      targetHeightM: 9.5,
-      rotY: Math.atan2(224.0 - 252.0, 304.0 - 316.0),
-      padW: 8.8,
-      padD: 9.8,
-    },
-    {
-      name: "ScholarOverlook_ShopBalcony",
-      url: ARCHITECTURE_ASSET_PATHS.shopBalcony,
-      x: 266.0,
-      z: 316.0,
-      targetHeightM: 9.5,
-      rotY: Math.atan2(224.0 - 266.0, 304.0 - 316.0),
-      padW: 8.6,
-      padD: 9.4,
-    },
-  ];
+  const showcaseBuildings = SHOWCASE_SHOPFRONT_PLACEMENTS;
 
   for (const sb of showcaseBuildings) {
     const tileG = getTileGroup(sb.x, sb.z);

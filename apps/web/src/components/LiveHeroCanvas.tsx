@@ -36,7 +36,7 @@ export function LiveHeroCanvas() {
         if (!active || !canvasRef.current) return;
         const preview = new HeroPreviewEngine();
         engineRef.current = preview;
-        const activeBackend = await preview.mount(canvasRef.current, pausedRef.current || prefersReduced);
+        const activeBackend = await preview.mount(canvasRef.current, pausedRef.current);
         if (!active) {
           preview.dispose();
           if (engineRef.current === preview) {
@@ -74,7 +74,7 @@ export function LiveHeroCanvas() {
       if (!active || !event.persisted) return;
       const preview = engineRef.current;
       if (preview) {
-        preview.setPaused(pausedRef.current || prefersReduced);
+        preview.setPaused(pausedRef.current);
       } else {
         void mount();
       }

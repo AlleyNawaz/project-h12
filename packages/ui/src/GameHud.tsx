@@ -210,6 +210,7 @@ export interface GameHudViewProps {
   shuttleKeyLabel?: string;
   mapKeyLabel?: string;
   photoKeyLabel?: string;
+  interactKeyLabel?: string;
 }
 
 const NEARBY_SHUTTLE_STOP_RADIUS_M = 28;
@@ -310,6 +311,7 @@ export function GameHud({
   shuttleKeyLabel = "B",
   mapKeyLabel = "M",
   photoKeyLabel = "P",
+  interactKeyLabel = "E",
 }: GameHudViewProps) {
   const effectiveHighContrast = accessibility?.highContrastHud ?? highContrast;
   const subtitlesEnabled = accessibility?.subtitles ?? true;
@@ -522,7 +524,9 @@ export function GameHud({
         <div className="flex items-start justify-between">
           <div className={`pointer-events-auto rounded border px-3.5 py-2 text-xs ${panelBg}`}>
             <p className="font-mono uppercase text-[#d4923a]">Sector H-12 Photo Mode</p>
-            <p className="mt-0.5 text-[#d4cec2]">Drag viewport to frame shot. Press P or Esc to exit.</p>
+            <p className="mt-0.5 text-[#d4cec2]">
+              Drag viewport to frame shot. Press {photoKeyLabel} or Esc to exit.
+            </p>
           </div>
           {lastPhotoDataUrl && (
             <div className={`pointer-events-auto flex items-center gap-3 rounded border p-2 ${panelBg}`}>
@@ -1257,7 +1261,7 @@ export function GameHud({
               </span>
             ) : (
               <span className="font-mono text-[11px] text-[#d4cec2]">
-                Press E to continue or Esc to close
+                Press {interactKeyLabel} to continue or Esc to close
               </span>
             )}
             <div className="flex items-center gap-2">
@@ -1275,8 +1279,8 @@ export function GameHud({
                   className={`min-h-[38px] cursor-pointer rounded bg-[#d4923a] px-4 py-1.5 text-xs font-semibold text-[#141614] ${motionClass} hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
                 >
                   {activeDialogue.lineIndex + 1 < activeDialogue.npc.dialogueLines.length
-                    ? "Next (E)"
-                    : "Finish (E)"}
+                    ? `Next (${interactKeyLabel})`
+                    : `Finish (${interactKeyLabel})`}
                 </button>
               )}
             </div>
