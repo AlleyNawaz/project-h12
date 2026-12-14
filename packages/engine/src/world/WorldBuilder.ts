@@ -1982,8 +1982,8 @@ export function buildH12World(
     { x: -128.0, z: -118.0, radius: 3.0 }, // Parked E-Scooter
     { x: sx - 14, z: sz + 11, radius: 3.8 }, // Plaza Planter
     { x: 203.0, z: 326.0, radius: 4.6 }, // Espresso Kiosk
-    { x: 252.0, z: 296.0, radius: 5.4 }, // Shop Columns
-    { x: 256.0, z: 276.0, radius: 5.4 }, // Shop Balcony
+    { x: 252.0, z: 316.0, radius: 5.4 }, // Shop Columns (south-east plaza edge, clear of shuttle lane)
+    { x: 266.0, z: 316.0, radius: 5.4 }, // Shop Balcony (south-east plaza edge, clear of Main Office & shuttle)
     ...shuttleStopSpecs.map((st) => ({ x: st.x, z: st.z, radius: 3.6 })),
   ];
 
@@ -2941,19 +2941,19 @@ export function buildH12World(
       name: "ScholarOverlook_ShopColumns",
       url: ARCHITECTURE_ASSET_PATHS.shopColumns,
       x: 252.0,
-      z: 296.0,
+      z: 316.0,
       targetHeightM: 9.5,
-      rotY: Math.atan2(222.0 - 252.0, 308.0 - 296.0),
+      rotY: Math.atan2(224.0 - 252.0, 304.0 - 316.0),
       padW: 8.8,
       padD: 9.8,
     },
     {
       name: "ScholarOverlook_ShopBalcony",
       url: ARCHITECTURE_ASSET_PATHS.shopBalcony,
-      x: 256.0,
-      z: 276.0,
+      x: 266.0,
+      z: 316.0,
       targetHeightM: 9.5,
-      rotY: Math.atan2(222.0 - 252.0, 308.0 - 296.0),
+      rotY: Math.atan2(224.0 - 266.0, 304.0 - 316.0),
       padW: 8.6,
       padD: 9.4,
     },
