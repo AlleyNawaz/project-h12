@@ -167,10 +167,18 @@ async function main() {
     );
 
     // First-five-minutes loop (T004): Walk forward toward Bilal Qureshi cleanly (no bush!)
+    // Use real KeyW input until reaching Bilal's prompt range (bounded at 9s wall-clock for CPU load resilience)
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(3000);
+    const bilalWalkStart = Date.now();
+    while (Date.now() - bilalWalkStart < 9000) {
+      await page.waitForTimeout(350);
+      const stepDiag = await readNormalDiagnostics(page);
+      if ((stepDiag.hud?.interactionPrompt ?? "").includes("Bilal")) {
+        break;
+      }
+    }
     await page.keyboard.up("KeyW");
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(350);
     await page.screenshot({ path: path.join(OUT_DIR, "recovery-bilal-approach.png") });
     const nearBilal = await readNormalDiagnostics(page);
 
