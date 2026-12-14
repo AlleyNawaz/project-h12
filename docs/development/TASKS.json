@@ -377,8 +377,8 @@
       ],
       "branch": "feat/h12-campus-realism-rebuild",
       "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
-      "remoteSha": "00a1d867d465ab2b26f97d3d35c7878bbaf7d39c",
-      "shortSha": "00a1d867d465",
+      "remoteSha": "2083f04545cac9e3204d5997b0b5f615c0cba9d0",
+      "shortSha": "2083f04545ca",
       "remoteVerified": false,
       "status": "PENDING_REVIEW",
       "writablePaths": [
@@ -1132,13 +1132,13 @@
       "wave": 1,
       "owner": "Lead-Integrator",
       "branch": "feat/h12-campus-realism-rebuild",
-      "remoteSha": "00a1d867d465ab2b26f97d3d35c7878bbaf7d39c",
+      "remoteSha": "2083f04545cac9e3204d5997b0b5f615c0cba9d0",
       "writablePaths": [
         "tests/*.test.ts",
         "tools/gis/test_gis.py"
       ],
       "acceptanceCriteria": [
-        "26/26 Vitest test files (283/283 tests, including 9/9 in tests/review-fixes-regression.test.ts with 600 s deadlock-free shuttle/traffic sims, guarded activity interact, and unified PauseDrawer keybindings) PASS in 4.78 s with zero Three.js/DOM imports in packages/gameplay; 5/5 GIS unit tests PASS"
+        "26/26 Vitest test files (283/283 tests, including 9/9 in tests/review-fixes-regression.test.ts with 600 s deadlock-free shuttle/traffic sims + parked-on-lane bypass + 3-wide barricade, guarded activity interact, and unified PauseDrawer keybindings) PASS in 5.22 s with zero Three.js/DOM imports in packages/gameplay; 5/5 GIS unit tests PASS"
       ],
       "status": "VERIFIED_ON_BRANCH"
     },
@@ -1148,7 +1148,7 @@
       "wave": 2,
       "owner": "Lead-Integrator",
       "branch": "feat/h12-campus-realism-rebuild",
-      "remoteSha": "00a1d867d465ab2b26f97d3d35c7878bbaf7d39c",
+      "remoteSha": "2083f04545cac9e3204d5997b0b5f615c0cba9d0",
       "writablePaths": [
         "tests/e2e/verify-campus-realism.mjs",
         "tests/e2e/verify-normal-startup.mjs",
@@ -1160,7 +1160,7 @@
         "All real-browser Brave WebGPU Playwright suites pass on integrated Wave 2 production build with 0 console, HTTP, and page errors"
       ],
       "status": "VERIFIED_ON_BRANCH",
-      "notes": "All 5 real-browser Brave 159 Metal WebGPU E2E suites PASSED on exact code SHA 00a1d867d465 (all 5 JSON reports independently embed buildSha 00a1d867d465 and assetManifestHash de7d9a1159ee0008, with per-scenario 0/0/0 error counters across every scenario in ordinary-startup-report.json)."
+      "notes": "All 5 real-browser Brave 159 Metal WebGPU E2E suites PASSED on exact code SHA 2083f04545ca (all 5 JSON reports independently embed buildSha 2083f04545ca and assetManifestHash de7d9a1159ee0008, with per-scenario 0/0/0 error counters across every scenario in ordinary-startup-report.json)."
     },
     {
       "id": "M45",
@@ -1168,7 +1168,7 @@
       "wave": 2,
       "owner": "Lead-Integrator",
       "branch": "feat/h12-campus-realism-rebuild",
-      "remoteSha": "00a1d867d465ab2b26f97d3d35c7878bbaf7d39c",
+      "remoteSha": "2083f04545cac9e3204d5997b0b5f615c0cba9d0",
       "writablePaths": [
         "packages/engine/src/perf/PerformanceMonitor.ts",
         "tests/perf-budget.test.ts"
@@ -1177,7 +1177,7 @@
         "7/7 perf-budget unit tests PASS; post-Wave-2 integrated Low 720p (>=30 FPS) and High 1080p (~60 FPS) WebGPU profiling pass"
       ],
       "status": "OPEN",
-      "notes": "Reopened per P1-4 honesty rule: 7/7 perf-budget unit tests PASS and draw calls dropped 2889 -> 1464..1769 with SkinnedMesh CPU hotspot eliminated, but headless Brave 159 Metal WebGPU on Apple M1 8 GB measured Low 720p 28 FPS (p95 47.0 ms) and High 1440x900 22..26 FPS (p95 47.4..67.1 ms), below the Low 720p >=30 FPS and High 1080p ~60 FPS target."
+      "notes": "Reopened per P1-4 honesty rule: 7/7 perf-budget unit tests PASS and draw calls dropped 2889 -> 1471..1764 with SkinnedMesh CPU hotspot eliminated, but headless Brave 159 Metal WebGPU on Apple M1 8 GB measured Low 720p 23 FPS (p95 99.0 ms) and High 1440x900 19..25 FPS (p95 47.2..106.7 ms), below the Low 720p >=30 FPS and High 1080p ~60 FPS target."
     },
     {
       "id": "M46",
@@ -1185,7 +1185,7 @@
       "wave": 2,
       "owner": "Lead-Integrator",
       "branch": "feat/h12-campus-realism-rebuild",
-      "remoteSha": "00a1d867d465ab2b26f97d3d35c7878bbaf7d39c",
+      "remoteSha": "2083f04545cac9e3204d5997b0b5f615c0cba9d0",
       "writablePaths": [
         "packages/engine/src/H12Engine.ts",
         "apps/web/**",
@@ -1195,7 +1195,7 @@
         "Merge all Wave 2 branches, pass typecheck/lint/test/build, earn independent cross-model APPROVE, and achieve green CI on origin/main"
       ],
       "status": "PENDING_REVIEW",
-      "notes": "All Review #1 (bb94093), Review #2 (46e8d14), and Review #3 (94c5808) findings resolved and re-verified on 00a1d867d465; independent Review #4 re-check (codex/gpt-6.3-astra), main merge, branch cleanup, and remote GitHub Actions CI pending."
+      "notes": "All Review #1 (bb94093), Review #2 (46e8d14), Review #3 (94c5808), and Review #4 (b924602) findings resolved and re-verified on 2083f04545ca; independent Review #5 re-check (codex/gpt-6.3-astra), main merge, branch cleanup, and remote GitHub Actions CI pending."
     },
     {
       "id": "M47",
@@ -1243,7 +1243,7 @@
       "owner": "R2-Development-Docs-Ledger",
       "branch": "feat/h12-campus-realism-rebuild",
       "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
-      "remoteSha": "00a1d867d465ab2b26f97d3d35c7878bbaf7d39c",
+      "remoteSha": "2083f04545cac9e3204d5997b0b5f615c0cba9d0",
       "writablePaths": [
         "docs/development/SOURCES.md",
         "docs/development/ASSETS.json",
@@ -1256,8 +1256,8 @@
         "Valid JSON verified via python3 -m json.tool and branch pushed to origin"
       ],
       "status": "VERIFIED_ON_BRANCH",
-      "notes": "Updated with verified 00a1d867d465 evidence prior to Review #4 re-check.",
-      "integratedInSha": "00a1d867d465ab2b26f97d3d35c7878bbaf7d39c"
+      "notes": "Updated with verified 2083f04545ca evidence prior to Review #5 re-check.",
+      "integratedInSha": "2083f04545cac9e3204d5997b0b5f615c0cba9d0"
     }
   ],
   "unrunVerificationGates": [
@@ -1294,12 +1294,12 @@
     },
     "wave1BranchesPushVerified": 9,
     "wave2BranchesPushVerified": 3,
-    "vitestPassingOnCodeSha": "283/283 (26 test files, 4.78 s)",
-    "gisTestsPassing": "5/5 (0.226 s)",
-    "realBrowserE2eSuitesPassing": "5/5 (Brave 159 Metal WebGPU, all 5 reports embed 00a1d867d465, 0/0/0 per-scenario errors)"
+    "vitestPassingOnCodeSha": "283/283 (26 test files, 5.22 s)",
+    "gisTestsPassing": "5/5 (0.221 s)",
+    "realBrowserE2eSuitesPassing": "5/5 (Brave 159 Metal WebGPU, all 5 reports embed 2083f04545ca, 0/0/0 per-scenario errors)"
   },
   "verifiedCodeBranch": "feat/h12-campus-realism-rebuild",
-  "verifiedCodeSha": "00a1d867d465ab2b26f97d3d35c7878bbaf7d39c",
-  "verifiedCodeShortSha": "00a1d867d465",
+  "verifiedCodeSha": "2083f04545cac9e3204d5997b0b5f615c0cba9d0",
+  "verifiedCodeShortSha": "2083f04545ca",
   "assetManifestHash": "de7d9a1159ee0008"
 }
