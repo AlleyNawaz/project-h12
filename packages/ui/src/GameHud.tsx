@@ -1423,7 +1423,7 @@ export function GameHud({
                 onClick={onToggleMap}
                 className={`min-h-[38px] shrink-0 cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium text-[#f3efe6] ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]`}
               >
-                Close (M)
+                Close ({mapKeyLabel})
               </button>
             </div>
             <Minimap

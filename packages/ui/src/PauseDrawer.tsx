@@ -270,6 +270,86 @@ export function resolveRemappableKeyBindingChange(
   };
 }
 
+export interface ExtraLegacyKeyBindingResolution {
+  nextRemappable: RemappableKeyBindings;
+  nextLegacy: KeyBindings;
+  conflictLabel: string | null;
+  swappedToCode: string | null;
+}
+
+function formatShortKeyLabel(code: string | undefined | null): string {
+  if (!code) return "";
+  const trimmed = code.trim();
+  if (trimmed.startsWith("Key") && trimmed.length === 4) return trimmed.slice(3);
+  if (trimmed.startsWith("Digit") && trimmed.length === 6) return trimmed.slice(5);
+  if (trimmed === "Space") return "Space";
+  if (trimmed === "ShiftLeft" || trimmed === "ShiftRight") return "Shift";
+  if (trimmed === "ControlLeft" || trimmed === "ControlRight") return "Ctrl";
+  return trimmed;
+}
+
+/**
+ * Pure helper resolving a legacy extra action (`jump`, `crouch`, `recover`) rebind against
+ * BOTH `RemappableKeyBindings` (including `shuttleToggle`) and `KeyBindings`, always passing
+ * through `toLegacyKeyBindings` so PauseDrawer, SaveSystem, and InputManager never diverge.
+ */
+export function resolveExtraLegacyKeyBindingChange(
+  remappable: RemappableKeyBindings,
+  legacy: KeyBindings,
+  action: keyof KeyBindings,
+  nextCode: string
+): ExtraLegacyKeyBindingResolution {
+  const sanitizedRemappable = sanitizeKeyBindings(remappable);
+  const currentLegacy = toLegacyKeyBindings(sanitizedRemappable, legacy);
+  const trimmedCode = nextCode.trim();
+  if (!trimmedCode) {
+    return {
+      nextRemappable: sanitizedRemappable,
+      nextLegacy: currentLegacy,
+      conflictLabel: null,
+      swappedToCode: null,
+    };
+  }
+
+  const previousCode = currentLegacy[action];
+  const remappableConflict =
+    REMAPPABLE_ACTIONS.find((other) => sanitizedRemappable[other] === trimmedCode) ?? null;
+
+  if (remappableConflict) {
+    const swapTarget =
+      previousCode && previousCode !== trimmedCode
+        ? previousCode
+        : DEFAULT_REMAPPABLE_KEY_BINDINGS[remappableConflict];
+    const nextRemappable = sanitizeKeyBindings({
+      ...sanitizedRemappable,
+      [remappableConflict]: swapTarget,
+    });
+    const nextLegacy = toLegacyKeyBindings(nextRemappable, {
+      ...currentLegacy,
+      [action]: trimmedCode,
+    });
+    return {
+      nextRemappable,
+      nextLegacy,
+      conflictLabel: REMAPPABLE_ACTION_LABELS[remappableConflict],
+      swappedToCode: nextRemappable[remappableConflict],
+    };
+  }
+
+  const resolution = resolveKeyBindingChange(currentLegacy, action, trimmedCode);
+  const nextRemappable = sanitizeKeyBindings({
+    ...sanitizedRemappable,
+    ...resolution.nextBindings,
+  });
+  const nextLegacy = toLegacyKeyBindings(nextRemappable, resolution.nextBindings);
+  return {
+    nextRemappable,
+    nextLegacy,
+    conflictLabel: resolution.conflictAction ? KEY_ACTION_LABELS[resolution.conflictAction] : null,
+    swappedToCode: resolution.swappedToCode,
+  };
+}
+
 export function findDuplicateKeyBindingActions(
   bindings: KeyBindings
 ): ReadonlySet<keyof KeyBindings> {
@@ -397,6 +477,11 @@ export function PauseDrawer(props: PauseDrawerProps) {
     [accessibility.keyBindings, keyBindings]
   );
 
+  const effectiveLegacyBindings: KeyBindings = useMemo(
+    () => toLegacyKeyBindings(activeRemappableBindings, keyBindings),
+    [activeRemappableBindings, keyBindings]
+  );
+
   const directoryData = useMemo(
     () => getVerifiedDirectoryEntries(directoryCategory, directoryQuery),
     [directoryCategory, directoryQuery]
@@ -466,7 +551,10 @@ export function PauseDrawer(props: PauseDrawerProps) {
           ...accessibility,
           keyBindings: resolution.nextBindings,
         };
-        const nextLegacy = toLegacyKeyBindings(resolution.nextBindings, keyBindings);
+        const nextLegacy = toLegacyKeyBindings(resolution.nextBindings, effectiveLegacyBindings);
+        const bumpedExtra = EXTRA_LEGACY_ACTIONS.find(
+          (extra) => effectiveLegacyBindings[extra] !== nextLegacy[extra]
+        );
         onUpdateAccessibility(nextAccessibility);
         onUpdateKeyBindings(nextLegacy);
         onSettingsChange?.({
@@ -486,6 +574,13 @@ export function PauseDrawer(props: PauseDrawerProps) {
           setRebindNotice({
             tone: "warning",
             text: `Key conflict resolved: ${event.code} was assigned to ${conflictLabel}. Assigned ${event.code} to ${targetLabel}. ${swappedText}`,
+          });
+        } else if (bumpedExtra) {
+          const targetLabel = REMAPPABLE_ACTION_LABELS[rebindingRemappable];
+          const extraLabel = KEY_ACTION_LABELS[bumpedExtra];
+          setRebindNotice({
+            tone: "warning",
+            text: `Key conflict resolved: ${event.code} was assigned to ${extraLabel}. Assigned ${event.code} to ${targetLabel}. Reassigned ${extraLabel} to ${nextLegacy[bumpedExtra]}.`,
           });
         } else {
           setRebindNotice({
@@ -510,39 +605,40 @@ export function PauseDrawer(props: PauseDrawerProps) {
           return;
         }
 
-        const resolution = resolveKeyBindingChange(keyBindings, rebindingLegacy, event.code);
-        const syncedRemappable = sanitizeKeyBindings({
-          ...activeRemappableBindings,
-          ...resolution.nextBindings,
-        });
+        const resolution = resolveExtraLegacyKeyBindingChange(
+          activeRemappableBindings,
+          effectiveLegacyBindings,
+          rebindingLegacy,
+          event.code
+        );
         const nextAccessibility: AccessibilitySettings = {
           ...accessibility,
-          keyBindings: syncedRemappable,
+          keyBindings: resolution.nextRemappable,
         };
         onUpdateAccessibility(nextAccessibility);
-        onUpdateKeyBindings(resolution.nextBindings);
+        onUpdateKeyBindings(resolution.nextLegacy);
         onSettingsChange?.({
           graphics,
           audio,
           accessibility: nextAccessibility,
-          keyBindings: resolution.nextBindings,
+          keyBindings: resolution.nextLegacy,
         });
         setRebindingLegacy(null);
 
-        if (resolution.conflictAction) {
+        const assignedCode = resolution.nextLegacy[rebindingLegacy];
+        if (resolution.conflictLabel) {
           const targetLabel = KEY_ACTION_LABELS[rebindingLegacy];
-          const conflictLabel = KEY_ACTION_LABELS[resolution.conflictAction];
           const swappedText = resolution.swappedToCode
-            ? `Swapped ${conflictLabel} to ${resolution.swappedToCode}.`
-            : `Cleared previous binding on ${conflictLabel}.`;
+            ? `Swapped ${resolution.conflictLabel} to ${resolution.swappedToCode}.`
+            : `Updated ${resolution.conflictLabel} safely.`;
           setRebindNotice({
             tone: "warning",
-            text: `Key conflict resolved: ${event.code} was already assigned to ${conflictLabel}. Assigned ${event.code} to ${targetLabel}. ${swappedText}`,
+            text: `Key conflict resolved: ${event.code} was already assigned to ${resolution.conflictLabel}. Assigned ${assignedCode} to ${targetLabel}. ${swappedText}`,
           });
         } else {
           setRebindNotice({
             tone: "info",
-            text: `Assigned ${event.code} to ${KEY_ACTION_LABELS[rebindingLegacy]}.`,
+            text: `Assigned ${assignedCode} to ${KEY_ACTION_LABELS[rebindingLegacy]}.`,
           });
         }
         return;
@@ -563,10 +659,10 @@ export function PauseDrawer(props: PauseDrawerProps) {
     rebindingRemappable,
     rebindingLegacy,
     activeRemappableBindings,
+    effectiveLegacyBindings,
     accessibility,
     graphics,
     audio,
-    keyBindings,
     onUpdateAccessibility,
     onUpdateKeyBindings,
     onSettingsChange,
@@ -576,7 +672,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
   if (!open) return null;
 
   const motionClass = accessibility.reducedMotion ? "transition-none" : "transition";
-  const duplicateActions = findDuplicateKeyBindingActions(keyBindings);
+  const duplicateActions = findDuplicateKeyBindingActions(effectiveLegacyBindings);
   const speechVolume =
     typeof audio.speechVolume === "number" && Number.isFinite(audio.speechVolume)
       ? audio.speechVolume
@@ -849,7 +945,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                   onClick={props.onRecover}
                   className={`cursor-pointer rounded border border-[#f3efe6]/20 bg-[#222722] px-4 py-3 text-left text-sm font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
                 >
-                  Recover Position (R)
+                  Recover Position ({formatShortKeyLabel(effectiveLegacyBindings.recover) || "R"})
                   <span className="mt-0.5 block text-xs text-[#c8c2b6]">
                     Returns player or vehicle safely to clear ground
                   </span>
@@ -1935,7 +2031,7 @@ export function PauseDrawer(props: PauseDrawerProps) {
                     {EXTRA_LEGACY_ACTIONS.map((action) => {
                       const isListening = rebindingLegacy === action;
                       const hasCollision = duplicateActions.has(action);
-                      const bindingValue = keyBindings[action] || "Unassigned";
+                      const bindingValue = effectiveLegacyBindings[action] || "Unassigned";
                       return (
                         <button
                           key={action}

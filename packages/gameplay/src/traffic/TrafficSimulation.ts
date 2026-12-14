@@ -1628,10 +1628,13 @@ export class TrafficSimulation {
         const lat = Math.abs(dx * pose.leftX + dz * pose.leftZ);
         const centerDist = Math.hypot(dx, dz);
         const closeZoneConflict =
-          isLargeVehicleZone && ahead > -1.0 && centerDist < halfLen + zone.radiusM + 1.0;
+          isLargeVehicleZone &&
+          ahead > 0.25 &&
+          lat < halfWidth + zone.radiusM + 1.25 &&
+          centerDist < halfLen + zone.radiusM + 1.0;
         const lookaheadM = isLargeVehicleZone ? dynamicZoneLookaheadM : 18.0;
-        const latMarginM = isLargeVehicleZone ? 1.35 : 0.45;
-        const minAheadM = isLargeVehicleZone ? -0.25 : 0.2;
+        const latMarginM = isLargeVehicleZone ? 1.25 : 0.45;
+        const minAheadM = isLargeVehicleZone ? 0.25 : 0.2;
         if (
           closeZoneConflict ||
           (ahead > minAheadM &&

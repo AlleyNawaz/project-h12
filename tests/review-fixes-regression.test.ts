@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   ALL_PLAYABLE_VEHICLE_SPECS,
+  DEFAULT_KEY_BINDINGS,
   DEFAULT_REMAPPABLE_KEY_BINDINGS,
   getH12World,
   toLegacyKeyBindings,
@@ -25,6 +26,7 @@ import {
   clearCharacterTemplateCache,
   createArrivalClearedTrafficNetwork,
   formatKeyCodeLabel,
+  H12Engine,
   InputManager,
   parseCharacterGlbBuffer,
   setCharacterTemplateLoader,
@@ -33,6 +35,7 @@ import {
 import { PlayerAvatar } from "../packages/engine/src/entities/PlayerAvatar";
 import { PhysicsWorld } from "../packages/engine/src/physics/PhysicsWorld";
 import { SHOWCASE_SHOPFRONT_PLACEMENTS } from "../packages/engine/src/world/WorldBuilder";
+import { resolveExtraLegacyKeyBindingChange } from "../packages/ui/src/PauseDrawer";
 
 const PUBLIC_ROOT = path.resolve(process.cwd(), "apps/web/public");
 
@@ -318,8 +321,15 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     }
   });
 
-  it("P2-2: extended 600-second coupled shuttle + traffic simulation maintains >= 4.0 m separation on both default and runtime arrival-cleared networks", () => {
-    const runCoupledSimulation = (useRuntimeNetwork: boolean): number => {
+  it("P2-2: extended 600-second coupled shuttle + traffic simulation maintains >= 4.0 m car separation, >= 8.5 m inter-shuttle separation, and zero deadlocks on both networks", () => {
+    const runCoupledSimulation = (
+      useRuntimeNetwork: boolean
+    ): {
+      minCarShuttleDistM: number;
+      minShuttleShuttleDistM: number;
+      maxNonBoardingStationarySec: number;
+      minLapsCompleted: number;
+    } => {
       const shuttleSim = new CampusShuttleSystem({ enableAmbientQueues: false });
       const trafficSim = new TrafficSimulation(
         useRuntimeNetwork ? createArrivalClearedTrafficNetwork() : createDefaultH12TrafficNetwork()
@@ -340,7 +350,10 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
           ]
         : [];
 
-      let minCenterDistM = Number.POSITIVE_INFINITY;
+      let minCarShuttleDistM = Number.POSITIVE_INFINITY;
+      let minShuttleShuttleDistM = Number.POSITIVE_INFINITY;
+      const stationarySec = [0, 0];
+      let maxNonBoardingStationarySec = 0;
       const dt = 1 / 60;
 
       for (let tick = 0; tick < 600 * 60; tick++) {
@@ -371,27 +384,93 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
         });
 
         const shuttles = shuttleSim.getShuttles();
+        if (shuttles.length >= 2) {
+          const s0 = shuttles[0]!;
+          const s1 = shuttles[1]!;
+          const ssDist = Math.hypot(
+            s0.position[0] - s1.position[0],
+            s0.position[1] - s1.position[1]
+          );
+          if (ssDist < minShuttleShuttleDistM) minShuttleShuttleDistM = ssDist;
+        }
         const vehicles = trafficSim.getVehicles();
-        for (const sh of shuttles) {
+        for (let k = 0; k < shuttles.length; k++) {
+          const sh = shuttles[k]!;
+          if (sh.speedMs < 0.05 && sh.phase !== "boarding") {
+            stationarySec[k] = (stationarySec[k] ?? 0) + dt;
+            if (stationarySec[k]! > maxNonBoardingStationarySec) {
+              maxNonBoardingStationarySec = stationarySec[k]!;
+            }
+          } else {
+            stationarySec[k] = 0;
+          }
           for (const car of vehicles) {
             if (car.offscreen || car.parkingPhase === "parked") continue;
             const d = Math.hypot(
               sh.position[0] - car.position[0],
               sh.position[1] - car.position[1]
             );
-            if (d < minCenterDistM) minCenterDistM = d;
+            if (d < minCarShuttleDistM) minCarShuttleDistM = d;
           }
         }
       }
-      return minCenterDistM;
+      const endShuttles = shuttleSim.getShuttles();
+      const minLapsCompleted = Math.min(...endShuttles.map((s) => s.lapsCompleted));
+      return {
+        minCarShuttleDistM,
+        minShuttleShuttleDistM,
+        maxNonBoardingStationarySec,
+        minLapsCompleted,
+      };
     };
 
-    const defaultNetMinDist = runCoupledSimulation(false);
-    expect(defaultNetMinDist).toBeGreaterThanOrEqual(4.0);
+    const defaultRes = runCoupledSimulation(false);
+    expect(defaultRes.minCarShuttleDistM).toBeGreaterThanOrEqual(4.0);
+    expect(defaultRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
+    expect(defaultRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
+    expect(defaultRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
 
-    const runtimeNetMinDist = runCoupledSimulation(true);
-    expect(runtimeNetMinDist).toBeGreaterThanOrEqual(4.0);
+    const runtimeRes = runCoupledSimulation(true);
+    expect(runtimeRes.minCarShuttleDistM).toBeGreaterThanOrEqual(4.0);
+    expect(runtimeRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
+    expect(runtimeRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
+    expect(runtimeRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
   }, 20000);
+
+  it("P2-3: pending campus activity prompt blocks handleInteract() NPC dialogue and openFoodMenu()", () => {
+    const campusActivities = new CampusActivitiesManager();
+    expect(campusActivities.startActivity("act_central_library_study").ok).toBe(true);
+    campusActivities.advanceActivity(2.0, 218.0, 317.5);
+    expect(campusActivities.getSnapshot().pendingPrompt).not.toBeNull();
+
+    let npcLookupCalls = 0;
+    const engineStub = Object.create(H12Engine.prototype) as Record<string, unknown>;
+    engineStub.state = "running";
+    engineStub.audio = { unlock: () => undefined, playCue: () => undefined };
+    engineStub.campusActivities = campusActivities;
+    engineStub.activeFoodMenu = null;
+    engineStub.activeDialogue = null;
+    engineStub.mapOpen = false;
+    engineStub.photoMode = false;
+    engineStub.occupancy = { getSnapshot: () => ({ phase: "OnFoot" }) };
+    engineStub.physics = { getPlayerPosition: () => ({ x: 218.0, y: 1.0, z: 317.5 }) };
+    engineStub.npcTraffic = {
+      findNearestStoryNpc: () => {
+        npcLookupCalls += 1;
+        return { id: "npc_tariq", name: "Tariq Ilyas" };
+      },
+    };
+    engineStub.input = { exitPointerLock: () => undefined };
+    engineStub.emitHudSnapshot = () => undefined;
+
+    (engineStub as unknown as H12Engine).handleInteract();
+    (engineStub as unknown as H12Engine).openFoodMenu("stall_naveed_canteen");
+
+    expect(npcLookupCalls).toBe(0);
+    expect(engineStub.activeDialogue).toBeNull();
+    expect(engineStub.activeFoodMenu).toBeNull();
+    expect(campusActivities.getSnapshot().pendingPrompt).not.toBeNull();
+  });
 
   it("P2-4: restoring an empty activity ledger resets completed activities so rewards are not suppressed", () => {
     const mgr = new CampusActivitiesManager();
@@ -446,5 +525,22 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     expect(projected.jump).toBe(bindings.jump);
     expect(projected.crouch).toBe(bindings.crouch);
     expect(projected.recover).toBe(bindings.recover);
+
+    // Review #3 P2: rebinding legacy Recover onto KeyB (Shuttle) swaps cleanly across BOTH maps
+    const extraRes = resolveExtraLegacyKeyBindingChange(
+      DEFAULT_REMAPPABLE_KEY_BINDINGS,
+      DEFAULT_KEY_BINDINGS,
+      "recover",
+      "KeyB"
+    );
+    expect(extraRes.conflictLabel).toBe("Board / Alight Shuttle");
+    expect(extraRes.nextLegacy.recover).toBe("KeyB");
+    expect(extraRes.nextRemappable.shuttleToggle).toBe("KeyR");
+
+    const engineInput = new InputManager();
+    engineInput.setKeyBindings({ ...extraRes.nextRemappable, ...extraRes.nextLegacy });
+    const applied = engineInput.getKeyBindings();
+    expect(applied.recover).toBe(extraRes.nextLegacy.recover);
+    expect(applied.shuttleToggle).toBe(extraRes.nextRemappable.shuttleToggle);
   });
 });

@@ -1942,6 +1942,7 @@ export class H12Engine {
   public handleInteract(): void {
     if (this.state !== "running") return;
     this.audio.unlock();
+    if (this.hasPendingActivityPrompt()) return;
     if (this.activeFoodMenu) {
       this.closeFoodMenu();
       return;
@@ -1950,6 +1951,7 @@ export class H12Engine {
       this.advanceDialogue();
       return;
     }
+    if (this.mapOpen || this.photoMode) return;
     if (this.occupancy.getSnapshot().phase !== "OnFoot") return;
 
     const playerPos = this.physics.getPlayerPosition();
@@ -2097,6 +2099,7 @@ export class H12Engine {
   }
 
   public openFoodMenu(stallId: FoodStallId = "stall_naveed_canteen"): void {
+    if (this.hasPendingActivityPrompt()) return;
     const stall = FOOD_STALLS.find((s) => s.id === stallId) ?? FOOD_STALLS[0];
     if (!stall) return;
     this.input.exitPointerLock();
@@ -2395,7 +2398,7 @@ export class H12Engine {
     this.pushNotification(
       "vehicle",
       "Electric Shuttle Boarded",
-      `Riding ${boardable.shuttle.name} (Seat ${boardRes.seatIndex + 1}/6) toward ${boardRes.nextStopName ?? "next stop"}. Press B to request stop.`,
+      `Riding ${boardable.shuttle.name} (Seat ${boardRes.seatIndex + 1}/6) toward ${boardRes.nextStopName ?? "next stop"}. Press ${shuttleKey} to request stop.`,
       "success",
       4.2
     );

@@ -156,11 +156,12 @@ const RAW_LOOP_CONTROL_WAYPOINTS: ReadonlyArray<RawControlWaypoint> = [
   { point: [-74.0, 326.0] },
   { point: [-14.0, 344.0] },
   { point: [54.0, 344.0] },
-  { point: [84.0, 324.0] },
-  { point: [110.0, 286.0] },
-  { point: [158.0, 278.0] },
-  { point: [196.0, 279.0] },
-  { point: [213.0, 293.0] },
+  { point: [84.0, 366.0] },
+  { point: [134.0, 374.0] },
+  { point: [186.0, 374.0] },
+  { point: [228.0, 364.0] },
+  { point: [236.0, 328.0] },
+  { point: [238.0, 304.0] },
 ];
 
 const COMMUTER_NAMES: ReadonlyArray<string> = [
@@ -1007,10 +1008,12 @@ export class CampusShuttleSystem {
     obstacles: ReadonlyArray<ShuttleObstacle>
   ): {
     blocked: boolean;
+    blockedByShuttle: boolean;
     minClearanceM: number;
     obstacleLateralOffsetM: number;
   } {
     let blocked = false;
+    let blockedByShuttle = false;
     let minClearanceM = Number.POSITIVE_INFINITY;
     let obstacleLateralOffsetM = 0;
 
@@ -1030,14 +1033,19 @@ export class CampusShuttleSystem {
 
       const stopWindowM = isVehicleObstacle ? dynamicLookaheadM : this.obstacleStopDistanceM;
       const corridorHalfM =
-        SHUTTLE_CORRIDOR_HALF_WIDTH_M + radiusM + (isVehicleObstacle ? 1.45 : 0);
+        SHUTTLE_CORRIDOR_HALF_WIDTH_M + radiusM + (isVehicleObstacle ? 1.35 : 0);
       const clearanceM = longDist - radiusM - (isVehicleObstacle ? 2.65 : 0);
       const centerDistM = Math.hypot(dx, dz);
+      // Only treat vehicles strictly ahead (longDist > 0.25) as blocking; vehicles already abreast
+      // or behind clear out cleanly as the shuttle advances instead of locking both vehicles in place.
       const closeVehicleConflict =
-        isVehicleObstacle && longDist > -1.2 && centerDistM < radiusM + 3.1;
+        isVehicleObstacle &&
+        longDist > 0.25 &&
+        Math.abs(latDist) < corridorHalfM &&
+        centerDistM < radiusM + 3.1;
       if (
         closeVehicleConflict ||
-        (longDist > (isVehicleObstacle ? -0.5 : 0.25) &&
+        (longDist > 0.25 &&
           clearanceM < stopWindowM &&
           Math.abs(latDist) < corridorHalfM)
       ) {
@@ -1050,7 +1058,7 @@ export class CampusShuttleSystem {
       }
     }
 
-    // Also guard against tailgating the other shuttle on the same loop
+    // Reciprocal shuttle-to-shuttle occupancy guard: never tailgate or overtake another shuttle
     for (const other of this.shuttles) {
       if (other.id === shuttle.id) continue;
       const loopGap = forwardLoopDistance(
@@ -1058,17 +1066,27 @@ export class CampusShuttleSystem {
         other.routeDistanceM,
         this.route.totalLengthM
       );
-      if (loopGap > 0.1 && loopGap < INTER_SHUTTLE_GAP_M) {
-        const clearanceM = loopGap - 5.65;
+      const dx = other.position[0] - shuttle.position[0];
+      const dz = other.position[1] - shuttle.position[1];
+      const euclideanDist = Math.hypot(dx, dz);
+      const fwdDist = dx * pose.fwdX + dz * pose.fwdZ;
+
+      if (
+        (loopGap > 0.01 && loopGap < INTER_SHUTTLE_GAP_M) ||
+        (euclideanDist < 12.0 && fwdDist > 0.1)
+      ) {
+        const effectiveGap = Math.min(loopGap, euclideanDist);
+        const clearanceM = effectiveGap - 8.5;
+        blocked = true;
+        blockedByShuttle = true;
         if (clearanceM < minClearanceM) {
-          blocked = true;
-          minClearanceM = Math.max(0.2, clearanceM);
+          minClearanceM = Math.max(0.1, clearanceM);
           obstacleLateralOffsetM = 0;
         }
       }
     }
 
-    return { blocked, minClearanceM, obstacleLateralOffsetM };
+    return { blocked, blockedByShuttle, minClearanceM, obstacleLateralOffsetM };
   }
 
   private executeStopExchange(shuttle: InternalShuttle, stopIndex: number): void {
@@ -1199,40 +1217,61 @@ export class CampusShuttleSystem {
       const candidateS = wrapLoopDistance(shuttle.routeDistanceM + advanceM, totalLen);
       const lateralMag = Math.sin(Math.PI * progress) * RECOVERY_MAX_LATERAL_M;
 
-      const isPoseClearOfVehicles = (pose: ShuttleRouteSample): boolean => {
+      const isPoseClearOfVehicles = (pose: ShuttleRouteSample, sCandidate: number): boolean => {
         for (let i = 0; i < obstacles.length; i++) {
           const obs = obstacles[i]!;
           if (!Number.isFinite(obs.x) || !Number.isFinite(obs.z)) continue;
           const r = Number.isFinite(obs.radiusM) && obs.radiusM > 0 ? obs.radiusM : 0.6;
           if (r < 1.5) continue; // Small pedestrian/cone bypasses use normal lateral sweep
           const d = Math.hypot(pose.x - obs.x, pose.z - obs.z);
-          if (d < r + 2.65) {
+          if (d < r + 2.55) {
+            return false;
+          }
+        }
+        // Reciprocal shuttle occupancy guard: never allow recovery maneuver to approach another shuttle
+        for (const other of this.shuttles) {
+          if (other.id === shuttle.id) continue;
+          const d = Math.hypot(pose.x - other.position[0], pose.z - other.position[1]);
+          if (d < 9.0) {
+            return false;
+          }
+          const fwdGap = forwardLoopDistance(sCandidate, other.routeDistanceM, totalLen);
+          if (fwdGap < 9.0) {
             return false;
           }
         }
         return true;
       };
 
-      let nextPose = sampleClosedRoute(
-        this.route,
-        candidateS,
-        shuttle.recoveryBypassSign * lateralMag
-      );
-      if (!isPoseClearOfVehicles(nextPose)) {
-        const altPose = sampleClosedRoute(
-          this.route,
-          candidateS,
-          -shuttle.recoveryBypassSign * lateralMag
-        );
-        if (isPoseClearOfVehicles(altPose)) {
-          shuttle.recoveryBypassSign = shuttle.recoveryBypassSign === 1 ? -1 : 1;
-          nextPose = altPose;
-        } else {
-          // Hold safely without advancing into an occupied vehicle corridor until it clears
-          shuttle.speedMs = 0;
-          shuttle.phase = "yield_blocked";
-          return;
+      const candidateOffsets = [
+        shuttle.recoveryBypassSign * lateralMag,
+        -shuttle.recoveryBypassSign * lateralMag,
+        shuttle.recoveryBypassSign * Math.max(lateralMag, RECOVERY_MAX_LATERAL_M),
+        -shuttle.recoveryBypassSign * Math.max(lateralMag, RECOVERY_MAX_LATERAL_M),
+      ];
+      let nextPose: ShuttleRouteSample | null = null;
+      for (const offset of candidateOffsets) {
+        const probe = sampleClosedRoute(this.route, candidateS, offset);
+        if (isPoseClearOfVehicles(probe, candidateS)) {
+          if (offset * shuttle.recoveryBypassSign < 0) {
+            shuttle.recoveryBypassSign = shuttle.recoveryBypassSign === 1 ? -1 : 1;
+          }
+          nextPose = probe;
+          break;
         }
+      }
+
+      if (!nextPose) {
+        // Hold safely without entering an occupied vehicle/shuttle corridor, while STILL advancing
+        // the recovery timer so recovery can NEVER freeze indefinitely.
+        shuttle.recoveryTimerSec = nextTimerSec;
+        shuttle.speedMs = 0;
+        shuttle.phase = "yield_blocked";
+        if (shuttle.recoveryTimerSec <= 0) {
+          shuttle.recoveryActive = false;
+          shuttle.blockedDurationSec = 0;
+        }
+        return;
       }
 
       shuttle.recoveryTimerSec = nextTimerSec;
@@ -1300,8 +1339,8 @@ export class CampusShuttleSystem {
       shuttle.position = [updatedPose.x, updatedPose.z];
       shuttle.yawRad = updatedPose.yawRad;
 
-      // Bounded recovery after blocked > blockedRecoverySec (6.0 s)
-      if (shuttle.blockedDurationSec > this.blockedRecoverySec) {
+      // Bounded recovery after blocked > blockedRecoverySec (6.0 s) — NEVER overtake another shuttle
+      if (!blockage.blockedByShuttle && shuttle.blockedDurationSec > this.blockedRecoverySec) {
         shuttle.recoveryCount += 1;
         shuttle.recoveryActive = true;
         shuttle.recoveryTimerSec = RECOVERY_MANEUVER_DURATION_SEC;
@@ -1309,6 +1348,8 @@ export class CampusShuttleSystem {
         shuttle.recoveryBypassSign = blockage.obstacleLateralOffsetM >= 0 ? -1 : 1;
         shuttle.blockedDurationSec = 0;
         shuttle.phase = "cruising";
+      } else if (blockage.blockedByShuttle) {
+        shuttle.blockedDurationSec = 0;
       }
       return;
     }
