@@ -1,20 +1,29 @@
 "use client";
 
-import type { H12WorldData, MissionDef, MissionObjective, StoryNpc } from "@h12/content";
 import {
-  ACTION_ARENA_ENTRY,
-  type ArenaSnapshot,
-  type AtmosphereState,
-  type EconomyStateSnapshot,
-  type NotificationCategory,
-  type OccupancySnapshot,
-  type PlayerVitalsSnapshot,
-  type ZoneKind,
+  UNVERIFIED_LOCATION_LABEL,
+  type H12WorldData,
+  type MissionDef,
+  type MissionObjective,
+  type StoryNpc,
+} from "@h12/content";
+import type {
+  ArenaSnapshot,
+  AtmosphereState,
+  EconomyStateSnapshot,
+  NotificationCategory,
+  OccupancySnapshot,
+  PlayerVitalsSnapshot,
+  ShuttleServiceHudSnapshot,
+  ZoneKind,
 } from "@h12/gameplay";
 import { useEffect } from "react";
-import { Minimap } from "./Minimap";
-
-const ARENA_FAST_TRAVEL_LABEL = "South Ring Quarry Arena (Fictional)";
+import {
+  Minimap,
+  type MinimapRouteGuidance,
+  type MinimapShuttlePosition,
+  type MinimapShuttleStop,
+} from "./Minimap";
 
 export interface HudTelemetryData {
   backend: string;
@@ -59,6 +68,7 @@ export interface HudAccessibilityOptions {
   highContrastHud: boolean;
   reducedMotion: boolean;
   uiScale: number;
+  subtitleScale?: number;
 }
 
 export interface HudDialogueChoice {
@@ -99,6 +109,28 @@ export interface HudBuildIdentity {
   preset: string;
   buildSha: string;
   assetManifestHash?: string | null;
+}
+
+export interface HudCampusActivityPromptOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface HudCampusActivityPrompt {
+  readonly question: string;
+  readonly options: ReadonlyArray<HudCampusActivityPromptOption>;
+}
+
+export interface HudCampusActivityState {
+  readonly activeTitle: string | null;
+  readonly progressFraction: number;
+  readonly statusMessage: string | null;
+  readonly nearbyPrompt: string | null;
+  readonly pendingPrompt?: HudCampusActivityPrompt | null;
+}
+
+export interface HudRouteGuidance extends MinimapRouteGuidance {
+  readonly distanceM: number;
 }
 
 export interface GameHudViewProps {
@@ -164,7 +196,24 @@ export interface GameHudViewProps {
   populationStatus?: HudPopulationStatus | null;
   onRetryAssets?: () => void;
   buildIdentity?: HudBuildIdentity | null;
+  shuttleService?: ShuttleServiceHudSnapshot | null;
+  boundaryWarning?: string | null;
+  onReturnToCampus?: () => void;
+  campusActivity?: HudCampusActivityState | null;
+  onSubmitActivityChoice?: (choiceIndex: number) => void;
+  onCancelActivity?: () => void;
+  routeGuidance?: HudRouteGuidance | null;
+  onSetRouteGuidance?: (landmarkId: string | null) => void;
+  shuttlePositions?: ReadonlyArray<MinimapShuttlePosition>;
+  shuttleStops?: ReadonlyArray<MinimapShuttleStop>;
+  onTravelToArcade?: () => void;
+  shuttleKeyLabel?: string;
+  mapKeyLabel?: string;
+  photoKeyLabel?: string;
+  interactKeyLabel?: string;
 }
+
+const NEARBY_SHUTTLE_STOP_RADIUS_M = 28;
 
 function clampPercent(value: number, max: number): number {
   if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0) {
@@ -178,6 +227,13 @@ function clampUiScale(value: number | undefined): number {
     return 1.0;
   }
   return Math.max(0.85, Math.min(1.35, value));
+}
+
+function clampSubtitleScale(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return 1.0;
+  }
+  return Math.max(0.85, Math.min(1.6, value));
 }
 
 function scaledPx(basePx: number, scale: number): string {
@@ -241,11 +297,28 @@ export function GameHud({
   populationStatus,
   onRetryAssets,
   buildIdentity,
+  shuttleService = null,
+  boundaryWarning = null,
+  onReturnToCampus,
+  campusActivity = null,
+  onSubmitActivityChoice,
+  onCancelActivity,
+  routeGuidance = null,
+  onSetRouteGuidance,
+  shuttlePositions,
+  shuttleStops,
+  onTravelToArcade,
+  shuttleKeyLabel = "B",
+  mapKeyLabel = "M",
+  photoKeyLabel = "P",
+  interactKeyLabel = "E",
 }: GameHudViewProps) {
   const effectiveHighContrast = accessibility?.highContrastHud ?? highContrast;
   const subtitlesEnabled = accessibility?.subtitles ?? true;
   const reducedMotion = accessibility?.reducedMotion ?? false;
   const uiScale = clampUiScale(accessibility?.uiScale);
+  const subtitleScale = clampSubtitleScale(accessibility?.subtitleScale);
+  const effectiveSubtitleScale = uiScale * subtitleScale;
 
   const motionClass = reducedMotion ? "transition-none" : "transition";
   const barWidthMotion = reducedMotion
@@ -259,9 +332,12 @@ export function GameHud({
     ? "bg-[#080a08]/96 border-[#f3efe6]/75"
     : "bg-[#141714]/88 border-[#f3efe6]/20";
 
-  // Keyboard shortcuts for active dialogue choices (1..9, Escape) and food stall menu (Escape)
+  const activeActivityPrompt =
+    !activeDialogue && !activeFoodMenu && !mapOpen ? campusActivity?.pendingPrompt ?? null : null;
+
+  // Keyboard shortcuts for active dialogue choices (1..9, Escape), food stall menu (Escape), and campus activity prompts (1..9)
   useEffect(() => {
-    if (!activeDialogue && !activeFoodMenu) return;
+    if (!activeDialogue && !activeFoodMenu && !activeActivityPrompt) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -306,6 +382,31 @@ export function GameHud({
             onSelectDialogueChoice(choice.id);
           }
         }
+        return;
+      }
+
+      if (activeActivityPrompt) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          onCancelActivity?.();
+          return;
+        }
+        if (
+          !isTextInput &&
+          onSubmitActivityChoice &&
+          event.key >= "1" &&
+          event.key <= "9"
+        ) {
+          const idx = Number(event.key) - 1;
+          if (idx >= 0 && idx < activeActivityPrompt.options.length) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            onSubmitActivityChoice(idx);
+          }
+        }
       }
     };
 
@@ -318,6 +419,9 @@ export function GameHud({
     onCloseDialogue,
     activeFoodMenu,
     onCloseFoodMenu,
+    activeActivityPrompt,
+    onSubmitActivityChoice,
+    onCancelActivity,
   ]);
 
   const resolvedVitals: PlayerVitalsSnapshot = vitals ?? {
@@ -333,6 +437,9 @@ export function GameHud({
 
   const resolvedZoneKind: ZoneKind =
     zoneKind ?? (arena?.inArena ? "fictional_action_arena" : "campus_peaceful");
+
+  const resolvedLandmarkLabel =
+    nearestLandmark.trim().length > 0 ? nearestLandmark : UNVERIFIED_LOCATION_LABEL;
 
   const healthPct = clampPercent(resolvedVitals.health, resolvedVitals.maxHealth);
   const staminaPct = clampPercent(resolvedVitals.stamina, resolvedVitals.maxStamina);
@@ -378,10 +485,38 @@ export function GameHud({
         ? activeDialogueLanguageTag
         : "Roman Urdu";
 
+  // Live NUST Electric Shuttle visibility (M28-T04): active when player is riding or near a stop
+  const isRidingShuttle = Boolean(shuttleService && shuttleService.playerRiding);
+  const isNearShuttleStop = Boolean(
+    shuttleService &&
+      shuttleService.serviceActive &&
+      (shuttleService.canBoardNearbyShuttle ||
+        shuttleService.nearestStopDistanceM <= NEARBY_SHUTTLE_STOP_RADIUS_M)
+  );
+  const showShuttleCard = Boolean(shuttleService && (isRidingShuttle || isNearShuttleStop));
+  const shuttleNextStopName = shuttleService
+    ? isRidingShuttle
+      ? shuttleService.ridingNextStopName ?? shuttleService.nearestStopName
+      : shuttleService.nearestStopName
+    : "";
+  const shuttleEtaSec = shuttleService
+    ? Math.max(
+        0,
+        Math.ceil(
+          isRidingShuttle
+            ? shuttleService.ridingEtaToNextStopSec ?? shuttleService.nextShuttleEtaSec
+            : shuttleService.nextShuttleEtaSec
+        )
+      )
+    : 0;
+
+  const activityProgressPct = clampPercent(campusActivity?.progressFraction ?? 0, 1);
+
   if (photoMode) {
     return (
       <div
         data-ui-scale={uiScale.toFixed(2)}
+        data-subtitle-scale={subtitleScale.toFixed(2)}
         data-reduced-motion={reducedMotion ? "true" : "false"}
         data-high-contrast={effectiveHighContrast ? "true" : "false"}
         className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-5 text-[#f3efe6]"
@@ -389,7 +524,9 @@ export function GameHud({
         <div className="flex items-start justify-between">
           <div className={`pointer-events-auto rounded border px-3.5 py-2 text-xs ${panelBg}`}>
             <p className="font-mono uppercase text-[#d4923a]">Sector H-12 Photo Mode</p>
-            <p className="mt-0.5 text-[#d4cec2]">Drag viewport to frame shot. Press P or Esc to exit.</p>
+            <p className="mt-0.5 text-[#d4cec2]">
+              Drag viewport to frame shot. Press {photoKeyLabel} or Esc to exit.
+            </p>
           </div>
           {lastPhotoDataUrl && (
             <div className={`pointer-events-auto flex items-center gap-3 rounded border p-2 ${panelBg}`}>
@@ -434,11 +571,12 @@ export function GameHud({
   return (
     <div
       data-ui-scale={uiScale.toFixed(2)}
+      data-subtitle-scale={subtitleScale.toFixed(2)}
       data-reduced-motion={reducedMotion ? "true" : "false"}
       data-high-contrast={effectiveHighContrast ? "true" : "false"}
       className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4 text-[#f3efe6]"
     >
-      {/* Top Row: Location / Zone Badge / Clock / Credits + Mission & Arena Overlays */}
+      {/* Top Row: Location / Zone Badge / Shuttle Card + Boundary Banner + Mission / Activity / Arena Overlays */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 max-w-xs space-y-2">
           <div className={`pointer-events-auto rounded border px-3.5 py-2.5 ${panelBg}`}>
@@ -450,15 +588,15 @@ export function GameHud({
             <p
               className="mt-0.5 truncate font-semibold text-[#f3efe6]"
               style={{ fontSize: scaledPx(14, uiScale) }}
-              title={nearestLandmark}
+              title={resolvedLandmarkLabel}
             >
-              {nearestLandmark}
+              {resolvedLandmarkLabel}
             </p>
             <div className="mt-1.5 flex items-center">
               {resolvedZoneKind === "fictional_action_arena" ? (
                 <span className="inline-flex items-center gap-1.5 rounded-xs border border-[#d4923a]/70 bg-[#2b2113] px-2 py-0.5 text-[11px] font-medium text-[#f2be6b]">
                   <span className="font-mono font-semibold">[ARENA]</span>
-                  <span>South Ring Arena (Fictional)</span>
+                  <span>South Ring Arena (Fictional Arcade)</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#c2e0bc]">
@@ -473,6 +611,111 @@ export function GameHud({
               </p>
             )}
           </div>
+
+          {/* Active Route Guidance Readout (M13-T04) */}
+          {routeGuidance && (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-label="Active campus route guidance"
+              className={`pointer-events-auto flex items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${
+                effectiveHighContrast
+                  ? "border-[#8be0b0] bg-[#080a08]/96"
+                  : "border-[#48b87d]/60 bg-[#111d16]/92"
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 font-mono text-[10px] font-semibold uppercase text-[#8be0b0]">
+                    [ROUTE]
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] text-[#c7edd8]">
+                    {Math.max(0, Math.round(routeGuidance.distanceM))} m
+                  </span>
+                </div>
+                <p
+                  className="truncate font-medium text-[#f3efe6]"
+                  title={routeGuidance.destinationName}
+                >
+                  {routeGuidance.destinationName}
+                </p>
+              </div>
+              {onSetRouteGuidance && (
+                <button
+                  type="button"
+                  onClick={() => onSetRouteGuidance(null)}
+                  className={`shrink-0 cursor-pointer rounded border border-[#48b87d]/55 px-2 py-0.5 font-mono text-[10px] font-medium text-[#d5f8e5] ${motionClass} hover:border-[#f2be6b] hover:text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8be0b0]`}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Live NUST Electric Shuttle HUD Card (M28-T04) */}
+          {showShuttleCard && shuttleService && (
+            <section
+              aria-label="NUST Electric Shuttle Status"
+              className={`rounded border px-3 py-2.5 text-xs ${
+                effectiveHighContrast
+                  ? "border-[#8be0b0] bg-[#080a08]/96"
+                  : "border-[#3f9d6c]/65 bg-[#101c15]/92"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[#48b87d]/25 pb-1.5">
+                <span className="font-mono text-[11px] font-semibold uppercase text-[#8be0b0]">
+                  NUST Electric Shuttle
+                </span>
+                <span className="rounded-xs border border-[#48b87d]/50 bg-[#183024] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#c7f5dc]">
+                  {isRidingShuttle
+                    ? shuttleService.stopRequested
+                      ? "Stop Req"
+                      : "On Board"
+                    : shuttleService.canBoardNearbyShuttle
+                      ? "Boarding"
+                      : "Approaching"}
+                </span>
+              </div>
+
+              <div className="mt-1.5 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#c7ded0]">
+                    {isRidingShuttle ? "Next Stop" : "Stop"}
+                  </span>
+                  <span className="truncate font-semibold text-[#f3efe6]">
+                    {shuttleNextStopName}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 pt-0.5 font-mono text-[11px]">
+                  <div className="rounded-xs bg-[#17281f] px-1.5 py-1">
+                    <span className="block text-[9px] uppercase text-[#a9ccb8]">ETA</span>
+                    <span className="font-semibold text-[#f2be6b]">{shuttleEtaSec}s</span>
+                  </div>
+                  <div className="rounded-xs bg-[#17281f] px-1.5 py-1">
+                    <span className="block text-[9px] uppercase text-[#a9ccb8]">Seats</span>
+                    <span className="font-semibold text-[#f3efe6]">
+                      {shuttleService.availableSeats} / {shuttleService.capacity}
+                    </span>
+                  </div>
+                  <div className="rounded-xs bg-[#17281f] px-1.5 py-1">
+                    <span className="block text-[9px] uppercase text-[#a9ccb8]">Queue</span>
+                    <span className="font-semibold text-[#c7f5dc]">
+                      {shuttleService.nearestStopQueueLength}
+                    </span>
+                  </div>
+                </div>
+                <p className="pt-1 font-mono text-[11px] font-medium text-[#b8f3d2]">
+                  {isRidingShuttle
+                    ? shuttleService.stopRequested
+                      ? `Stop requested. Press ${shuttleKeyLabel} to Request Stop / Alight at doors.`
+                      : `Press ${shuttleKeyLabel} to Request Stop / Alight`
+                    : shuttleService.canBoardNearbyShuttle
+                      ? `Press ${shuttleKeyLabel} to Board`
+                      : `${shuttleService.nextShuttleName} arriving. Press ${shuttleKeyLabel} to Board when docked.`}
+                </p>
+              </div>
+            </section>
+          )}
 
           {populationStatus &&
             (Boolean(populationStatus.degradedWarning) || populationStatus.failedCount > 0) && (
@@ -554,7 +797,36 @@ export function GameHud({
           )}
         </div>
 
-        {/* Top-Right Column: Active Mission Card + Fictional Action Arena Overlay */}
+        {/* Center-Top Finite Campus Boundary Turnaround Banner (M11-T02) */}
+        <div className="flex min-w-0 flex-1 flex-col items-center">
+          {boundaryWarning && boundaryWarning.trim().length > 0 && (
+            <div
+              role="alert"
+              aria-live="polite"
+              className={`pointer-events-auto flex max-w-md flex-wrap items-center justify-center gap-2.5 rounded border px-3.5 py-2 text-center text-xs shadow-lg ${
+                effectiveHighContrast
+                  ? "border-[#f2be6b] bg-[#080a08]/98 text-[#ffffff]"
+                  : "border-[#d4923a]/80 bg-[#271e11]/95 text-[#f7e7c9]"
+              }`}
+            >
+              <span className="font-mono text-[11px] font-semibold uppercase text-[#f2be6b]">
+                [PERIMETER]
+              </span>
+              <span className="font-medium">{boundaryWarning}</span>
+              {onReturnToCampus && (
+                <button
+                  type="button"
+                  onClick={onReturnToCampus}
+                  className={`min-h-[32px] cursor-pointer rounded bg-[#d4923a] px-2.5 py-1 text-[11px] font-semibold text-[#141614] ${motionClass} hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
+                >
+                  Return to Campus
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right Column: Active Mission Card + Campus Activity Progress + Fictional Action Arena Overlay */}
         <div className="flex shrink-0 flex-col items-end gap-2">
           {activeMission && activeObjective && (
             <section
@@ -584,6 +856,65 @@ export function GameHud({
               {objectiveTimerRemaining !== null && (
                 <p className="mt-1 font-mono text-xs text-[#f2be6b]">
                   Time Remaining: {Math.max(0, Math.ceil(objectiveTimerRemaining))}s
+                </p>
+              )}
+            </section>
+          )}
+
+          {/* Active Campus Activity Card (M31): Lecture / Library Study / Sports / Club */}
+          {campusActivity && campusActivity.activeTitle && (
+            <section
+              aria-label="Active Campus Activity"
+              className={`pointer-events-auto w-72 max-w-[calc(100vw-2rem)] rounded border px-3.5 py-3 ${
+                effectiveHighContrast
+                  ? "border-[#8be0b0] bg-[#080a08]/96"
+                  : "border-[#48b87d]/60 bg-[#121c16]/94"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] font-semibold uppercase text-[#8be0b0]">
+                  [ACTIVITY]
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-xs font-semibold text-[#f3efe6]">
+                    {Math.round(activityProgressPct)}%
+                  </span>
+                  {onCancelActivity && (
+                    <button
+                      type="button"
+                      onClick={onCancelActivity}
+                      className={`cursor-pointer rounded border border-[#f3efe6]/25 px-2 py-0.5 text-[10px] font-medium text-[#e4ddd0] ${motionClass} hover:border-[#df7857] hover:text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </div>
+              <p
+                className="mt-1 font-semibold text-[#f3efe6]"
+                style={{ fontSize: scaledPx(13, uiScale) }}
+              >
+                {campusActivity.activeTitle}
+              </p>
+              <div
+                role="progressbar"
+                aria-label={`${campusActivity.activeTitle} progress`}
+                aria-valuenow={Math.round(activityProgressPct)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="mt-2 h-1.5 w-full overflow-hidden rounded-xs bg-[#212d25]"
+              >
+                <div
+                  className={`h-full bg-[#48b87d] ${barWidthMotion}`}
+                  style={{ width: `${activityProgressPct}%` }}
+                />
+              </div>
+              {campusActivity.statusMessage && (
+                <p
+                  className="mt-1.5 leading-snug text-[#d4ded7]"
+                  style={{ fontSize: scaledPx(12, uiScale) }}
+                >
+                  {campusActivity.statusMessage}
                 </p>
               )}
             </section>
@@ -723,6 +1054,16 @@ export function GameHud({
                     Exit Mode
                   </button>
                 )}
+
+                {onReturnToCampus && (
+                  <button
+                    type="button"
+                    onClick={onReturnToCampus}
+                    className={`min-h-[36px] w-full cursor-pointer rounded border border-[#48b87d]/60 bg-[#13241b] px-3 py-1.5 text-xs font-semibold text-[#b8f3d2] ${motionClass} hover:border-[#8be0b0] hover:bg-[#193024] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8be0b0]`}
+                  >
+                    Return to Campus
+                  </button>
+                )}
               </div>
 
               <p className="mt-2 border-t border-[#f3efe6]/12 pt-1.5 font-mono text-[11px] text-[#d4cec2]">
@@ -734,8 +1075,74 @@ export function GameHud({
       </div>
 
       {/* Subtle Center Reticle when Pointer Locked */}
-      {pointerLocked && !activeDialogue && !mapOpen && !activeFoodMenu && (
+      {pointerLocked && !activeDialogue && !mapOpen && !activeFoodMenu && !activeActivityPrompt && (
         <div className="pointer-events-none fixed left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#f3efe6]/75" />
+      )}
+
+      {/* Interactive Campus Activity Prompt Overlay (M31) */}
+      {activeActivityPrompt && campusActivity && (
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label={campusActivity.activeTitle ?? "Campus Activity Prompt"}
+          className={`pointer-events-auto mx-auto mb-3 w-full max-w-xl rounded-md border p-4 shadow-2xl ${
+            effectiveHighContrast
+              ? "border-[#8be0b0] bg-[#080a08]/98"
+              : "border-[#48b87d]/65 bg-[#121b15]/96"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-semibold uppercase text-[#8be0b0]">
+              {campusActivity.activeTitle ?? "Campus Activity"}
+            </span>
+            {onCancelActivity && (
+              <button
+                type="button"
+                onClick={onCancelActivity}
+                className={`cursor-pointer rounded border border-[#f3efe6]/25 px-2.5 py-1 text-[11px] text-[#e4ddd0] ${motionClass} hover:border-[#df7857] hover:text-[#f3efe6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f2be6b]`}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+          <p
+            className="mt-2 leading-relaxed text-[#f3efe6]"
+            style={{ fontSize: scaledPx(14, uiScale) }}
+          >
+            {activeActivityPrompt.question}
+          </p>
+          <div role="group" aria-label="Campus activity options" className="mt-3 space-y-2">
+            {activeActivityPrompt.options.map((option, idx) => (
+              <button
+                key={option.id}
+                type="button"
+                disabled={!onSubmitActivityChoice}
+                onClick={() => onSubmitActivityChoice?.(idx)}
+                className={`flex min-h-[42px] w-full cursor-pointer items-center gap-3 rounded border px-3.5 py-2 text-left ${motionClass} ${
+                  effectiveHighContrast
+                    ? "border-[#f3efe6]/60 bg-[#121612] text-[#ffffff] hover:border-[#8be0b0]"
+                    : "border-[#f3efe6]/20 bg-[#19231d] text-[#f3efe6] hover:border-[#48b87d] hover:bg-[#1f2e25]"
+                } focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8be0b0] disabled:cursor-not-allowed disabled:opacity-50`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#48b87d]/70 bg-[#152c20] font-mono text-xs font-semibold text-[#9be4bc]"
+                >
+                  {idx + 1}
+                </span>
+                <span
+                  className="font-medium text-[#f3efe6]"
+                  style={{ fontSize: scaledPx(13, uiScale) }}
+                >
+                  {option.label}
+                </span>
+              </button>
+            ))}
+          </div>
+          <p className="mt-2.5 font-mono text-[11px] text-[#b8c8be]">
+            Press 1-{activeActivityPrompt.options.length} or click a response
+          </p>
+        </div>
       )}
 
       {/* Active NPC Dialogue Overlay with Accessible Subtitles & Branching Choices */}
@@ -781,7 +1188,7 @@ export function GameHud({
 
           <p
             className="mt-3 leading-relaxed text-[#f3efe6]"
-            style={{ fontSize: scaledPx(14, uiScale) }}
+            style={{ fontSize: scaledPx(14, effectiveSubtitleScale) }}
           >
             {activeDialogue.replyText ??
               activeDialogue.nodeText ??
@@ -798,7 +1205,7 @@ export function GameHud({
               </div>
               <p
                 className="mt-1 leading-relaxed text-[#ece7dc]"
-                style={{ fontSize: scaledPx(13, uiScale) }}
+                style={{ fontSize: scaledPx(13, effectiveSubtitleScale) }}
               >
                 {activeDialogueUrduDraft}
               </p>
@@ -854,7 +1261,7 @@ export function GameHud({
               </span>
             ) : (
               <span className="font-mono text-[11px] text-[#d4cec2]">
-                Press E to continue or Esc to close
+                Press {interactKeyLabel} to continue or Esc to close
               </span>
             )}
             <div className="flex items-center gap-2">
@@ -872,8 +1279,8 @@ export function GameHud({
                   className={`min-h-[38px] cursor-pointer rounded bg-[#d4923a] px-4 py-1.5 text-xs font-semibold text-[#141614] ${motionClass} hover:bg-[#e5a650] active:bg-[#c2822e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3efe6]`}
                 >
                   {activeDialogue.lineIndex + 1 < activeDialogue.npc.dialogueLines.length
-                    ? "Next (E)"
-                    : "Finish (E)"}
+                    ? `Next (${interactKeyLabel})`
+                    : `Finish (${interactKeyLabel})`}
                 </button>
               )}
             </div>
@@ -1001,38 +1408,23 @@ export function GameHud({
               onToggleMap();
             }
           }}
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#0d0f0d]/80 p-4"
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#0d0f0d]/82 p-4"
         >
-          <div className="flex max-h-[92vh] w-full max-w-[568px] flex-col items-center gap-3 overflow-y-auto rounded-md border border-[#f3efe6]/20 bg-[#171a17] p-5 shadow-2xl">
-            <div className="flex w-full flex-wrap items-center justify-between gap-3">
-              <div>
+          <div className="flex max-h-[92vh] w-full max-w-[600px] flex-col gap-3 overflow-y-auto rounded-md border border-[#f3efe6]/20 bg-[#171a17] p-5 shadow-2xl">
+            <div className="flex w-full flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
                 <h2 className="text-base font-semibold text-[#f3efe6]">Sector H-12 Campus Map</h2>
                 <p className="text-xs text-[#d4cec2]">
-                  Click any campus landmark or the South Ring Arena to fast-travel there. Map geometry © OpenStreetMap contributors.
+                  Search verified NUST landmarks, filter categories, set route guidance, or fast-travel. Map geometry © OpenStreetMap contributors.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onFastTravel(
-                      ACTION_ARENA_ENTRY[0],
-                      ACTION_ARENA_ENTRY[2],
-                      ARENA_FAST_TRAVEL_LABEL
-                    )
-                  }
-                  className={`min-h-[38px] cursor-pointer rounded border border-[#d4923a]/65 bg-[#292115] px-2.5 py-1.5 text-xs font-medium text-[#f2be6b] ${motionClass} hover:border-[#f2be6b] hover:bg-[#352a19] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]`}
-                >
-                  South Ring Arena
-                </button>
-                <button
-                  type="button"
-                  onClick={onToggleMap}
-                  className={`min-h-[38px] cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium text-[#f3efe6] ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]`}
-                >
-                  Close (M)
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={onToggleMap}
+                className={`min-h-[38px] shrink-0 cursor-pointer rounded border border-[#f3efe6]/25 px-3 py-1.5 text-xs font-medium text-[#f3efe6] ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a]`}
+              >
+                Close ({mapKeyLabel})
+              </button>
             </div>
             <Minimap
               world={world}
@@ -1044,9 +1436,14 @@ export function GameHud({
               traffic={trafficMinimap}
               size={520}
               interactive
-              showArenaZone
               arenaCheckpointPos={arenaCheckpointPos}
               onSelectLandmark={onFastTravel}
+              routeGuidance={routeGuidance}
+              onSetRouteGuidance={onSetRouteGuidance}
+              shuttlePositions={shuttlePositions}
+              shuttleStops={shuttleStops}
+              onTravelToArcade={onTravelToArcade}
+              reducedMotion={reducedMotion}
             />
           </div>
         </div>
@@ -1140,8 +1537,11 @@ export function GameHud({
                 traffic={trafficMinimap}
                 size={164}
                 rangeMeters={210}
-                showArenaZone
                 arenaCheckpointPos={arenaCheckpointPos}
+                routeGuidance={routeGuidance}
+                shuttlePositions={shuttlePositions}
+                shuttleStops={shuttleStops}
+                reducedMotion={reducedMotion}
               />
             </button>
           </div>
@@ -1161,7 +1561,7 @@ export function GameHud({
             >
               <p
                 className="leading-snug text-[#f3efe6]"
-                style={{ fontSize: scaledPx(13, uiScale) }}
+                style={{ fontSize: scaledPx(13, effectiveSubtitleScale) }}
               >
                 <span className="font-semibold text-[#f2be6b]">{subtitleBanner.speaker}: </span>
                 <span>{subtitleBanner.text}</span>
@@ -1169,7 +1569,7 @@ export function GameHud({
               {subtitleBanner.urduDraft && (
                 <p
                   className="mt-1 text-[#d4cec2]"
-                  style={{ fontSize: scaledPx(12, uiScale) }}
+                  style={{ fontSize: scaledPx(12, effectiveSubtitleScale) }}
                 >
                   {subtitleBanner.urduDraft}
                 </p>
@@ -1185,6 +1585,20 @@ export function GameHud({
               {interactionPrompt}
             </div>
           )}
+
+          {!interactionPrompt &&
+            !activeDialogue &&
+            !activeFoodMenu &&
+            campusActivity &&
+            !campusActivity.activeTitle &&
+            campusActivity.nearbyPrompt && (
+              <div
+                className="rounded border border-[#48b87d]/65 bg-[#121f17]/94 px-4 py-2 font-medium text-[#e6f7ed]"
+                style={{ fontSize: scaledPx(12, uiScale) }}
+              >
+                {campusActivity.nearbyPrompt}
+              </div>
+            )}
 
           {visibleNotifications.slice(0, 2).map((n) => {
             const titleColor =
@@ -1225,14 +1639,14 @@ export function GameHud({
               onClick={onToggleMap}
               className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
             >
-              Map [M]
+              Map [{mapKeyLabel}]
             </button>
             <button
               type="button"
               onClick={onTogglePhotoMode}
               className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
             >
-              Photo [P]
+              Photo [{photoKeyLabel}]
             </button>
             <button
               type="button"

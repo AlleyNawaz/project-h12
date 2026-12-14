@@ -1,7 +1,7 @@
 /**
  * Deterministic simulation-time adult student daily-life, routing, avoidance,
  * cafeteria seat reservation, rain sheltering, and LOD continuity scheduler
- * for the fictional Sector H-12 campus spine.
+ * for the NUST Sector H-12 campus spine.
  *
  * Pure TypeScript with zero Three.js or DOM dependencies.
  */
@@ -95,6 +95,10 @@ export interface CampusStudentAgent {
   readonly id: string;
   readonly name: string;
   readonly age: number;
+  readonly hometown: string;
+  readonly isExchangeStudent: boolean;
+  readonly heightScale: number;
+  readonly academicSchool: string;
   readonly modelKey: StudentModelKey;
   readonly outfitStyle: string;
   readonly socialGroupId: string;
@@ -237,7 +241,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_academic_kc",
     kind: "academic_commons",
-    label: "Knowledge Commons Entrance",
+    label: "NUST Central Library Entrance",
     position: [214, 306],
     radiusM: 4.5,
     isCovered: false,
@@ -246,7 +250,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_academic_ch",
     kind: "academic_commons",
-    label: "Civic Hall Entrance",
+    label: "NUST Main Office Entrance",
     position: [222, 256],
     radiusM: 4.5,
     isCovered: false,
@@ -255,7 +259,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_library_frontage",
     kind: "library_frontage",
-    label: "Library Shaded Study Steps",
+    label: "NUST Central Library Shaded Study Steps",
     position: [204, 314],
     radiusM: 4.0,
     isCovered: false,
@@ -273,7 +277,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_society_plaza",
     kind: "society_plaza",
-    label: "Society Noticeboard & Showcase Plaza",
+    label: "NUST Central Library Society Plaza",
     position: [218, 310],
     radiusM: 4.5,
     isCovered: false,
@@ -281,7 +285,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_sports_lawn",
     kind: "sports_lawn",
-    label: "Athletics Sports Lawn",
+    label: "Sports Complex Lawn",
     position: [234, -4],
     radiusM: 8.5,
     isCovered: false,
@@ -289,7 +293,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_transit_stop",
     kind: "transit_stop",
-    label: "Scholar Avenue Transit Stop",
+    label: "Jinnah Auditorium & Scholars Avenue Shuttle Stop",
     position: [212, 184],
     radiusM: 5.0,
     isCovered: false,
@@ -297,7 +301,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_rain_shelter_civic",
     kind: "rain_shelter",
-    label: "Civic Hall Covered Colonnade",
+    label: "NUST Main Office Covered Colonnade",
     position: [222, 254],
     radiusM: 4.5,
     isCovered: true,
@@ -313,7 +317,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_rain_shelter_west",
     kind: "rain_shelter",
-    label: "Concordia West Colonnade Shelter",
+    label: "Concordia 2 Colonnade Shelter",
     position: [-196, 198],
     radiusM: 4.5,
     isCovered: true,
@@ -321,7 +325,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_arrival_promenade",
     kind: "society_plaza",
-    label: "Arrival Promenade & Noticeboard Walk",
+    label: "NUST Central Library Arrival Promenade",
     position: [218, 294],
     radiusM: 6.0,
     isCovered: false,
@@ -329,7 +333,7 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_transit_plaza_chat",
     kind: "society_plaza",
-    label: "Transit Plaza Social Courtyard",
+    label: "Scholars Avenue Transit Plaza Courtyard",
     position: [229, 300],
     radiusM: 5.0,
     isCovered: false,
@@ -337,10 +341,42 @@ export const CAMPUS_ACTIVITY_ANCHORS: readonly CampusActivityAnchor[] = [
   {
     id: "anchor_rain_shelter_commons",
     kind: "rain_shelter",
-    label: "Knowledge Commons Porch Overhang",
+    label: "NUST Central Library Porch Overhang",
     position: [214, 304],
     radiusM: 4.5,
     isCovered: true,
+  },
+  {
+    id: "anchor_seecs_courtyard",
+    kind: "academic_commons",
+    label: "SEECS Courtyard",
+    position: [22, 276],
+    radiusM: 5.0,
+    isCovered: false,
+  },
+  {
+    id: "anchor_sada_courtyard",
+    kind: "academic_commons",
+    label: "SADA Architecture Courtyard",
+    position: [-128, -124],
+    radiusM: 5.5,
+    isCovered: false,
+  },
+  {
+    id: "anchor_concordia_one",
+    kind: "society_plaza",
+    label: "Concordia 1 Dining Terrace",
+    position: [-18, -158],
+    radiusM: 5.5,
+    isCovered: false,
+  },
+  {
+    id: "anchor_medical_centre",
+    kind: "transit_stop",
+    label: "NUST Medical Centre Walkway",
+    position: [218.5, 118],
+    radiusM: 4.5,
+    isCovered: false,
   },
 ];
 
@@ -389,20 +425,29 @@ const SPINE_FALLBACK_WAYPOINTS: readonly (readonly [number, number])[] = [
 ];
 
 const GREETING_LINES: readonly string[] = [
-  "Assalam-o-Alaikum! Good luck with classes today.",
-  "Salam! Heading over to Knowledge Commons?",
+  "Assalam-o-Alaikum! Good luck with lectures today.",
+  "Salam! Heading over to NUST Central Library?",
   "Hey there, Naveed's fresh chai is on right now.",
-  "Good morning! The plaza gets busy between lectures.",
+  "Good morning! Scholars Avenue gets busy between lectures at SEECS and S3H.",
   "Salam! Are you checking out the society noticeboard?",
-  "Hey! Watch the footpath bend near Civic Hall.",
-  "Assalam-o-Alaikum! Nice breeze across Sector H-12 today.",
-  "Salam! See you around the showcase courtyard later.",
+  "Hey! Watch the footpath bend near NUST Main Office and Jinnah Auditorium.",
+  "Assalam-o-Alaikum! Nice breeze across NUST Sector H-12 today.",
+  "Salam! See you around Concordia 1 or the Sports Complex later.",
 ];
+
+export const STUDENT_HEIGHT_SCALE_RANGE = {
+  min: 0.94,
+  max: 1.07,
+} as const;
 
 interface StudentRosterTemplate {
   readonly id: string;
   readonly name: string;
   readonly age: number;
+  readonly hometown: string;
+  readonly isExchangeStudent: boolean;
+  readonly heightScale: number;
+  readonly academicSchool: string;
   readonly modelKey: StudentModelKey;
   readonly outfitStyle: string;
   readonly socialGroupId: string;
@@ -411,30 +456,30 @@ interface StudentRosterTemplate {
 }
 
 const STUDENT_ROSTER: readonly StudentRosterTemplate[] = [
-  { id: "stu_01", name: "Amina Farooq", age: 21, modelKey: "woman_casual", outfitStyle: "linen_kameez_dupatta", socialGroupId: "grp_robotics", baseWalkSpeedMs: 1.38, greetingCooldownSec: 22 },
-  { id: "stu_02", name: "Saad Mahmood", age: 22, modelKey: "man_casual", outfitStyle: "cotton_kurta_denim", socialGroupId: "grp_robotics", baseWalkSpeedMs: 1.44, greetingCooldownSec: 24 },
-  { id: "stu_03", name: "Hira Qazi", age: 20, modelKey: "woman_formal", outfitStyle: "studio_kurti_trousers", socialGroupId: "grp_robotics", baseWalkSpeedMs: 1.32, greetingCooldownSec: 23 },
-  { id: "stu_04", name: "Usman Javed", age: 23, modelKey: "man_casual2", outfitStyle: "polo_tapered_chinos", socialGroupId: "grp_robotics", baseWalkSpeedMs: 1.48, greetingCooldownSec: 25 },
-  { id: "stu_05", name: "Maham Khalid", age: 19, modelKey: "woman_adventurer", outfitStyle: "campus_cardigan_jeans", socialGroupId: "grp_architecture", baseWalkSpeedMs: 1.36, greetingCooldownSec: 22 },
-  { id: "stu_06", name: "Daniyal Raza", age: 24, modelKey: "man_suit", outfitStyle: "studio_overshirt_chinos", socialGroupId: "grp_architecture", baseWalkSpeedMs: 1.41, greetingCooldownSec: 26 },
-  { id: "stu_07", name: "Ayesha Nadeem", age: 21, modelKey: "woman_suit", outfitStyle: "society_blazer_casual", socialGroupId: "grp_architecture", baseWalkSpeedMs: 1.34, greetingCooldownSec: 24 },
-  { id: "stu_08", name: "Farhan Saleem", age: 22, modelKey: "man_adventurer", outfitStyle: "campus_hoodie_denim", socialGroupId: "grp_architecture", baseWalkSpeedMs: 1.5, greetingCooldownSec: 22 },
-  { id: "stu_09", name: "Sana Waheed", age: 25, modelKey: "woman_casual", outfitStyle: "light_shawl_kurti", socialGroupId: "grp_debate", baseWalkSpeedMs: 1.3, greetingCooldownSec: 25 },
-  { id: "stu_10", name: "Kamran Iqbal", age: 20, modelKey: "man_casual", outfitStyle: "cotton_kurta_chinos", socialGroupId: "grp_debate", baseWalkSpeedMs: 1.42, greetingCooldownSec: 23 },
-  { id: "stu_11", name: "Nimra Aziz", age: 23, modelKey: "woman_formal", outfitStyle: "embroidered_kurti_jeans", socialGroupId: "grp_debate", baseWalkSpeedMs: 1.28, greetingCooldownSec: 24 },
-  { id: "stu_12", name: "Taimoor Hassan", age: 22, modelKey: "man_casual2", outfitStyle: "oxford_shirt_trousers", socialGroupId: "grp_debate", baseWalkSpeedMs: 1.45, greetingCooldownSec: 27 },
-  { id: "stu_13", name: "Rabia Shafiq", age: 21, modelKey: "woman_suit", outfitStyle: "linen_kameez_shawl", socialGroupId: "grp_study_circle", baseWalkSpeedMs: 1.31, greetingCooldownSec: 22 },
-  { id: "stu_14", name: "Omer Aslam", age: 26, modelKey: "man_suit", outfitStyle: "postgrad_jacket_chinos", socialGroupId: "grp_study_circle", baseWalkSpeedMs: 1.37, greetingCooldownSec: 24 },
-  { id: "stu_15", name: "Kinza Bashir", age: 19, modelKey: "woman_casual", outfitStyle: "pastel_kurti_dupatta", socialGroupId: "grp_study_circle", baseWalkSpeedMs: 1.33, greetingCooldownSec: 23 },
-  { id: "stu_16", name: "Haris Munir", age: 24, modelKey: "man_casual", outfitStyle: "denim_overshirt_kurta", socialGroupId: "grp_study_circle", baseWalkSpeedMs: 1.4, greetingCooldownSec: 25 },
-  { id: "stu_17", name: "Zoya Akram", age: 20, modelKey: "woman_adventurer", outfitStyle: "field_jacket_jeans", socialGroupId: "grp_photography", baseWalkSpeedMs: 1.39, greetingCooldownSec: 22 },
-  { id: "stu_18", name: "Salman Gillani", age: 23, modelKey: "man_adventurer", outfitStyle: "utility_vest_chinos", socialGroupId: "grp_photography", baseWalkSpeedMs: 1.46, greetingCooldownSec: 24 },
-  { id: "stu_19", name: "Eshaal Anwar", age: 21, modelKey: "woman_formal", outfitStyle: "cotton_suit_dupatta", socialGroupId: "grp_photography", baseWalkSpeedMs: 1.35, greetingCooldownSec: 23 },
-  { id: "stu_20", name: "Waqas Rashid", age: 22, modelKey: "man_casual2", outfitStyle: "campus_polo_denim", socialGroupId: "grp_photography", baseWalkSpeedMs: 1.43, greetingCooldownSec: 26 },
-  { id: "stu_21", name: "Fatima Jahangir", age: 25, modelKey: "woman_casual", outfitStyle: "athletic_warmups_kurti", socialGroupId: "grp_futsal", baseWalkSpeedMs: 1.49, greetingCooldownSec: 22 },
-  { id: "stu_22", name: "Adeel Abbasi", age: 20, modelKey: "man_casual", outfitStyle: "futsal_jersey_joggers", socialGroupId: "grp_futsal", baseWalkSpeedMs: 1.52, greetingCooldownSec: 24 },
-  { id: "stu_23", name: "Mariam Sohail", age: 22, modelKey: "woman_adventurer", outfitStyle: "track_top_trousers", socialGroupId: "grp_futsal", baseWalkSpeedMs: 1.5, greetingCooldownSec: 23 },
-  { id: "stu_24", name: "Zainab Latif", age: 24, modelKey: "woman_suit", outfitStyle: "athletic_windbreaker_kit", socialGroupId: "grp_futsal", baseWalkSpeedMs: 1.47, greetingCooldownSec: 25 },
+  { id: "stu_01", name: "Maham Farooq", age: 21, hometown: "Lahore", isExchangeStudent: false, heightScale: 0.96, academicSchool: "SEECS", modelKey: "woman_casual", outfitStyle: "linen_kameez_dupatta", socialGroupId: "grp_robotics", baseWalkSpeedMs: 1.38, greetingCooldownSec: 22 },
+  { id: "stu_02", name: "Farid Hakim", age: 22, hometown: "Kuala Lumpur", isExchangeStudent: true, heightScale: 1.04, academicSchool: "SEECS", modelKey: "man_casual", outfitStyle: "batik_collar_shirt_chinos", socialGroupId: "grp_robotics", baseWalkSpeedMs: 1.44, greetingCooldownSec: 24 },
+  { id: "stu_03", name: "Wanjiku Kamau", age: 21, hometown: "Nairobi", isExchangeStudent: true, heightScale: 1.01, academicSchool: "SADA", modelKey: "woman_formal", outfitStyle: "studio_tunic_trousers", socialGroupId: "grp_robotics", baseWalkSpeedMs: 1.32, greetingCooldownSec: 23 },
+  { id: "stu_04", name: "Usman Javed", age: 23, hometown: "Peshawar", isExchangeStudent: false, heightScale: 1.06, academicSchool: "SMME", modelKey: "man_casual2", outfitStyle: "polo_tapered_chinos", socialGroupId: "grp_robotics", baseWalkSpeedMs: 1.48, greetingCooldownSec: 25 },
+  { id: "stu_05", name: "Gulalai Afridi", age: 19, hometown: "Quetta", isExchangeStudent: false, heightScale: 0.95, academicSchool: "SADA", modelKey: "woman_adventurer", outfitStyle: "campus_cardigan_jeans", socialGroupId: "grp_architecture", baseWalkSpeedMs: 1.36, greetingCooldownSec: 22 },
+  { id: "stu_06", name: "Kerem Yilmaz", age: 24, hometown: "Ankara", isExchangeStudent: true, heightScale: 1.05, academicSchool: "SADA", modelKey: "man_suit", outfitStyle: "studio_overshirt_chinos", socialGroupId: "grp_architecture", baseWalkSpeedMs: 1.41, greetingCooldownSec: 26 },
+  { id: "stu_07", name: "Laiba Nadeem", age: 21, hometown: "Karachi", isExchangeStudent: false, heightScale: 0.98, academicSchool: "NBS", modelKey: "woman_suit", outfitStyle: "society_blazer_casual", socialGroupId: "grp_architecture", baseWalkSpeedMs: 1.34, greetingCooldownSec: 24 },
+  { id: "stu_08", name: "Farhan Saleem", age: 22, hometown: "Gilgit", isExchangeStudent: false, heightScale: 1.07, academicSchool: "SCEE", modelKey: "man_adventurer", outfitStyle: "campus_hoodie_denim", socialGroupId: "grp_architecture", baseWalkSpeedMs: 1.5, greetingCooldownSec: 22 },
+  { id: "stu_09", name: "Nadia Waheed", age: 25, hometown: "Multan", isExchangeStudent: false, heightScale: 0.94, academicSchool: "S3H", modelKey: "woman_casual", outfitStyle: "light_shawl_kurti", socialGroupId: "grp_debate", baseWalkSpeedMs: 1.3, greetingCooldownSec: 25 },
+  { id: "stu_10", name: "Hamza Iqbal", age: 20, hometown: "Islamabad", isExchangeStudent: false, heightScale: 1.02, academicSchool: "SNS", modelKey: "man_casual", outfitStyle: "cotton_kurta_chinos", socialGroupId: "grp_debate", baseWalkSpeedMs: 1.42, greetingCooldownSec: 23 },
+  { id: "stu_11", name: "Nimra Aziz", age: 23, hometown: "Rawalpindi", isExchangeStudent: false, heightScale: 0.97, academicSchool: "NBS", modelKey: "woman_formal", outfitStyle: "embroidered_kurti_jeans", socialGroupId: "grp_debate", baseWalkSpeedMs: 1.28, greetingCooldownSec: 24 },
+  { id: "stu_12", name: "Taimoor Hassan", age: 22, hometown: "Lahore", isExchangeStudent: false, heightScale: 1.06, academicSchool: "SCME", modelKey: "man_casual2", outfitStyle: "oxford_shirt_trousers", socialGroupId: "grp_debate", baseWalkSpeedMs: 1.45, greetingCooldownSec: 27 },
+  { id: "stu_13", name: "Leila Al-Mansoor", age: 21, hometown: "Amman", isExchangeStudent: true, heightScale: 0.99, academicSchool: "S3H", modelKey: "woman_suit", outfitStyle: "linen_kameez_shawl", socialGroupId: "grp_study_circle", baseWalkSpeedMs: 1.31, greetingCooldownSec: 22 },
+  { id: "stu_14", name: "Omer Aslam", age: 26, hometown: "Faisalabad", isExchangeStudent: false, heightScale: 1.05, academicSchool: "IGIS", modelKey: "man_suit", outfitStyle: "postgrad_jacket_chinos", socialGroupId: "grp_study_circle", baseWalkSpeedMs: 1.37, greetingCooldownSec: 24 },
+  { id: "stu_15", name: "Kinza Bashir", age: 19, hometown: "Karachi", isExchangeStudent: false, heightScale: 0.95, academicSchool: "ASAB", modelKey: "woman_casual", outfitStyle: "pastel_kurti_dupatta", socialGroupId: "grp_study_circle", baseWalkSpeedMs: 1.33, greetingCooldownSec: 23 },
+  { id: "stu_16", name: "Haris Munir", age: 24, hometown: "Peshawar", isExchangeStudent: false, heightScale: 1.03, academicSchool: "SEECS", modelKey: "man_casual", outfitStyle: "denim_overshirt_kurta", socialGroupId: "grp_study_circle", baseWalkSpeedMs: 1.4, greetingCooldownSec: 25 },
+  { id: "stu_17", name: "Mehak Akram", age: 20, hometown: "Multan", isExchangeStudent: false, heightScale: 0.98, academicSchool: "SADA", modelKey: "woman_adventurer", outfitStyle: "field_jacket_jeans", socialGroupId: "grp_photography", baseWalkSpeedMs: 1.39, greetingCooldownSec: 22 },
+  { id: "stu_18", name: "Danish Gillani", age: 23, hometown: "Quetta", isExchangeStudent: false, heightScale: 1.07, academicSchool: "SCEE", modelKey: "man_adventurer", outfitStyle: "utility_vest_chinos", socialGroupId: "grp_photography", baseWalkSpeedMs: 1.46, greetingCooldownSec: 24 },
+  { id: "stu_19", name: "Eshaal Anwar", age: 21, hometown: "Islamabad", isExchangeStudent: false, heightScale: 0.96, academicSchool: "NSHS", modelKey: "woman_formal", outfitStyle: "cotton_suit_dupatta", socialGroupId: "grp_photography", baseWalkSpeedMs: 1.35, greetingCooldownSec: 23 },
+  { id: "stu_20", name: "Tural Mammadov", age: 22, hometown: "Baku", isExchangeStudent: true, heightScale: 1.04, academicSchool: "SMME", modelKey: "man_casual2", outfitStyle: "campus_polo_denim", socialGroupId: "grp_photography", baseWalkSpeedMs: 1.43, greetingCooldownSec: 26 },
+  { id: "stu_21", name: "Fatima Jahangir", age: 25, hometown: "Gilgit", isExchangeStudent: false, heightScale: 1.0, academicSchool: "ASAB", modelKey: "woman_casual", outfitStyle: "athletic_warmups_kurti", socialGroupId: "grp_futsal", baseWalkSpeedMs: 1.49, greetingCooldownSec: 22 },
+  { id: "stu_22", name: "Adeel Abbasi", age: 20, hometown: "Abbottabad", isExchangeStudent: false, heightScale: 1.02, academicSchool: "SEECS", modelKey: "man_casual", outfitStyle: "futsal_jersey_joggers", socialGroupId: "grp_futsal", baseWalkSpeedMs: 1.52, greetingCooldownSec: 24 },
+  { id: "stu_23", name: "Mariam Sohail", age: 22, hometown: "Lahore", isExchangeStudent: false, heightScale: 0.97, academicSchool: "SNS", modelKey: "woman_adventurer", outfitStyle: "track_top_trousers", socialGroupId: "grp_futsal", baseWalkSpeedMs: 1.5, greetingCooldownSec: 23 },
+  { id: "stu_24", name: "Zainab Latif", age: 24, hometown: "Karachi", isExchangeStudent: false, heightScale: 1.01, academicSchool: "NBS", modelKey: "woman_suit", outfitStyle: "athletic_windbreaker_kit", socialGroupId: "grp_futsal", baseWalkSpeedMs: 1.47, greetingCooldownSec: 25 },
 ];
 
 interface ScheduledAssignment {
@@ -1212,6 +1257,10 @@ export class CampusScheduleSystem {
         id: template.id,
         name: template.name,
         age: template.age,
+        hometown: template.hometown,
+        isExchangeStudent: template.isExchangeStudent,
+        heightScale: template.heightScale,
+        academicSchool: template.academicSchool,
         modelKey: template.modelKey,
         outfitStyle: template.outfitStyle,
         socialGroupId: template.socialGroupId,

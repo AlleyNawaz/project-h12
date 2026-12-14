@@ -10,6 +10,9 @@ export * from "./arena/ActionArenaState";
 export * from "./campus/CampusScheduleSystem";
 export * from "./campus/FoodStallEconomy";
 export * from "./campus/DistrictPolicy";
+export * from "./activities/CampusActivitiesSystem";
+export * from "./shuttle/types";
+export * from "./shuttle/CampusShuttleSystem";
 export * from "./traffic";
 export {
   DEFAULT_ACTOR_ID,
@@ -20,8 +23,14 @@ export {
   SAVE_OCCUPANCY_RESTORE_POLICY,
   OccupancyController,
   createOccupancyState,
+  getOccupancyRole,
+  isDriverOccupancy,
+  isPassengerOccupancy,
   isSeatReservedInState,
+  isShuttlePassengerOccupancy,
   reduceOccupancy,
+  type BeginEnterParams,
+  type BeginPassengerEnterParams,
   type CollisionPolicy,
   type CompleteEnterEvent,
   type CompleteExitEvent,
@@ -33,11 +42,14 @@ export {
   type OccupancyMachineState,
   type OccupancyPhase,
   type OccupancyReduceResult,
+  type OccupancyRole,
   type OccupancySnapshot,
+  type PassengerSeatKind,
   type RejectExitEvent,
   type RequestEnterEvent,
   type RequestExitEvent,
   type RequestRecoverEvent,
+  type RequestSeatId,
   type SeatId,
   type SeatReservationEntry,
   type TickOccupancyEvent,

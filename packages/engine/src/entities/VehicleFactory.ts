@@ -1,5 +1,11 @@
 import * as THREE from "three";
-import type { VehicleSeatSocketSpec, VehicleSpec } from "@h12/content";
+import {
+  CAMPUS_BICYCLE_SPEC,
+  ELECTRIC_SHUTTLE_SPEC,
+  SHUTTLE_PASSENGER_SEAT_SOCKETS,
+  type AnyVehicleSpec,
+  type VehicleSeatSocketSpec,
+} from "@h12/content";
 import { cloneNormalizedGlb } from "../assets/AssetLoader";
 import type { VehiclePhysicsState } from "../physics/PhysicsWorld";
 
@@ -18,7 +24,7 @@ export interface VehicleSeatRuntimeSocket {
 }
 
 export interface VehicleVisualRig {
-  spec: VehicleSpec;
+  spec: AnyVehicleSpec;
   group: THREE.Group;
   wheels: THREE.Object3D[];
   frontWheelPivots: THREE.Object3D[];
@@ -29,11 +35,65 @@ export interface VehicleVisualRig {
   dispose: (scene: THREE.Scene) => void;
 }
 
+export interface CampusBicycleVisual {
+  group: THREE.Group;
+  leanGroup: THREE.Group;
+  frontSteerPivot: THREE.Group;
+  wheels: THREE.Object3D[];
+  frontWheelPivots: THREE.Object3D[];
+  crankGroup: THREE.Group;
+  seatAnchor: THREE.Object3D;
+  leftGrip: THREE.Object3D;
+  rightGrip: THREE.Object3D;
+  leftFootPeg: THREE.Object3D;
+  rightFootPeg: THREE.Object3D;
+  seatSocket: VehicleSeatRuntimeSocket;
+  headlightMat: THREE.MeshStandardMaterial;
+  brakeLightMat: THREE.MeshStandardMaterial;
+  dispose: () => void;
+}
+
+export interface ShuttleDestinationSignState {
+  stopName: string;
+  openSeats: number;
+  statusText: string;
+}
+
+export interface ShuttlePassengerSeatTargets {
+  readonly seatId: string;
+  readonly seatAnchor: THREE.Object3D;
+  readonly leftGripTarget: THREE.Object3D;
+  readonly rightGripTarget: THREE.Object3D;
+  readonly leftFootpegTarget: THREE.Object3D;
+  readonly rightFootpegTarget: THREE.Object3D;
+}
+
+export interface ElectricShuttleVisual {
+  group: THREE.Group;
+  wheels: THREE.Object3D[];
+  frontWheelPivots: THREE.Object3D[];
+  driverSeatAnchor: THREE.Object3D;
+  leftGripTarget: THREE.Object3D;
+  rightGripTarget: THREE.Object3D;
+  leftFootpegTarget: THREE.Object3D;
+  rightFootpegTarget: THREE.Object3D;
+  passengerSeatAnchors: THREE.Object3D[];
+  passengerSeatSockets: ShuttlePassengerSeatTargets[];
+  headlightMat: THREE.MeshStandardMaterial;
+  brakeLightMat: THREE.MeshStandardMaterial;
+  signboardTexture: THREE.Texture;
+  updateDestinationSign: (stopName: string, openSeats: number, statusText: string) => void;
+  setWheelMotion: (wheelSpinRad: number, steerAngleRad?: number) => void;
+  getLastDestinationSignText: () => ShuttleDestinationSignState;
+  dispose: () => void;
+}
+
 interface RigRuntimeMeta {
   wheelSpinSign: 1 | -1;
   suspensionScale: number;
   eqCompression: number;
   motorcycleLeanGroup: THREE.Group | null;
+  bicycleCrankGroup: THREE.Group | null;
   currentLeanRad: number;
 }
 
@@ -48,13 +108,20 @@ const rigMetaMap = new WeakMap<VehicleVisualRig, RigRuntimeMeta>();
 // Kenney Car Kit GLB palette grid constants (8 columns x 4 rows, flipY = false).
 const PALETTE_COLS = 8;
 const PALETTE_ROWS = 4;
-const CELL_PX = 32;
-const PALETTE_W = PALETTE_COLS * CELL_PX;
-const PALETTE_H = PALETTE_ROWS * CELL_PX;
 
-const kenneyAlbedoCache = new Map<string, THREE.DataTexture>();
-let cachedBodyOrmTex: THREE.DataTexture | null = null;
-let cachedWheelOrmTex: THREE.DataTexture | null = null;
+const licensePlateTextureCache = new Map<string, THREE.Texture>();
+let cachedShuttleLiveryTexture: THREE.Texture | null = null;
+let cachedSolarPanelTexture: THREE.Texture | null = null;
+
+/** Authentic Islamabad / Pakistani street car paint palette. */
+export const PAKISTANI_STREET_CAR_COLORS = {
+  pearlWhite: "#ecebe4",
+  metallicSilver: "#b8c1c9",
+  deepEmerald: "#144a38",
+  charcoalGraphite: "#2e343a",
+  navyMetallic: "#1b324c",
+  islamabadCabGold: "#d99d24",
+} as const;
 
 const WHEEL_NODE_SPECS: ReadonlyArray<{ name: string; isFront: boolean }> = [
   { name: "wheel-front-left", isFront: true },
@@ -64,13 +131,13 @@ const WHEEL_NODE_SPECS: ReadonlyArray<{ name: string; isFront: boolean }> = [
 ];
 
 const MODEL_DEFAULT_COLORS: ReadonlyArray<{ match: string; body: string; accent: string }> = [
-  { match: "taxi", body: "#e0a526", accent: "#25292e" },
-  { match: "delivery", body: "#e6e1d6", accent: "#44535c" },
-  { match: "suv_luxury", body: "#314252", accent: "#23282e" },
-  { match: "sedan_sports", body: "#b84432", accent: "#20252b" },
-  { match: "hatchback_sports", body: "#b65336", accent: "#1f2428" },
-  { match: "van", body: "#e8e3d9", accent: "#4b6147" },
-  { match: "sedan", body: "#c9b89e", accent: "#2d3538" },
+  { match: "taxi", body: PAKISTANI_STREET_CAR_COLORS.islamabadCabGold, accent: "#23282e" },
+  { match: "delivery", body: PAKISTANI_STREET_CAR_COLORS.pearlWhite, accent: PAKISTANI_STREET_CAR_COLORS.navyMetallic },
+  { match: "suv_luxury", body: PAKISTANI_STREET_CAR_COLORS.deepEmerald, accent: "#242a30" },
+  { match: "sedan_sports", body: PAKISTANI_STREET_CAR_COLORS.navyMetallic, accent: "#20252b" },
+  { match: "hatchback_sports", body: PAKISTANI_STREET_CAR_COLORS.metallicSilver, accent: "#23282e" },
+  { match: "van", body: PAKISTANI_STREET_CAR_COLORS.pearlWhite, accent: PAKISTANI_STREET_CAR_COLORS.deepEmerald },
+  { match: "sedan", body: PAKISTANI_STREET_CAR_COLORS.charcoalGraphite, accent: "#22272c" },
 ];
 
 function clampByte(n: number): number {
@@ -118,157 +185,298 @@ function blendRgb(a: RgbByte, b: RgbByte, t: number): RgbByte {
   };
 }
 
-function fillPaletteCell(
-  data: Uint8Array,
-  col: number,
-  row: number,
-  top: RgbByte,
-  bottom: RgbByte
-): void {
-  const x0 = col * CELL_PX;
-  const y0 = row * CELL_PX;
-  for (let ly = 0; ly < CELL_PX; ly++) {
-    const t = ly / (CELL_PX - 1);
-    const r = clampByte(top.r + (bottom.r - top.r) * t);
-    const g = clampByte(top.g + (bottom.g - top.g) * t);
-    const b = clampByte(top.b + (bottom.b - top.b) * t);
-    for (let lx = 0; lx < CELL_PX; lx++) {
-      const idx = ((y0 + ly) * PALETTE_W + (x0 + lx)) * 4;
-      data[idx] = r;
-      data[idx + 1] = g;
-      data[idx + 2] = b;
-      data[idx + 3] = 255;
-    }
+function rgbBytesToHex(rgb: RgbByte): string {
+  const toHex = (n: number) => clampByte(n).toString(16).padStart(2, "0");
+  return `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}`;
+}
+
+function createSolidFallbackTexture(r: number, g: number, b: number, a = 255): THREE.DataTexture {
+  const data = new Uint8Array(16 * 4);
+  for (let i = 0; i < 16; i++) {
+    data[i * 4] = clampByte(r);
+    data[i * 4 + 1] = clampByte(g);
+    data[i * 4 + 2] = clampByte(b);
+    data[i * 4 + 3] = clampByte(a);
   }
-}
-
-function shadedRgb(base: RgbByte, factor: number): RgbByte {
-  return {
-    r: clampByte(base.r * factor),
-    g: clampByte(base.g * factor),
-    b: clampByte(base.b * factor),
-  };
-}
-
-function makePaletteTexture(data: Uint8Array, colorSpace: THREE.ColorSpace): THREE.DataTexture {
-  const tex = new THREE.DataTexture(data, PALETTE_W, PALETTE_H, THREE.RGBAFormat);
-  tex.flipY = false;
-  tex.colorSpace = colorSpace;
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
+  const tex = new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
 
 /**
- * Generates and caches a crisp 8x4 Kenney Car Kit sRGB palette texture so every GLB renders
- * distinct metallic paint, tinted glass, matte tires, alloy rims, chrome trim, and light housings
- * without relying on missing external Textures/colormap.png files.
+ * Generates and caches a crisp Pakistani Islamabad Capital Territory (ICT - H12)
+ * license plate texture with emerald header strip, dark border, and bold registration lettering.
  */
-function getKenneyAlbedoTexture(
-  bodyHex: string,
-  accentHex: string,
-  isWheel: boolean
-): THREE.DataTexture {
-  const key = isWheel ? "wheel_shared" : `${bodyHex.toLowerCase()}|${accentHex.toLowerCase()}`;
-  const existing = kenneyAlbedoCache.get(key);
+function getIslamabadLicensePlateTexture(plateCode = "ICT - H12"): THREE.Texture {
+  const key = plateCode.trim().toUpperCase() || "ICT - H12";
+  const existing = licensePlateTextureCache.get(key);
   if (existing) return existing;
 
-  const data = new Uint8Array(PALETTE_W * PALETTE_H * 4);
-  const bodyRgb = parseHexToSrgbBytes(bodyHex, { r: 201, g: 184, b: 158 });
-  const accentRgb = parseHexToSrgbBytes(accentHex, { r: 45, g: 53, b: 56 });
-  const slateTrim = blendRgb(accentRgb, { r: 122, g: 132, b: 142 }, 0.56);
-
-  // Fill every cell with a clean neutral base first.
-  for (let row = 0; row < PALETTE_ROWS; row++) {
-    for (let col = 0; col < PALETTE_COLS; col++) {
-      fillPaletteCell(data, col, row, shadedRgb(slateTrim, 1.05), shadedRgb(slateTrim, 0.85));
-    }
+  if (typeof document === "undefined") {
+    const fallback = createSolidFallbackTexture(238, 240, 236);
+    licensePlateTextureCache.set(key, fallback);
+    return fallback;
   }
 
-  // Row 1 (c0..c7): Primary painted bodywork (sedan c6r1, hatch/delivery c3r1, suv/taxi c4r1, van c7r1).
-  const paintTop = shadedRgb(bodyRgb, 1.08);
-  const paintBot = shadedRgb(bodyRgb, 0.84);
-  for (let col = 0; col < PALETTE_COLS; col++) {
-    fillPaletteCell(data, col, 1, paintTop, paintBot);
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 72;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    const fallback = createSolidFallbackTexture(238, 240, 236);
+    licensePlateTextureCache.set(key, fallback);
+    return fallback;
   }
 
-  // Row 2: Rubber/wheel-wells (c2r2), lower bumpers/trim/hubcaps (c3r2), alloy rims (c5r2), chrome (c6r2).
-  fillPaletteCell(data, 2, 2, { r: 38, g: 42, b: 48 }, { r: 22, g: 25, b: 29 });
-  if (isWheel) {
-    // Taxi & delivery wheel hubs sample c3r2 — render them as bright machined alloy on wheel meshes.
-    fillPaletteCell(data, 3, 2, { r: 214, g: 220, b: 228 }, { r: 158, g: 166, b: 176 });
-  } else {
-    fillPaletteCell(data, 3, 2, shadedRgb(slateTrim, 1.12), shadedRgb(slateTrim, 0.78));
-  }
-  fillPaletteCell(data, 5, 2, { r: 222, g: 228, b: 235 }, { r: 162, g: 170, b: 180 });
-  fillPaletteCell(data, 6, 2, { r: 234, g: 238, b: 242 }, { r: 182, g: 190, b: 198 });
+  // Reflective pearl-white plate base
+  ctx.fillStyle = "#f4f5f0";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Row 3: Tinted automotive glass (c0r3), headlamp reflector (c1r3), taillamp reflector (c2r3).
-  fillPaletteCell(data, 0, 3, { r: 30, g: 50, b: 68 }, { r: 14, g: 24, b: 34 });
-  fillPaletteCell(data, 1, 3, { r: 255, g: 247, b: 224 }, { r: 226, g: 212, b: 178 });
-  fillPaletteCell(data, 2, 3, { r: 214, g: 42, b: 42 }, { r: 132, g: 20, b: 20 });
+  // Islamabad emerald top band
+  ctx.fillStyle = "#0e5a3c";
+  ctx.fillRect(4, 4, canvas.width - 8, 20);
 
-  const tex = makePaletteTexture(data, THREE.SRGBColorSpace);
-  kenneyAlbedoCache.set(key, tex);
+  // Outer metallic border
+  ctx.strokeStyle = "#182026";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+
+  // Top header text
+  ctx.fillStyle = "#f4f6f2";
+  ctx.font = "700 12px ui-sans-serif, system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("ISLAMABAD", canvas.width * 0.5, 14.5);
+
+  // Main bold plate registration
+  ctx.fillStyle = "#12161a";
+  ctx.font = "800 32px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText(key, canvas.width * 0.5, 48);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  licensePlateTextureCache.set(key, tex);
   return tex;
 }
 
 /**
- * Generates a linear packed PBR map (R = clearcoat, G = roughness, B = metalness)
- * matching Kenney's 8x4 UV cell layout so paint gleams with clearcoat, glass reflects HDRI skies,
- * chrome pops metallically, and rubber tires/wheel-wells remain genuinely matte.
+ * Generates and caches a crisp emerald & white side livery texture reading "NUST E-SHUTTLE"
+ * for the open-sided Sector H-12 Electric Campus Shuttle body panels.
  */
-function getKenneyOrmTexture(isWheel: boolean): THREE.DataTexture {
-  if (isWheel && cachedWheelOrmTex) return cachedWheelOrmTex;
-  if (!isWheel && cachedBodyOrmTex) return cachedBodyOrmTex;
+function getShuttleLiveryTexture(): THREE.Texture {
+  if (cachedShuttleLiveryTexture) return cachedShuttleLiveryTexture;
 
-  const data = new Uint8Array(PALETTE_W * PALETTE_H * 4);
-  const setCellOrm = (col: number, row: number, cc: number, rough: number, metal: number) => {
-    const val: RgbByte = {
-      r: clampByte(cc * 255),
-      g: clampByte(rough * 255),
-      b: clampByte(metal * 255),
-    };
-    fillPaletteCell(data, col, row, val, val);
-  };
+  if (typeof document === "undefined") {
+    cachedShuttleLiveryTexture = createSolidFallbackTexture(17, 87, 64);
+    return cachedShuttleLiveryTexture;
+  }
 
-  for (let row = 0; row < PALETTE_ROWS; row++) {
-    for (let col = 0; col < PALETTE_COLS; col++) {
-      setCellOrm(col, row, 0.2, 0.55, 0.25);
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    cachedShuttleLiveryTexture = createSolidFallbackTexture(17, 87, 64);
+    return cachedShuttleLiveryTexture;
+  }
+
+  // Deep emerald campus transit stripe with subtle gold accent pinstripe
+  ctx.fillStyle = "#115740";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#ecebe4";
+  ctx.fillRect(0, 0, canvas.width, 8);
+  ctx.fillStyle = "#d4a843";
+  ctx.fillRect(0, 8, canvas.width, 5);
+  ctx.fillRect(0, canvas.height - 13, canvas.width, 5);
+  ctx.fillStyle = "#0b3b2b";
+  ctx.fillRect(0, canvas.height - 8, canvas.width, 8);
+
+  // Crisp lightning / transit badge + lettering
+  ctx.fillStyle = "#f4f6f2";
+  ctx.font = "800 38px ui-sans-serif, system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("NUST E-SHUTTLE", canvas.width * 0.5, canvas.height * 0.52);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedShuttleLiveryTexture = tex;
+  return tex;
+}
+
+/**
+ * Generates and caches a crisp photovoltaic monocrystalline solar roof grid texture.
+ */
+function getSolarPanelTexture(): THREE.Texture {
+  if (cachedSolarPanelTexture) return cachedSolarPanelTexture;
+
+  if (typeof document === "undefined") {
+    cachedSolarPanelTexture = createSolidFallbackTexture(18, 35, 58);
+    return cachedSolarPanelTexture;
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    cachedSolarPanelTexture = createSolidFallbackTexture(18, 35, 58);
+    return cachedSolarPanelTexture;
+  }
+
+  ctx.fillStyle = "#102138";
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Photovoltaic wafer grid & silver busbars
+  ctx.strokeStyle = "#5c7ca0";
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 8; i++) {
+    const p = i * 32;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, 256);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(256, p);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "rgba(180, 210, 240, 0.35)";
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 16; i++) {
+    const x = i * 16 + 8;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 256);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 1);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedSolarPanelTexture = tex;
+  return tex;
+}
+
+/**
+ * Smooths vertex normals across coincident positions wherever adjacent face normals meet
+ * within `creaseAngleDeg`, turning faceted Kenney plastic panels & wheels into smoothly shaded
+ * curved automotive surfaces while preserving crisp panel lines and window pillars.
+ */
+function smoothCurvedVertexNormals(geo: THREE.BufferGeometry, creaseAngleDeg = 42): void {
+  const posAttr = geo.getAttribute("position");
+  if (!posAttr || posAttr.count < 3) return;
+
+  const indexAttr = geo.getIndex();
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
+  if (triCount <= 0) return;
+
+  const vertCount = posAttr.count;
+  const faceNormals = new Float32Array(triCount * 3);
+  const vertFaceRef = new Int32Array(vertCount);
+  vertFaceRef.fill(-1);
+
+  const posBuckets = new Map<string, number[]>();
+  const quantKey = (vi: number): string =>
+    `${Math.round(posAttr.getX(vi) * 2000)},${Math.round(posAttr.getY(vi) * 2000)},${Math.round(posAttr.getZ(vi) * 2000)}`;
+
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const fn = new THREE.Vector3();
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+    const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+    v0.fromBufferAttribute(posAttr, i0);
+    v1.fromBufferAttribute(posAttr, i1);
+    v2.fromBufferAttribute(posAttr, i2);
+    e1.subVectors(v1, v0);
+    e2.subVectors(v2, v0);
+    fn.crossVectors(e1, e2);
+    const areaLen = fn.length();
+    if (areaLen > 1e-10) {
+      fn.divideScalar(areaLen);
+    } else {
+      fn.set(0, 1, 0);
+    }
+    faceNormals[t * 3] = fn.x;
+    faceNormals[t * 3 + 1] = fn.y;
+    faceNormals[t * 3 + 2] = fn.z;
+
+    for (const vi of [i0, i1, i2]) {
+      if (vertFaceRef[vi] === -1) {
+        vertFaceRef[vi] = t;
+      }
+      const key = quantKey(vi);
+      let bucket = posBuckets.get(key);
+      if (!bucket) {
+        bucket = [];
+        posBuckets.set(key, bucket);
+      }
+      bucket.push(t);
     }
   }
 
-  // Row 1: Gloss clearcoat metallic automotive paint.
-  for (let col = 0; col < PALETTE_COLS; col++) {
-    setCellOrm(col, 1, 1.0, 0.22, 0.36);
+  const cosCrease = Math.cos(THREE.MathUtils.degToRad(creaseAngleDeg));
+  const outNormals = new Float32Array(vertCount * 3);
+
+  for (let vi = 0; vi < vertCount; vi++) {
+    const refTri = vertFaceRef[vi] ?? -1;
+    if (refTri < 0) {
+      outNormals[vi * 3 + 1] = 1;
+      continue;
+    }
+    const rnx = faceNormals[refTri * 3] ?? 0;
+    const rny = faceNormals[refTri * 3 + 1] ?? 1;
+    const rnz = faceNormals[refTri * 3 + 2] ?? 0;
+
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    const bucket = posBuckets.get(quantKey(vi));
+    if (bucket) {
+      for (let b = 0; b < bucket.length; b++) {
+        const triIdx = bucket[b]!;
+        const fnx = faceNormals[triIdx * 3] ?? 0;
+        const fny = faceNormals[triIdx * 3 + 1] ?? 1;
+        const fnz = faceNormals[triIdx * 3 + 2] ?? 0;
+        if (rnx * fnx + rny * fny + rnz * fnz >= cosCrease) {
+          sx += fnx;
+          sy += fny;
+          sz += fnz;
+        }
+      }
+    }
+
+    const len = Math.hypot(sx, sy, sz);
+    if (len > 1e-6 && Number.isFinite(len)) {
+      outNormals[vi * 3] = sx / len;
+      outNormals[vi * 3 + 1] = sy / len;
+      outNormals[vi * 3 + 2] = sz / len;
+    } else {
+      outNormals[vi * 3] = rnx;
+      outNormals[vi * 3 + 1] = rny;
+      outNormals[vi * 3 + 2] = rnz;
+    }
   }
 
-  // Row 2: Rubber tires / wheel-wells vs bumpers / alloy rims / chrome.
-  setCellOrm(2, 2, 0.0, 0.88, 0.03);
-  if (isWheel) {
-    setCellOrm(3, 2, 0.35, 0.24, 0.84);
-  } else {
-    setCellOrm(3, 2, 0.25, 0.46, 0.38);
-  }
-  setCellOrm(5, 2, 0.45, 0.22, 0.86);
-  setCellOrm(6, 2, 0.65, 0.16, 0.9);
-
-  // Row 3: Glass & lamp lenses.
-  setCellOrm(0, 3, 1.0, 0.06, 0.14);
-  setCellOrm(1, 3, 0.9, 0.12, 0.12);
-  setCellOrm(2, 3, 0.9, 0.14, 0.12);
-
-  const tex = makePaletteTexture(data, THREE.NoColorSpace);
-  if (isWheel) {
-    cachedWheelOrmTex = tex;
-  } else {
-    cachedBodyOrmTex = tex;
-  }
-  return tex;
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(outNormals, 3));
 }
 
 function resolveDefaultColors(modelUrl: string, tintColor?: string): { body: string; accent: string } {
@@ -278,7 +486,7 @@ function resolveDefaultColors(modelUrl: string, tintColor?: string): { body: str
       return { body: tintColor ?? entry.body, accent: entry.accent };
     }
   }
-  return { body: tintColor ?? "#c9b89e", accent: "#2d3538" };
+  return { body: tintColor ?? PAKISTANI_STREET_CAR_COLORS.pearlWhite, accent: "#252b31" };
 }
 
 function disposeMaterialOrArray(mat: THREE.Material | THREE.Material[]): void {
@@ -289,35 +497,186 @@ function disposeMaterialOrArray(mat: THREE.Material | THREE.Material[]): void {
   }
 }
 
-function createGlbBodyMaterial(bodyHex: string, accentHex: string): THREE.MeshPhysicalMaterial {
-  const albedo = getKenneyAlbedoTexture(bodyHex, accentHex, false);
-  const orm = getKenneyOrmTexture(false);
-  return new THREE.MeshPhysicalMaterial({
-    color: "#ffffff",
-    map: albedo,
-    roughness: 1.0,
-    roughnessMap: orm,
-    metalness: 1.0,
-    metalnessMap: orm,
-    clearcoat: 0.9,
-    clearcoatMap: orm,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 1.25,
-  });
+interface AutomotiveBodyMaterialSet {
+  materials: THREE.Material[];
+  ownedDisposables: THREE.Material[];
 }
 
-function createGlbWheelMaterial(): THREE.MeshStandardMaterial {
-  const albedo = getKenneyAlbedoTexture("#ffffff", "#202428", true);
-  const orm = getKenneyOrmTexture(true);
-  return new THREE.MeshStandardMaterial({
-    color: "#ffffff",
-    map: albedo,
-    roughness: 1.0,
-    roughnessMap: orm,
-    metalness: 1.0,
-    metalnessMap: orm,
+interface AutomotiveWheelMaterialSet {
+  materials: THREE.Material[];
+  ownedDisposables: THREE.Material[];
+}
+
+/**
+ * Builds realistic multi-surface automotive PBR material slots for Kenney GLB vehicle bodies:
+ * [0] clearcoated metallic body paint, [1] dark reflective automotive glass, [2] lower trim/bumpers,
+ * [3] polished chrome accents, [4] matte vulcanized rubber wheel wells, [5] emissive headlights,
+ * [6] emissive brake/tail lamps.
+ */
+function createAutomotiveBodyMaterials(
+  bodyHex: string,
+  accentHex: string,
+  headlightMat: THREE.MeshStandardMaterial,
+  brakeLightMat: THREE.MeshStandardMaterial
+): AutomotiveBodyMaterialSet {
+  const accentRgb = parseHexToSrgbBytes(accentHex, { r: 38, g: 44, b: 50 });
+  const trimHex = rgbBytesToHex(blendRgb(accentRgb, { r: 44, g: 50, b: 56 }, 0.55));
+
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    name: "AutoBodyPaint",
+    color: new THREE.Color(bodyHex),
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.1,
+    metalness: 0.42,
+    roughness: 0.24,
+    envMapIntensity: 1.35,
+  });
+
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    name: "AutoReflectiveGlass",
+    color: new THREE.Color(0x16222c),
+    roughness: 0.06,
+    metalness: 0.2,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.6,
+  });
+
+  const trimMat = new THREE.MeshStandardMaterial({
+    name: "AutoLowerTrim",
+    color: new THREE.Color(trimHex),
+    roughness: 0.46,
+    metalness: 0.26,
     envMapIntensity: 1.05,
   });
+
+  const chromeMat = new THREE.MeshStandardMaterial({
+    name: "AutoChromeTrim",
+    color: new THREE.Color("#e6ecf2"),
+    metalness: 0.92,
+    roughness: 0.16,
+    envMapIntensity: 1.45,
+  });
+
+  const rubberMat = new THREE.MeshStandardMaterial({
+    name: "AutoRubberWell",
+    color: new THREE.Color("#1b1e22"),
+    roughness: 0.88,
+    metalness: 0.04,
+    envMapIntensity: 0.65,
+  });
+
+  return {
+    materials: [paintMat, glassMat, trimMat, chromeMat, rubberMat, headlightMat, brakeLightMat],
+    ownedDisposables: [paintMat, glassMat, trimMat, chromeMat, rubberMat],
+  };
+}
+
+/**
+ * Builds realistic 2-material wheel PBR slots for Kenney GLB wheels:
+ * [0] matte vulcanized rubber tire, [1] brushed aluminum rim.
+ */
+function createAutomotiveWheelMaterials(): AutomotiveWheelMaterialSet {
+  const tireMat = new THREE.MeshStandardMaterial({
+    name: "AutoVulcanizedTire",
+    color: new THREE.Color("#1a1d21"),
+    roughness: 0.88,
+    metalness: 0.04,
+    envMapIntensity: 0.6,
+  });
+
+  const rimMat = new THREE.MeshStandardMaterial({
+    name: "AutoBrushedAluminumRim",
+    color: new THREE.Color("#d4dce4"),
+    metalness: 0.85,
+    roughness: 0.25,
+    envMapIntensity: 1.35,
+  });
+
+  return {
+    materials: [tireMat, rimMat],
+    ownedDisposables: [tireMat, rimMat],
+  };
+}
+
+function classifyKenneyUvCell(col: number, row: number, isWheel: boolean): number {
+  if (isWheel) {
+    if (row === 2 && (col === 5 || col === 3 || col === 6)) {
+      return 1; // Brushed aluminum rim / hubcap
+    }
+    return 0; // Matte vulcanized rubber tire
+  }
+  if (row === 1) return 0; // Primary clearcoat painted bodywork
+  if (row === 3 && col === 0) return 1; // Dark reflective automotive glass
+  if (row === 3 && col === 1) return 5; // Glowing headlamp lens
+  if (row === 3 && col === 2) return 6; // Glowing brake/tail lamp lens
+  if (row === 2 && col === 2) return 4; // Matte rubber wheel well / underbody
+  if (row === 2 && (col === 5 || col === 6)) return 3; // Chrome grille / accents
+  return 2; // Lower bumper / sill trim
+}
+
+/**
+ * Clones a Kenney GLB mesh geometry, smooths curved vertex normals, and partitions its triangles
+ * into clean material groups matching each UV cell so body paint, reflective glass, matte rubber,
+ * brushed aluminum rims, chrome, and lamps render with distinct physically based materials.
+ */
+function upgradeKenneyMeshGeometryAndMaterials(
+  mesh: THREE.Mesh,
+  isWheel: boolean,
+  materials: THREE.Material[],
+  disposables: Array<{ dispose(): void }>
+): void {
+  const clonedGeo = mesh.geometry.clone();
+  disposables.push(clonedGeo);
+  smoothCurvedVertexNormals(clonedGeo, isWheel ? 48 : 42);
+
+  const posAttr = clonedGeo.getAttribute("position");
+  const uvAttr = clonedGeo.getAttribute("uv");
+
+  if (!posAttr || !uvAttr || posAttr.count < 3) {
+    mesh.geometry = clonedGeo;
+    mesh.material = materials[0]!;
+    return;
+  }
+
+  const indexAttr = clonedGeo.getIndex();
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
+  const bucketCount = materials.length;
+  const buckets: number[][] = Array.from({ length: bucketCount }, () => []);
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+    const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+    const u = (uvAttr.getX(i0) + uvAttr.getX(i1) + uvAttr.getX(i2)) / 3;
+    const v = (uvAttr.getY(i0) + uvAttr.getY(i1) + uvAttr.getY(i2)) / 3;
+    const col = Math.min(PALETTE_COLS - 1, Math.max(0, Math.floor(u * PALETTE_COLS)));
+    const row = Math.min(PALETTE_ROWS - 1, Math.max(0, Math.floor(v * PALETTE_ROWS)));
+    const slot = classifyKenneyUvCell(col, row, isWheel);
+    const bucket = buckets[slot];
+    if (bucket) {
+      bucket.push(i0, i1, i2);
+    }
+  }
+
+  const totalIndices = triCount * 3;
+  const IndexArrayCtor = posAttr.count > 65535 ? Uint32Array : Uint16Array;
+  const reordered = new IndexArrayCtor(totalIndices);
+  clonedGeo.clearGroups();
+
+  let cursor = 0;
+  for (let slot = 0; slot < bucketCount; slot++) {
+    const bucket = buckets[slot]!;
+    if (bucket.length === 0) continue;
+    reordered.set(bucket, cursor);
+    clonedGeo.addGroup(cursor, bucket.length, slot);
+    cursor += bucket.length;
+  }
+
+  clonedGeo.setIndex(new THREE.BufferAttribute(reordered, 1));
+  mesh.geometry = clonedGeo;
+  mesh.material = materials;
 }
 
 function createLightMaterials(): {
@@ -489,6 +848,106 @@ function addFallbackLightOverlays(
   parent.add(hlL, hlR, tlL, tlR);
 }
 
+/**
+ * Mounts crisp Pakistani Islamabad-style front and rear license plates (`ICT - H12`)
+ * with thin charcoal backing plates cleanly on the bumper fascias of a normalized vehicle.
+ */
+function addIslamabadLicensePlates(
+  parent: THREE.Group,
+  box: THREE.Box3,
+  disposables: Array<{ dispose(): void }>,
+  plateCode = "ICT - H12",
+  options?: { widthM?: number; heightM?: number; yOverride?: number }
+): void {
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const plateW = options?.widthM ?? THREE.MathUtils.clamp(size.x * 0.24, 0.34, 0.48);
+  const plateH = options?.heightM ?? plateW * 0.28;
+  const plateY = options?.yOverride ?? box.min.y + Math.max(0.24, size.y * 0.24);
+
+  const backingGeo = new THREE.BoxGeometry(plateW + 0.024, plateH + 0.02, 0.012);
+  const decalGeo = new THREE.PlaneGeometry(plateW, plateH);
+  const backingMat = new THREE.MeshStandardMaterial({
+    name: "LicensePlateBacking",
+    color: "#1a1e23",
+    roughness: 0.55,
+    metalness: 0.35,
+  });
+  const decalMat = new THREE.MeshStandardMaterial({
+    name: "IslamabadLicensePlate",
+    map: getIslamabadLicensePlateTexture(plateCode),
+    roughness: 0.32,
+    metalness: 0.14,
+  });
+  disposables.push(backingGeo, decalGeo, backingMat, decalMat);
+
+  // Front bumper plate (faces -Z)
+  const frontGroup = new THREE.Group();
+  frontGroup.name = "FrontLicensePlate";
+  frontGroup.position.set(center.x, plateY, box.min.z - 0.01);
+  const frontBacking = new THREE.Mesh(backingGeo, backingMat);
+  const frontDecal = new THREE.Mesh(decalGeo, decalMat);
+  frontDecal.position.z = -0.0075;
+  frontDecal.rotation.y = Math.PI;
+  frontGroup.add(frontBacking, frontDecal);
+
+  // Rear bumper plate (faces +Z)
+  const rearGroup = new THREE.Group();
+  rearGroup.name = "RearLicensePlate";
+  rearGroup.position.set(center.x, plateY + 0.02, box.max.z + 0.01);
+  const rearBacking = new THREE.Mesh(backingGeo, backingMat);
+  const rearDecal = new THREE.Mesh(decalGeo, decalMat);
+  rearDecal.position.z = 0.0075;
+  rearGroup.add(rearBacking, rearDecal);
+
+  parent.add(frontGroup, rearGroup);
+}
+
+/**
+ * Adds crisp recessed dark-metallic lamp housing bezels framing the front headlamps
+ * and rear brake/tail lamp clusters so every GLB vehicle displays distinct automotive optics.
+ */
+function addLampHousingFrames(
+  parent: THREE.Group,
+  box: THREE.Box3,
+  disposables: Array<{ dispose(): void }>
+): void {
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const housingW = Math.max(0.24, size.x * 0.175);
+  const housingH = Math.max(0.11, size.y * 0.105);
+  const bezelGeo = new THREE.BoxGeometry(housingW + 0.036, housingH + 0.028, 0.024);
+  const bezelMat = new THREE.MeshStandardMaterial({
+    name: "LampHousingBezel",
+    color: "#1b2026",
+    roughness: 0.34,
+    metalness: 0.62,
+  });
+  disposables.push(bezelGeo, bezelMat);
+
+  const yFront = box.min.y + size.y * 0.42;
+  const yRear = box.min.y + size.y * 0.44;
+  const xOff = size.x * 0.32;
+
+  for (const side of [-1, 1] as const) {
+    const hlHousing = new THREE.Mesh(bezelGeo, bezelMat);
+    hlHousing.name = side < 0 ? "HeadlightHousing_L" : "HeadlightHousing_R";
+    hlHousing.position.set(center.x + side * xOff, yFront, box.min.z + 0.004);
+    parent.add(hlHousing);
+
+    const tlHousing = new THREE.Mesh(bezelGeo, bezelMat);
+    tlHousing.name = side < 0 ? "BrakeLampHousing_L" : "BrakeLampHousing_R";
+    tlHousing.position.set(center.x + side * xOff, yRear, box.max.z - 0.004);
+    parent.add(tlHousing);
+  }
+}
+
 function detectFrontFacingFlip(root: THREE.Object3D): boolean {
   root.updateMatrixWorld(true);
   const frontNode =
@@ -509,7 +968,7 @@ function detectFrontFacingFlip(root: THREE.Object3D): boolean {
  * Computes the vertical offset inside `rig.group` that lands vehicle tires flush on
  * campus roads/plazas (+0.09m above terrain) matching Rapier's 4-wheel spring equilibrium.
  */
-function computeChassisGroundOffsetY(spec: VehicleSpec): number {
+function computeChassisGroundOffsetY(spec: AnyVehicleSpec): number {
   const eqComp = Math.min(0.95, 9.81 / (1.12 * spec.suspensionStiffness));
   const physicsRestY =
     spec.heightM * 0.25 +
@@ -562,9 +1021,9 @@ function prepareNormalizedGlbVehicle(
     glbWrapper.updateMatrixWorld(true);
   }
 
-  const bodyMat = createGlbBodyMaterial(bodyHex, accentHex);
-  const wheelMat = createGlbWheelMaterial();
-  disposables.push(bodyMat, wheelMat);
+  const bodyMats = createAutomotiveBodyMaterials(bodyHex, accentHex, headlightMat, brakeLightMat);
+  const wheelMats = createAutomotiveWheelMaterials();
+  disposables.push(...bodyMats.ownedDisposables, ...wheelMats.ownedDisposables);
 
   let attachedHeadlights = false;
   let attachedBrakelights = false;
@@ -581,24 +1040,38 @@ function prepareNormalizedGlbVehicle(
     if (mesh.material) {
       disposeMaterialOrArray(mesh.material);
     }
-    mesh.material = isWheelMesh ? wheelMat : bodyMat;
+
+    // Extract contoured glowing light overlays prior to re-indexing so lenses conform tightly.
+    let extractedLights: {
+      headlightGeo: THREE.BufferGeometry | null;
+      brakeLightGeo: THREE.BufferGeometry | null;
+    } = { headlightGeo: null, brakeLightGeo: null };
+    if (!isWheelMesh) {
+      extractedLights = extractKenneyLightGeometries(mesh);
+    }
+
+    upgradeKenneyMeshGeometryAndMaterials(
+      mesh,
+      isWheelMesh,
+      isWheelMesh ? wheelMats.materials : bodyMats.materials,
+      disposables
+    );
     mesh.castShadow = true;
     mesh.receiveShadow = true;
 
     if (!isWheelMesh) {
-      const { headlightGeo, brakeLightGeo } = extractKenneyLightGeometries(mesh);
-      if (headlightGeo) {
-        disposables.push(headlightGeo);
-        const hlOverlay = new THREE.Mesh(headlightGeo, headlightMat);
+      if (extractedLights.headlightGeo) {
+        disposables.push(extractedLights.headlightGeo);
+        const hlOverlay = new THREE.Mesh(extractedLights.headlightGeo, headlightMat);
         hlOverlay.name = "HeadlightLensOverlay";
         hlOverlay.castShadow = false;
         hlOverlay.receiveShadow = false;
         mesh.add(hlOverlay);
         attachedHeadlights = true;
       }
-      if (brakeLightGeo) {
-        disposables.push(brakeLightGeo);
-        const tlOverlay = new THREE.Mesh(brakeLightGeo, brakeLightMat);
+      if (extractedLights.brakeLightGeo) {
+        disposables.push(extractedLights.brakeLightGeo);
+        const tlOverlay = new THREE.Mesh(extractedLights.brakeLightGeo, brakeLightMat);
         tlOverlay.name = "BrakeLightLensOverlay";
         tlOverlay.castShadow = false;
         tlOverlay.receiveShadow = false;
@@ -612,11 +1085,58 @@ function prepareNormalizedGlbVehicle(
   holder.updateMatrixWorld(true);
 
   const measuredBox = new THREE.Box3().setFromObject(holder);
-  if ((!attachedHeadlights || !attachedBrakelights) && !measuredBox.isEmpty()) {
-    addFallbackLightOverlays(holder, measuredBox, headlightMat, brakeLightMat, disposables);
+  if (!measuredBox.isEmpty()) {
+    addLampHousingFrames(holder, measuredBox, disposables);
+    if (!attachedHeadlights || !attachedBrakelights) {
+      addFallbackLightOverlays(holder, measuredBox, headlightMat, brakeLightMat, disposables);
+    }
+    addIslamabadLicensePlates(holder, measuredBox, disposables, "ICT - H12");
   }
 
   return { holder, needsYawFlip, measuredBox };
+}
+
+/**
+ * Synchronously upgrades a parsed Kenney Car Kit GLB group (`sedan`, `hatchback_sports`, `van`,
+ * `taxi`, `suv_luxury`, `delivery`, `sedan_sports`) with realistic automotive clearcoat PBR paint,
+ * dark reflective glass, matte rubber tires, brushed aluminum rims, smooth curved normals,
+ * Islamabad `ICT - H12` license plates, and glowing headlamp / brake lamp optics.
+ */
+export function upgradeGlbVehicleVisual(
+  glbWrapper: THREE.Group,
+  options: {
+    modelUrl?: string;
+    bodyColorHex?: string;
+    accentColorHex?: string;
+    maxWidthM?: number;
+  } = {}
+): {
+  holder: THREE.Group;
+  headlightMat: THREE.MeshStandardMaterial;
+  brakeLightMat: THREE.MeshStandardMaterial;
+  dispose: () => void;
+} {
+  const defaults = resolveDefaultColors(options.modelUrl ?? "sedan", options.bodyColorHex);
+  const { headlightMat, brakeLightMat } = createLightMaterials();
+  const disposables: Array<{ dispose(): void }> = [headlightMat, brakeLightMat];
+  const { holder } = prepareNormalizedGlbVehicle(
+    glbWrapper,
+    defaults.body,
+    options.accentColorHex ?? defaults.accent,
+    options.maxWidthM ?? 2.2,
+    headlightMat,
+    brakeLightMat,
+    disposables
+  );
+  return {
+    holder,
+    headlightMat,
+    brakeLightMat,
+    dispose() {
+      for (const d of disposables) d.dispose();
+      disposables.length = 0;
+    },
+  };
 }
 
 function rigNamedGlbWheels(
@@ -671,7 +1191,7 @@ function rigNamedGlbWheels(
  */
 function buildSculptedTouringMotorcycle(
   group: THREE.Group,
-  spec: VehicleSpec,
+  spec: AnyVehicleSpec,
   headlightMat: THREE.MeshStandardMaterial,
   brakeLightMat: THREE.MeshStandardMaterial,
   wheelsOut: THREE.Object3D[],
@@ -762,9 +1282,10 @@ function buildSculptedTouringMotorcycle(
   );
   const plateMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: "#ece9df",
-      roughness: 0.55,
-      metalness: 0.1,
+      color: "#ffffff",
+      map: getIslamabadLicensePlateTexture("ICT - H12"),
+      roughness: 0.36,
+      metalness: 0.14,
     })
   );
 
@@ -1383,7 +1904,7 @@ function buildSculptedTouringMotorcycle(
 
 function buildCabinSeatSocket(
   group: THREE.Group,
-  spec: VehicleSpec
+  spec: AnyVehicleSpec
 ): VehicleSeatRuntimeSocket {
   const ss = spec.seatSocket;
   const cabinSocketGroup = new THREE.Group();
@@ -1451,7 +1972,1466 @@ function buildCabinSeatSocket(
   };
 }
 
-export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): VehicleVisualRig {
+/**
+ * Builds a sculpted, ground-anchored Sector H-12 Campus Bicycle (`y = 0` tire contact, facing `-Z`)
+ * with an authentic diamond steel frame (top tube, down tube, seat tube, chainstays, seatstays),
+ * front fork & angled stem, swept handlebars with rubber grips & brass bell, contoured saddle,
+ * chainring + crank arms + pedals, front & rear thin-tire spoked wheels, front wire campus basket,
+ * rear carrier rack, kickstand, and exact `SeatSocket` anchor nodes matching `CAMPUS_BICYCLE_SPEC`.
+ */
+export function buildCampusBicycleMesh(
+  spec: AnyVehicleSpec = CAMPUS_BICYCLE_SPEC,
+  sharedLights?: {
+    headlightMat: THREE.MeshStandardMaterial;
+    brakeLightMat: THREE.MeshStandardMaterial;
+  }
+): CampusBicycleVisual {
+  const disposables: Array<{ dispose(): void }> = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    disposables.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    disposables.push(m);
+    return m;
+  };
+
+  let headlightMat: THREE.MeshStandardMaterial;
+  let brakeLightMat: THREE.MeshStandardMaterial;
+  if (sharedLights) {
+    headlightMat = sharedLights.headlightMat;
+    brakeLightMat = sharedLights.brakeLightMat;
+  } else {
+    const created = createLightMaterials();
+    headlightMat = trackMat(created.headlightMat);
+    brakeLightMat = trackMat(created.brakeLightMat);
+  }
+
+  const framePaintMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      name: "BicycleSteelFramePaint",
+      color: new THREE.Color(spec.bodyColorHex),
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.1,
+      metalness: 0.42,
+      roughness: 0.24,
+      envMapIntensity: 1.35,
+    })
+  );
+  const darkMetalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "BicycleDarkMetal",
+      color: new THREE.Color(spec.accentColorHex),
+      roughness: 0.44,
+      metalness: 0.65,
+    })
+  );
+  const chromeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "BicycleChrome",
+      color: "#e6ecf2",
+      roughness: 0.16,
+      metalness: 0.92,
+      envMapIntensity: 1.4,
+    })
+  );
+  const alloyMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "BicycleBrushedAlloy",
+      color: "#d4dce4",
+      roughness: 0.25,
+      metalness: 0.85,
+      envMapIntensity: 1.3,
+    })
+  );
+  const tireMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "BicycleVulcanizedTire",
+      color: "#1a1d21",
+      roughness: 0.88,
+      metalness: 0.04,
+    })
+  );
+  const saddleGripMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "BicycleLeatherGrip",
+      color: "#4a3324",
+      roughness: 0.76,
+      metalness: 0.05,
+    })
+  );
+  const brassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "BicycleBrassBell",
+      color: "#d8aa3c",
+      roughness: 0.22,
+      metalness: 0.9,
+      envMapIntensity: 1.4,
+    })
+  );
+  const basketWoodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "BicycleBasketWoodBase",
+      color: "#9d764d",
+      roughness: 0.74,
+      metalness: 0.04,
+    })
+  );
+  const amberReflectorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "BicyclePedalReflector",
+      color: "#e69222",
+      emissive: new THREE.Color("#ff9d1a"),
+      emissiveIntensity: 0.3,
+      roughness: 0.24,
+    })
+  );
+
+  const ss = spec.seatSocket;
+  const wheelR = spec.wheelRadiusM;
+  const halfWB = spec.wheelbaseM * 0.5;
+
+  const group = new THREE.Group();
+  group.name = "CampusBicycleRoot";
+
+  const leanGroup = new THREE.Group();
+  leanGroup.name = "BicycleLeanGroup";
+  group.add(leanGroup);
+
+  const addTube = (
+    parent: THREE.Object3D,
+    p0: THREE.Vector3,
+    p1: THREE.Vector3,
+    radius: number,
+    mat: THREE.Material,
+    name?: string
+  ): THREE.Mesh => {
+    const dir = new THREE.Vector3().subVectors(p1, p0);
+    const len = Math.max(1e-4, dir.length());
+    const geo = trackGeo(new THREE.CylinderGeometry(radius, radius, len, 10));
+    const mesh = new THREE.Mesh(geo, mat);
+    if (name) mesh.name = name;
+    mesh.position.copy(p0).add(p1).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  // Thin-tire spoked 700c wheel builder (outer tire radius === wheelR, rotating cleanly around +X)
+  const buildBicycleSpokedWheel = (wheelName: string): THREE.Group => {
+    const spin = new THREE.Group();
+    spin.name = wheelName;
+
+    const tireTubeR = 0.024;
+    const majorR = Math.max(0.14, wheelR - tireTubeR);
+
+    const tireGeo = trackGeo(new THREE.TorusGeometry(majorR, tireTubeR, 12, 32));
+    tireGeo.rotateY(Math.PI / 2);
+    const tire = new THREE.Mesh(tireGeo, tireMat);
+    tire.castShadow = true;
+    tire.receiveShadow = true;
+    spin.add(tire);
+
+    const rimR = majorR - tireTubeR * 0.72;
+    const rimGeo = trackGeo(new THREE.TorusGeometry(rimR, 0.011, 10, 32));
+    rimGeo.rotateY(Math.PI / 2);
+    const rim = new THREE.Mesh(rimGeo, alloyMat);
+    rim.castShadow = true;
+    spin.add(rim);
+
+    const hubGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 12));
+    hubGeo.rotateZ(Math.PI / 2);
+    const hub = new THREE.Mesh(hubGeo, chromeMat);
+    spin.add(hub);
+
+    // 12 radial stainless steel spokes
+    const spokeLen = Math.max(0.08, rimR - 0.02);
+    const spokeGeo = trackGeo(new THREE.CylinderGeometry(0.0024, 0.0024, spokeLen, 5));
+    const spokeCount = 12;
+    for (let i = 0; i < spokeCount; i++) {
+      const ang = (i / spokeCount) * Math.PI * 2;
+      const spoke = new THREE.Mesh(spokeGeo, chromeMat);
+      const midR = 0.02 + spokeLen * 0.5;
+      const sideX = i % 2 === 0 ? 0.012 : -0.012;
+      spoke.position.set(sideX, Math.cos(ang) * midR, Math.sin(ang) * midR);
+      spoke.rotation.x = ang;
+      spin.add(spoke);
+    }
+
+    return spin;
+  };
+
+  // ---------------------------------------------------------------------------
+  // 1. Steerable Front Assembly (fork, angled stem, swept handlebars, grips, bell, wire basket)
+  // ---------------------------------------------------------------------------
+  const frontSteerPivot = new THREE.Group();
+  frontSteerPivot.name = "BicycleFrontSteerPivot";
+  frontSteerPivot.position.set(
+    ss.steerPivotLocal[0],
+    ss.steerPivotLocal[1],
+    ss.steerPivotLocal[2]
+  );
+  leanGroup.add(frontSteerPivot);
+
+  const frontWheelMount = new THREE.Group();
+  frontWheelMount.name = "BicycleFrontWheelMount";
+  frontWheelMount.position.set(0, wheelR, 0);
+  const frontWheelSpin = buildBicycleSpokedWheel("BicycleFrontWheel");
+  frontWheelMount.add(frontWheelSpin);
+  frontSteerPivot.add(frontWheelMount);
+
+  // Twin tapered front fork blades & fork crown
+  const forkCrownZ = 0.115;
+  const forkCrownY = 0.65;
+  for (const side of [-1, 1] as const) {
+    addTube(
+      frontSteerPivot,
+      new THREE.Vector3(side * 0.052, wheelR, 0),
+      new THREE.Vector3(side * 0.032, forkCrownY, forkCrownZ),
+      0.013,
+      framePaintMat
+    );
+  }
+  const crownGeo = trackGeo(new THREE.BoxGeometry(0.088, 0.026, 0.036));
+  const forkCrown = new THREE.Mesh(crownGeo, chromeMat);
+  forkCrown.position.set(0, forkCrownY, forkCrownZ);
+  frontSteerPivot.add(forkCrown);
+
+  // Curved thin front fender
+  const fenderR = wheelR + 0.018;
+  const frontFenderGeo = trackGeo(
+    new THREE.CylinderGeometry(fenderR, fenderR, 0.058, 16, 1, true, Math.PI * 0.24, Math.PI * 0.56)
+  );
+  frontFenderGeo.rotateZ(Math.PI / 2);
+  const frontFender = new THREE.Mesh(frontFenderGeo, darkMetalMat);
+  frontFender.position.set(0, wheelR, 0);
+  frontSteerPivot.add(frontFender);
+
+  // Steerer shaft & angled alloy quill stem
+  const stemBase = new THREE.Vector3(0, 0.83, 0.185);
+  const stemTop = new THREE.Vector3(0, 1.01, 0.22);
+  const stemClamp = new THREE.Vector3(0, 1.025, 0.195);
+  addTube(frontSteerPivot, new THREE.Vector3(0, forkCrownY, forkCrownZ), stemBase, 0.015, chromeMat);
+  addTube(frontSteerPivot, stemBase, stemTop, 0.014, alloyMat, "BicycleStem");
+  addTube(frontSteerPivot, stemTop, stemClamp, 0.015, alloyMat);
+
+  // Swept city handlebars reaching exact calibrated grips
+  const gripX = Math.max(0.2, Math.abs(ss.rightGripLocal[0]));
+  const gripY = ss.rightGripLocal[1];
+  const gripZ = ss.rightGripLocal[2];
+
+  const barCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-(gripX + 0.035), gripY - 0.004, gripZ + 0.025),
+    new THREE.Vector3(-(gripX - 0.055), gripY + 0.008, gripZ - 0.055),
+    new THREE.Vector3(-0.08, stemClamp.y, stemClamp.z),
+    new THREE.Vector3(0.08, stemClamp.y, stemClamp.z),
+    new THREE.Vector3(gripX - 0.055, gripY + 0.008, gripZ - 0.055),
+    new THREE.Vector3(gripX + 0.035, gripY - 0.004, gripZ + 0.025),
+  ]);
+  const barGeo = trackGeo(new THREE.TubeGeometry(barCurve, 22, 0.011, 8, false));
+  const handlebars = new THREE.Mesh(barGeo, chromeMat);
+  handlebars.name = "BicycleHandlebars";
+  handlebars.castShadow = true;
+  frontSteerPivot.add(handlebars);
+
+  // Rubber grips + hand brake levers
+  const gripGeo = trackGeo(new THREE.CylinderGeometry(0.0165, 0.0165, 0.115, 10));
+  gripGeo.rotateZ(Math.PI / 2);
+  const brakeLeverGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.01, 0.016));
+  for (const side of [-1, 1] as const) {
+    const gripMesh = new THREE.Mesh(gripGeo, saddleGripMat);
+    gripMesh.position.set(side * gripX, gripY, gripZ);
+    gripMesh.rotation.y = -side * 0.42;
+    frontSteerPivot.add(gripMesh);
+
+    const lever = new THREE.Mesh(brakeLeverGeo, alloyMat);
+    lever.position.set(side * (gripX - 0.045), gripY - 0.012, gripZ - 0.045);
+    lever.rotation.y = -side * 0.42;
+    frontSteerPivot.add(lever);
+  }
+
+  // Gleaming brass commuter bell mounted beside right grip
+  const bellGroup = new THREE.Group();
+  bellGroup.name = "BicycleBell";
+  bellGroup.position.set(gripX - 0.115, gripY + 0.024, gripZ - 0.045);
+  const bellDomeGeo = trackGeo(new THREE.SphereGeometry(0.024, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58));
+  const bellDome = new THREE.Mesh(bellDomeGeo, brassMat);
+  const bellBaseGeo = trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 12));
+  const bellBase = new THREE.Mesh(bellBaseGeo, darkMetalMat);
+  bellBase.position.y = -0.005;
+  bellGroup.add(bellDome, bellBase);
+  frontSteerPivot.add(bellGroup);
+
+  // Front wire campus basket + wooden slat deck + support stays to front axle
+  const basketGroup = new THREE.Group();
+  basketGroup.name = "BicycleFrontBasket";
+  const bCenterY = 0.82;
+  const bCenterZ = 0.03;
+  const bHalfW = 0.165;
+  const bHalfD = 0.115;
+  const bHalfH = 0.105;
+
+  const basketDeckGeo = trackGeo(new THREE.BoxGeometry(bHalfW * 1.92, 0.012, bHalfD * 1.92));
+  const basketDeck = new THREE.Mesh(basketDeckGeo, basketWoodMat);
+  basketDeck.position.set(0, bCenterY - bHalfH, bCenterZ);
+  basketDeck.castShadow = true;
+  basketGroup.add(basketDeck);
+
+  // Perimeter horizontal wire hoops (bottom, mid, top)
+  for (const ry of [bCenterY - bHalfH + 0.008, bCenterY, bCenterY + bHalfH]) {
+    const scale = ry > bCenterY ? 1.06 : 1.0;
+    const hw = bHalfW * scale;
+    const hd = bHalfD * scale;
+    const cFL = new THREE.Vector3(-hw, ry, bCenterZ - hd);
+    const cFR = new THREE.Vector3(hw, ry, bCenterZ - hd);
+    const cRL = new THREE.Vector3(-hw, ry, bCenterZ + hd);
+    const cRR = new THREE.Vector3(hw, ry, bCenterZ + hd);
+    addTube(basketGroup, cFL, cFR, 0.0045, darkMetalMat);
+    addTube(basketGroup, cFR, cRR, 0.0045, darkMetalMat);
+    addTube(basketGroup, cRR, cRL, 0.0045, darkMetalMat);
+    addTube(basketGroup, cRL, cFL, 0.0045, darkMetalMat);
+  }
+  // Vertical wire lattice bars along front/rear/sides
+  for (let i = -2; i <= 2; i++) {
+    const fx = (i / 2) * bHalfW;
+    addTube(
+      basketGroup,
+      new THREE.Vector3(fx, bCenterY - bHalfH, bCenterZ - bHalfD),
+      new THREE.Vector3(fx * 1.06, bCenterY + bHalfH, bCenterZ - bHalfD * 1.06),
+      0.0032,
+      darkMetalMat
+    );
+    addTube(
+      basketGroup,
+      new THREE.Vector3(fx, bCenterY - bHalfH, bCenterZ + bHalfD),
+      new THREE.Vector3(fx * 1.06, bCenterY + bHalfH, bCenterZ + bHalfD * 1.06),
+      0.0032,
+      darkMetalMat
+    );
+  }
+  for (const side of [-1, 1] as const) {
+    for (const fz of [-0.04, 0.04]) {
+      addTube(
+        basketGroup,
+        new THREE.Vector3(side * bHalfW, bCenterY - bHalfH, bCenterZ + fz),
+        new THREE.Vector3(side * bHalfW * 1.06, bCenterY + bHalfH, bCenterZ + fz),
+        0.0032,
+        darkMetalMat
+      );
+    }
+    // Basket mounting stays down to front fork axle
+    addTube(
+      basketGroup,
+      new THREE.Vector3(side * 0.054, wheelR, 0),
+      new THREE.Vector3(side * (bHalfW * 0.72), bCenterY - bHalfH, bCenterZ - 0.02),
+      0.005,
+      chromeMat
+    );
+  }
+  frontSteerPivot.add(basketGroup);
+
+  // Vintage chrome dynamo headlamp below front basket
+  const lampHousingGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.024, 0.062, 14));
+  lampHousingGeo.rotateX(Math.PI / 2);
+  const bikeLampHousing = new THREE.Mesh(lampHousingGeo, chromeMat);
+  bikeLampHousing.position.set(0, 0.675, 0.01);
+  const bikeLampLensGeo = trackGeo(new THREE.CylinderGeometry(0.029, 0.029, 0.01, 14));
+  bikeLampLensGeo.rotateX(Math.PI / 2);
+  const bikeLampLens = new THREE.Mesh(bikeLampLensGeo, headlightMat);
+  bikeLampLens.position.set(0, 0.675, -0.024);
+  frontSteerPivot.add(bikeLampHousing, bikeLampLens);
+
+  // ---------------------------------------------------------------------------
+  // 2. Authentic Steel Diamond Frame (head tube, top tube, down tube, seat tube, stays)
+  // ---------------------------------------------------------------------------
+  const bbPos = new THREE.Vector3(0, 0.33, 0.06);
+  const headBot = new THREE.Vector3(0, 0.635, -0.425);
+  const headTop = new THREE.Vector3(0, 0.83, -0.355);
+  const seatCluster = new THREE.Vector3(0, 0.79, 0.215);
+  const saddlePostTop = new THREE.Vector3(0, 0.855, 0.238);
+
+  addTube(leanGroup, headBot, headTop, 0.02, framePaintMat, "BicycleHeadTube");
+  addTube(leanGroup, new THREE.Vector3(0, 0.795, -0.368), seatCluster, 0.016, framePaintMat, "BicycleTopTube");
+  addTube(leanGroup, new THREE.Vector3(0, 0.655, -0.418), bbPos, 0.019, framePaintMat, "BicycleDownTube");
+  addTube(leanGroup, bbPos, seatCluster, 0.017, framePaintMat, "BicycleSeatTube");
+  addTube(leanGroup, seatCluster, saddlePostTop, 0.013, chromeMat, "BicycleSeatPost");
+
+  for (const side of [-1, 1] as const) {
+    const rearDrop = new THREE.Vector3(side * 0.058, wheelR, halfWB);
+    addTube(
+      leanGroup,
+      new THREE.Vector3(side * 0.032, bbPos.y, bbPos.z),
+      rearDrop,
+      0.011,
+      framePaintMat,
+      side < 0 ? "BicycleChainstay_L" : "BicycleChainstay_R"
+    );
+    addTube(
+      leanGroup,
+      new THREE.Vector3(side * 0.024, seatCluster.y - 0.02, seatCluster.z),
+      rearDrop,
+      0.009,
+      framePaintMat,
+      side < 0 ? "BicycleSeatstay_L" : "BicycleSeatstay_R"
+    );
+  }
+
+  // Contoured commuter saddle directly beneath pelvisLocal
+  const saddleGroup = new THREE.Group();
+  saddleGroup.name = "BicycleSaddle";
+  saddleGroup.position.set(ss.pelvisLocal[0], ss.pelvisLocal[1] - 0.025, ss.pelvisLocal[2]);
+  const saddleRearGeo = trackGeo(new THREE.SphereGeometry(0.088, 14, 10));
+  const saddleRear = new THREE.Mesh(saddleRearGeo, saddleGripMat);
+  saddleRear.scale.set(1.1, 0.34, 1.0);
+  saddleRear.position.set(0, 0, 0.04);
+  const saddleNoseGeo = trackGeo(new THREE.CapsuleGeometry(0.028, 0.14, 6, 10));
+  saddleNoseGeo.rotateX(Math.PI / 2);
+  const saddleNose = new THREE.Mesh(saddleNoseGeo, saddleGripMat);
+  saddleNose.scale.set(1.05, 0.65, 1.0);
+  saddleNose.position.set(0, -0.002, -0.055);
+  saddleGroup.add(saddleRear, saddleNose);
+  leanGroup.add(saddleGroup);
+
+  // ---------------------------------------------------------------------------
+  // 3. Drivetrain: Bottom Bracket, Chainring, Crank Arms, Pedals & Chain
+  // ---------------------------------------------------------------------------
+  const bbShellGeo = trackGeo(new THREE.CylinderGeometry(0.026, 0.026, 0.082, 12));
+  bbShellGeo.rotateZ(Math.PI / 2);
+  const bbShell = new THREE.Mesh(bbShellGeo, darkMetalMat);
+  bbShell.position.copy(bbPos);
+  leanGroup.add(bbShell);
+
+  const crankGroup = new THREE.Group();
+  crankGroup.name = "BicycleCrankset";
+  crankGroup.position.copy(bbPos);
+  leanGroup.add(crankGroup);
+
+  // Toothed alloy chainring on right side (+X)
+  const chainringGeo = trackGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.008, 22));
+  chainringGeo.rotateZ(Math.PI / 2);
+  const chainring = new THREE.Mesh(chainringGeo, alloyMat);
+  chainring.position.set(0.048, 0, 0);
+  crankGroup.add(chainring);
+
+  const crankGuardGeo = trackGeo(new THREE.TorusGeometry(0.098, 0.007, 8, 24));
+  crankGuardGeo.rotateY(Math.PI / 2);
+  const crankGuard = new THREE.Mesh(crankGuardGeo, darkMetalMat);
+  crankGuard.position.set(0.055, 0, 0);
+  crankGroup.add(crankGuard);
+
+  // Left & Right crank arms (180° opposed) + platform pedals aligned with seatSocket footpeg locals
+  const pedalBodyGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.022, 0.072));
+  const pedalReflGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.01, 0.076));
+  const leftPedalRel = new THREE.Vector3(
+    ss.leftFootpegLocal[0],
+    ss.leftFootpegLocal[1] - bbPos.y,
+    ss.leftFootpegLocal[2] - bbPos.z
+  );
+  const rightPedalRel = new THREE.Vector3(
+    ss.rightFootpegLocal[0],
+    ss.rightFootpegLocal[1] - bbPos.y,
+    ss.rightFootpegLocal[2] - bbPos.z
+  );
+
+  for (const [side, rel] of [
+    [-1, leftPedalRel],
+    [1, rightPedalRel],
+  ] as const) {
+    const armX = side * 0.068;
+    addTube(
+      crankGroup,
+      new THREE.Vector3(armX, 0, 0),
+      new THREE.Vector3(armX, rel.y, rel.z),
+      0.01,
+      alloyMat
+    );
+    addTube(
+      crankGroup,
+      new THREE.Vector3(armX, rel.y, rel.z),
+      new THREE.Vector3(rel.x, rel.y, rel.z),
+      0.007,
+      chromeMat
+    );
+    const pedal = new THREE.Mesh(pedalBodyGeo, darkMetalMat);
+    pedal.position.set(rel.x, rel.y, rel.z);
+    const refl = new THREE.Mesh(pedalReflGeo, amberReflectorMat);
+    refl.position.set(rel.x, rel.y, rel.z);
+    crankGroup.add(pedal, refl);
+  }
+
+  // Upper & lower chain spans from chainring to rear cog
+  addTube(
+    leanGroup,
+    new THREE.Vector3(0.048, bbPos.y + 0.088, bbPos.z),
+    new THREE.Vector3(0.048, wheelR + 0.036, halfWB),
+    0.0055,
+    darkMetalMat
+  );
+  addTube(
+    leanGroup,
+    new THREE.Vector3(0.048, bbPos.y - 0.088, bbPos.z),
+    new THREE.Vector3(0.048, wheelR - 0.036, halfWB),
+    0.0055,
+    darkMetalMat
+  );
+
+  // ---------------------------------------------------------------------------
+  // 4. Rear Spoked Wheel, Rear Fender, Rear Carrier Rack & Kickstand
+  // ---------------------------------------------------------------------------
+  const rearWheelMount = new THREE.Group();
+  rearWheelMount.name = "BicycleRearWheelMount";
+  rearWheelMount.position.set(0, wheelR, halfWB);
+  const rearWheelSpin = buildBicycleSpokedWheel("BicycleRearWheel");
+  rearWheelMount.add(rearWheelSpin);
+  leanGroup.add(rearWheelMount);
+
+  const rearFenderGeo = trackGeo(
+    new THREE.CylinderGeometry(fenderR, fenderR, 0.058, 16, 1, true, Math.PI * 0.14, Math.PI * 0.68)
+  );
+  rearFenderGeo.rotateZ(Math.PI / 2);
+  const rearFender = new THREE.Mesh(rearFenderGeo, darkMetalMat);
+  rearFender.position.set(0, wheelR, halfWB);
+  leanGroup.add(rearFender);
+
+  // Rear luggage carrier rack + rear LED tail lamp
+  const rackGroup = new THREE.Group();
+  rackGroup.name = "BicycleRearRack";
+  const rackY = 0.725;
+  const rackZ0 = 0.34;
+  const rackZ1 = 0.73;
+  const rackHW = 0.072;
+  for (const side of [-1, 1] as const) {
+    addTube(
+      rackGroup,
+      new THREE.Vector3(side * rackHW, rackY, rackZ0),
+      new THREE.Vector3(side * rackHW, rackY, rackZ1),
+      0.007,
+      darkMetalMat
+    );
+    // Diagonal stays to rear axle dropouts
+    addTube(
+      rackGroup,
+      new THREE.Vector3(side * rackHW, rackY, rackZ1 - 0.05),
+      new THREE.Vector3(side * 0.064, wheelR, halfWB),
+      0.006,
+      darkMetalMat
+    );
+    // Forward mount arms to seatstays
+    addTube(
+      rackGroup,
+      new THREE.Vector3(side * rackHW, rackY, rackZ0),
+      new THREE.Vector3(side * 0.032, 0.71, 0.25),
+      0.006,
+      darkMetalMat
+    );
+  }
+  for (const rz of [rackZ0, 0.47, 0.6, rackZ1]) {
+    addTube(
+      rackGroup,
+      new THREE.Vector3(-rackHW, rackY, rz),
+      new THREE.Vector3(rackHW, rackY, rz),
+      0.006,
+      darkMetalMat
+    );
+  }
+  const rearTailGeo = trackGeo(new THREE.BoxGeometry(0.064, 0.026, 0.022));
+  const rearTail = new THREE.Mesh(rearTailGeo, brakeLightMat);
+  rearTail.name = "BicycleRearLamp";
+  rearTail.position.set(0, rackY - 0.005, rackZ1 + 0.012);
+  rackGroup.add(rearTail);
+  leanGroup.add(rackGroup);
+
+  // Left-side kickstand
+  const kickstand = addTube(
+    leanGroup,
+    new THREE.Vector3(-0.045, 0.31, 0.21),
+    new THREE.Vector3(-0.14, 0.03, 0.38),
+    0.0075,
+    darkMetalMat,
+    "BicycleKickstand"
+  );
+  kickstand.castShadow = true;
+
+  // ---------------------------------------------------------------------------
+  // 5. Exact Calibrated SeatSocket Anchor Nodes
+  // ---------------------------------------------------------------------------
+  const seatAnchor = new THREE.Object3D();
+  seatAnchor.name = "seatAnchor";
+  seatAnchor.position.set(ss.pelvisLocal[0], ss.pelvisLocal[1], ss.pelvisLocal[2]);
+  seatAnchor.rotation.y = ss.riderForwardYawOffsetRad;
+  leanGroup.add(seatAnchor);
+
+  const leftGrip = new THREE.Object3D();
+  leftGrip.name = "leftGrip";
+  leftGrip.position.set(ss.leftGripLocal[0], ss.leftGripLocal[1], ss.leftGripLocal[2]);
+  frontSteerPivot.add(leftGrip);
+
+  const rightGrip = new THREE.Object3D();
+  rightGrip.name = "rightGrip";
+  rightGrip.position.set(ss.rightGripLocal[0], ss.rightGripLocal[1], ss.rightGripLocal[2]);
+  frontSteerPivot.add(rightGrip);
+
+  const leftFootPeg = new THREE.Object3D();
+  leftFootPeg.name = "leftFootPeg";
+  leftFootPeg.position.set(
+    ss.leftFootpegLocal[0],
+    ss.leftFootpegLocal[1],
+    ss.leftFootpegLocal[2]
+  );
+  leanGroup.add(leftFootPeg);
+
+  const rightFootPeg = new THREE.Object3D();
+  rightFootPeg.name = "rightFootPeg";
+  rightFootPeg.position.set(
+    ss.rightFootpegLocal[0],
+    ss.rightFootpegLocal[1],
+    ss.rightFootpegLocal[2]
+  );
+  leanGroup.add(rightFootPeg);
+
+  const seatSocket: VehicleSeatRuntimeSocket = {
+    seatId: ss.seatId,
+    spec: ss,
+    seatAnchor,
+    leftGripTarget: leftGrip,
+    rightGripTarget: rightGrip,
+    leftFootpegTarget: leftFootPeg,
+    rightFootpegTarget: rightFootPeg,
+    passengerAnchor: null,
+    ready: true,
+  };
+
+  group.updateMatrixWorld(true);
+
+  return {
+    group,
+    leanGroup,
+    frontSteerPivot,
+    wheels: [frontWheelSpin, rearWheelSpin],
+    frontWheelPivots: [frontSteerPivot],
+    crankGroup,
+    seatAnchor,
+    leftGrip,
+    rightGrip,
+    leftFootPeg,
+    rightFootPeg,
+    seatSocket,
+    headlightMat,
+    brakeLightMat,
+    dispose() {
+      seatSocket.ready = false;
+      for (const d of disposables) d.dispose();
+      disposables.length = 0;
+    },
+  };
+}
+
+/**
+ * Builds an unmistakable open-sided Pakistani university NUST Electric Campus Shuttle
+ * (`~4.9m` long, `1.78m` wide, `2.18m` tall, grounded at `y = 0`, facing `-Z`) with:
+ * - Emerald-green & pearl-white fiberglass lower shell, front/rear bumpers, recessed LED headlamps,
+ *   rear brake lamps, side entry steps, Islamabad `ICT - H12` plates, and `"NUST E-SHUTTLE"` livery;
+ * - Full curved front windshield with wiper, slim roof pillars, and solar-panel roof canopy;
+ * - Live updatable CanvasTexture LED Destination Signboard (`updateDestinationSign`);
+ * - Forward RHD driver bench + 3 open passenger rows (6 passenger seats) with padded charcoal
+ *   cushions, chrome grab rails, and exact 3D `driverSeatAnchor` + 6 `passengerSeatAnchors`;
+ * - 4 articulated alloy wheels with smooth spin & front steer support.
+ */
+export function buildElectricShuttleVisual(
+  labelText = "CENTRAL LIBRARY",
+  sharedLights?: {
+    headlightMat: THREE.MeshStandardMaterial;
+    brakeLightMat: THREE.MeshStandardMaterial;
+  }
+): ElectricShuttleVisual {
+  const disposables: Array<{ dispose(): void }> = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    disposables.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    disposables.push(m);
+    return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    disposables.push(t);
+    return t;
+  };
+
+  let headlightMat: THREE.MeshStandardMaterial;
+  let brakeLightMat: THREE.MeshStandardMaterial;
+  if (sharedLights) {
+    headlightMat = sharedLights.headlightMat;
+    brakeLightMat = sharedLights.brakeLightMat;
+  } else {
+    const created = createLightMaterials();
+    headlightMat = trackMat(created.headlightMat);
+    brakeLightMat = trackMat(created.brakeLightMat);
+    headlightMat.emissiveIntensity = 1.65;
+    brakeLightMat.emissiveIntensity = 0.85;
+  }
+
+  const pearlBodyMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      name: "ShuttlePearlFiberglass",
+      color: "#ecebe4",
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.1,
+      metalness: 0.24,
+      roughness: 0.24,
+      envMapIntensity: 1.3,
+    })
+  );
+  const emeraldBodyMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      name: "ShuttleEmeraldFiberglass",
+      color: "#115740",
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.1,
+      metalness: 0.38,
+      roughness: 0.24,
+      envMapIntensity: 1.35,
+    })
+  );
+  const liveryMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleNustLiveryStripe",
+      map: getShuttleLiveryTexture(),
+      roughness: 0.34,
+      metalness: 0.18,
+    })
+  );
+  const charcoalTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleCharcoalTrim",
+      color: "#22272d",
+      roughness: 0.56,
+      metalness: 0.26,
+    })
+  );
+  const floorDeckMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleNonSlipFloor",
+      color: "#2e343b",
+      roughness: 0.82,
+      metalness: 0.14,
+    })
+  );
+  const cushionMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttlePaddedCushion",
+      color: "#2b3037",
+      roughness: 0.78,
+      metalness: 0.05,
+    })
+  );
+  const chromeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleChromeRail",
+      color: "#e6ecf2",
+      roughness: 0.15,
+      metalness: 0.92,
+      envMapIntensity: 1.45,
+    })
+  );
+  const aluminumStepMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleAluminumStep",
+      color: "#b7c1ca",
+      roughness: 0.32,
+      metalness: 0.82,
+    })
+  );
+  const tireMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleVulcanizedTire",
+      color: "#1a1d21",
+      roughness: 0.88,
+      metalness: 0.04,
+      envMapIntensity: 0.6,
+    })
+  );
+  const rimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleBrushedAluminumRim",
+      color: "#d4dce4",
+      roughness: 0.25,
+      metalness: 0.85,
+      envMapIntensity: 1.35,
+    })
+  );
+  const windshieldMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      name: "ShuttleCurvedWindshield",
+      color: new THREE.Color(0x16222c),
+      roughness: 0.06,
+      metalness: 0.2,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      transparent: true,
+      opacity: 0.44,
+      envMapIntensity: 1.6,
+      side: THREE.DoubleSide,
+    })
+  );
+  const solarPanelMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      name: "ShuttleSolarCanopyPanel",
+      color: "#1a3352",
+      map: getSolarPanelTexture(),
+      roughness: 0.16,
+      metalness: 0.56,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.45,
+    })
+  );
+  const amberMarkerMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleAmberMarker",
+      color: "#e69222",
+      emissive: new THREE.Color("#ff9d1a"),
+      emissiveIntensity: 0.55,
+      roughness: 0.22,
+    })
+  );
+
+  const group = new THREE.Group();
+  group.name = "NustElectricShuttleRoot";
+
+  const addTube = (
+    parent: THREE.Object3D,
+    p0: THREE.Vector3,
+    p1: THREE.Vector3,
+    radius: number,
+    mat: THREE.Material
+  ): THREE.Mesh => {
+    const dir = new THREE.Vector3().subVectors(p1, p0);
+    const len = Math.max(1e-4, dir.length());
+    const geo = trackGeo(new THREE.CylinderGeometry(radius, radius, len, 10));
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(p0).add(p1).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  // ---------------------------------------------------------------------------
+  // 1. Lower Fiberglass Body Shell, Bumpers, Side Entry Steps & "NUST E-SHUTTLE" Livery
+  // ---------------------------------------------------------------------------
+  // Non-slip cabin floor deck (y = 0.31..0.36, z = -1.78..+1.92)
+  const floorGeo = trackGeo(new THREE.BoxGeometry(1.64, 0.08, 3.84));
+  const floorMesh = new THREE.Mesh(floorGeo, floorDeckMat);
+  floorMesh.position.set(0, 0.32, 0.08);
+  floorMesh.castShadow = true;
+  floorMesh.receiveShadow = true;
+  group.add(floorMesh);
+
+  // Underbody battery chassis rail box
+  const chassisUnderGeo = trackGeo(new THREE.BoxGeometry(1.36, 0.14, 3.62));
+  const chassisUnder = new THREE.Mesh(chassisUnderGeo, charcoalTrimMat);
+  chassisUnder.position.set(0, 0.24, 0.06);
+  chassisUnder.castShadow = false;
+  group.add(chassisUnder);
+
+  // Sculpted front nose lower emerald apron + pearl-white upper hood cowl (z = -2.42..-1.62)
+  const frontApronGeo = trackGeo(new THREE.BoxGeometry(1.74, 0.34, 0.84));
+  const frontApron = new THREE.Mesh(frontApronGeo, emeraldBodyMat);
+  frontApron.position.set(0, 0.48, -2.0);
+  frontApron.castShadow = true;
+  frontApron.receiveShadow = true;
+  group.add(frontApron);
+
+  const frontHoodGeo = trackGeo(new THREE.BoxGeometry(1.7, 0.34, 0.72));
+  const frontHood = new THREE.Mesh(frontHoodGeo, pearlBodyMat);
+  frontHood.position.set(0, 0.81, -1.94);
+  frontHood.rotation.x = 0.16;
+  frontHood.castShadow = true;
+  frontHood.receiveShadow = true;
+  group.add(frontHood);
+
+  // Front charcoal wraparound bumper (z = -2.45)
+  const frontBumperGeo = trackGeo(new THREE.BoxGeometry(1.78, 0.18, 0.12));
+  const frontBumper = new THREE.Mesh(frontBumperGeo, charcoalTrimMat);
+  frontBumper.position.set(0, 0.34, -2.39);
+  frontBumper.castShadow = false;
+  group.add(frontBumper);
+
+  // Recessed LED headlamps (front fascia)
+  const headlampRecessGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.14, 0.06));
+  const headlampLensGeo = trackGeo(new THREE.BoxGeometry(0.23, 0.1, 0.03));
+  for (const side of [-1, 1] as const) {
+    const recess = new THREE.Mesh(headlampRecessGeo, charcoalTrimMat);
+    recess.position.set(side * 0.62, 0.62, -2.395);
+    const lens = new THREE.Mesh(headlampLensGeo, headlightMat);
+    lens.name = side < 0 ? "ShuttleHeadlamp_L" : "ShuttleHeadlamp_R";
+    lens.position.set(side * 0.62, 0.62, -2.42);
+    group.add(recess, lens);
+
+    const turnInd = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.05, 0.03)), amberMarkerMat);
+    turnInd.position.set(side * 0.78, 0.62, -2.41);
+    group.add(turnInd);
+  }
+
+  // Side lower fiberglass rocker skirts + emerald "NUST E-SHUTTLE" livery stripe panels
+  const sideSkirtGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.28, 3.66));
+  const liveryPlaneGeo = trackGeo(new THREE.PlaneGeometry(2.85, 0.24));
+  for (const side of [-1, 1] as const) {
+    const skirt = new THREE.Mesh(sideSkirtGeo, pearlBodyMat);
+    skirt.position.set(side * 0.84, 0.44, 0.04);
+    skirt.castShadow = true;
+    skirt.receiveShadow = true;
+    group.add(skirt);
+
+    const liveryStripe = new THREE.Mesh(liveryPlaneGeo, liveryMat);
+    liveryStripe.name = side < 0 ? "ShuttleLiveryLeft" : "ShuttleLiveryRight";
+    liveryStripe.position.set(side * 0.888, 0.46, 0.06);
+    liveryStripe.rotation.y = side < 0 ? -Math.PI / 2 : Math.PI / 2;
+    group.add(liveryStripe);
+
+    // Metallic anti-slip side entry step along open passenger boarding zone
+    const stepGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.036, 2.38));
+    const entryStep = new THREE.Mesh(stepGeo, aluminumStepMat);
+    entryStep.name = side < 0 ? "ShuttleSideStep_L" : "ShuttleSideStep_R";
+    entryStep.position.set(side * 0.81, 0.21, 0.02);
+    entryStep.castShadow = false;
+    entryStep.receiveShadow = true;
+    group.add(entryStep);
+  }
+
+  // Rear battery/motor enclosure shell, rear bumper & crimson LED brake lamps (z = +1.88..+2.45)
+  const rearLowerGeo = trackGeo(new THREE.BoxGeometry(1.74, 0.42, 0.56));
+  const rearLower = new THREE.Mesh(rearLowerGeo, emeraldBodyMat);
+  rearLower.position.set(0, 0.52, 2.13);
+  rearLower.castShadow = true;
+  rearLower.receiveShadow = true;
+  group.add(rearLower);
+
+  const rearUpperGeo = trackGeo(new THREE.BoxGeometry(1.72, 0.44, 0.52));
+  const rearUpper = new THREE.Mesh(rearUpperGeo, pearlBodyMat);
+  rearUpper.position.set(0, 0.94, 2.12);
+  rearUpper.castShadow = true;
+  rearUpper.receiveShadow = true;
+  group.add(rearUpper);
+
+  const rearBumperGeo = trackGeo(new THREE.BoxGeometry(1.78, 0.18, 0.12));
+  const rearBumper = new THREE.Mesh(rearBumperGeo, charcoalTrimMat);
+  rearBumper.position.set(0, 0.34, 2.39);
+  rearBumper.castShadow = false;
+  group.add(rearBumper);
+
+  const brakeHousingGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.16, 0.05));
+  const brakeLensGeo = trackGeo(new THREE.BoxGeometry(0.23, 0.12, 0.03));
+  for (const side of [-1, 1] as const) {
+    const bHousing = new THREE.Mesh(brakeHousingGeo, charcoalTrimMat);
+    bHousing.position.set(side * 0.64, 0.72, 2.39);
+    const bLens = new THREE.Mesh(brakeLensGeo, brakeLightMat);
+    bLens.name = side < 0 ? "ShuttleBrakeLamp_L" : "ShuttleBrakeLamp_R";
+    bLens.position.set(side * 0.64, 0.72, 2.415);
+    group.add(bHousing, bLens);
+  }
+
+  // Islamabad ICT - H12 front & rear license plates on shuttle bumpers
+  const shuttlePlateBox = new THREE.Box3(
+    new THREE.Vector3(-0.89, 0, -2.45),
+    new THREE.Vector3(0.89, 2.18, 2.45)
+  );
+  addIslamabadLicensePlates(group, shuttlePlateBox, disposables, "ICT - H12", {
+    widthM: 0.42,
+    heightM: 0.115,
+    yOverride: 0.36,
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2. Curved Front Windshield, Wiper, Slim Roof Pillars & Solar-Panel Roof Canopy
+  // ---------------------------------------------------------------------------
+  // Curved automotive front windshield spanning A-pillars (centered at origin before tilting)
+  const wsCurveGeo = trackGeo(
+    new THREE.CylinderGeometry(2.35, 2.35, 1.08, 18, 1, true, Math.PI * 0.885, Math.PI * 0.23)
+  );
+  wsCurveGeo.translate(0, 0, 2.35);
+  const windshield = new THREE.Mesh(wsCurveGeo, windshieldMat);
+  windshield.name = "ShuttleWindshield";
+  windshield.position.set(0, 1.49, -1.66);
+  windshield.rotation.x = 0.22;
+  group.add(windshield);
+
+  // Articulated black windshield wiper arm & rubber blade
+  const wiperGroup = new THREE.Group();
+  wiperGroup.name = "ShuttleWindshieldWiper";
+  wiperGroup.position.set(0.06, 0.99, -1.78);
+  const wiperArm = addTube(
+    wiperGroup,
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(-0.34, 0.34, 0.09),
+    0.009,
+    charcoalTrimMat
+  );
+  wiperArm.castShadow = false;
+  const wiperBladeGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.022, 0.022));
+  const wiperBlade = new THREE.Mesh(wiperBladeGeo, charcoalTrimMat);
+  wiperBlade.position.set(-0.32, 0.34, 0.09);
+  wiperBlade.rotation.z = 0.62;
+  wiperGroup.add(wiperBlade);
+  group.add(wiperGroup);
+
+  // Slim vertical roof pillars (A, B, C, D) leaving wide open sides
+  const pillarSpecs: ReadonlyArray<{ zBot: number; yBot: number; zTop: number; yTop: number }> = [
+    { zBot: -1.76, yBot: 0.94, zTop: -1.5, yTop: 2.04 }, // Front A-pillars
+    { zBot: -0.56, yBot: 0.52, zTop: -0.56, yTop: 2.04 }, // B-pillars behind driver
+    { zBot: 0.36, yBot: 0.52, zTop: 0.36, yTop: 2.04 }, // C-pillars between passenger rows
+    { zBot: 1.98, yBot: 1.08, zTop: 1.98, yTop: 2.04 }, // Rear D-pillars
+  ];
+  for (const side of [-1, 1] as const) {
+    const px = side * 0.83;
+    for (const p of pillarSpecs) {
+      addTube(
+        group,
+        new THREE.Vector3(px, p.yBot, p.zBot),
+        new THREE.Vector3(px, p.yTop, p.zTop),
+        0.024,
+        charcoalTrimMat
+      );
+    }
+    // Side rearview mirrors mounted cleanly inside overall shuttle mirror envelope
+    addTube(
+      group,
+      new THREE.Vector3(px, 1.32, -1.67),
+      new THREE.Vector3(side * 0.87, 1.34, -1.72),
+      0.01,
+      charcoalTrimMat
+    );
+    const mirrorGeo = trackGeo(new THREE.BoxGeometry(0.04, 0.15, 0.08));
+    const mirror = new THREE.Mesh(mirrorGeo, charcoalTrimMat);
+    mirror.position.set(side * 0.87, 1.36, -1.72);
+    group.add(mirror);
+  }
+
+  // Solar-panel roof canopy (y = 2.03..2.18, total height === 2.18m!)
+  const roofCanopyGeo = trackGeo(new THREE.BoxGeometry(1.74, 0.1, 3.86));
+  const roofCanopy = new THREE.Mesh(roofCanopyGeo, pearlBodyMat);
+  roofCanopy.name = "ShuttleRoofCanopy";
+  roofCanopy.position.set(0, 2.08, 0.2);
+  roofCanopy.castShadow = true;
+  roofCanopy.receiveShadow = true;
+  group.add(roofCanopy);
+
+  const roofTrimBandGeo = trackGeo(new THREE.BoxGeometry(1.76, 0.036, 3.88));
+  const roofTrimBand = new THREE.Mesh(roofTrimBandGeo, emeraldBodyMat);
+  roofTrimBand.position.set(0, 2.045, 0.2);
+  group.add(roofTrimBand);
+
+  // 3 recessed photovoltaic solar panels on the roof canopy top (top surface at y = 2.18m)
+  const solarFrameGeo = trackGeo(new THREE.BoxGeometry(1.52, 0.044, 1.12));
+  const solarCellGeo = trackGeo(new THREE.BoxGeometry(1.44, 0.05, 1.04));
+  for (let i = 0; i < 3; i++) {
+    const sz = -0.98 + i * 1.18;
+    const frame = new THREE.Mesh(solarFrameGeo, aluminumStepMat);
+    frame.position.set(0, 2.15, sz);
+    const cell = new THREE.Mesh(solarCellGeo, solarPanelMat);
+    cell.name = `ShuttleSolarPanel_${i}`;
+    cell.position.set(0, 2.155, sz);
+    group.add(frame, cell);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Live Updatable CanvasTexture LED Destination Signboard on Front Roof Brow
+  // ---------------------------------------------------------------------------
+  let signCanvas: HTMLCanvasElement | null = null;
+  let signCtx: CanvasRenderingContext2D | null = null;
+  let signboardTexture: THREE.Texture;
+
+  if (typeof document !== "undefined") {
+    signCanvas = document.createElement("canvas");
+    signCanvas.width = 512;
+    signCanvas.height = 96;
+    signCtx = signCanvas.getContext("2d");
+    const cTex = new THREE.CanvasTexture(signCanvas);
+    cTex.colorSpace = THREE.SRGBColorSpace;
+    cTex.anisotropy = 4;
+    signboardTexture = trackTex(cTex);
+  } else {
+    signboardTexture = trackTex(createSolidFallbackTexture(28, 32, 26));
+  }
+
+  let lastSignState: ShuttleDestinationSignState = {
+    stopName: labelText,
+    openSeats: 6,
+    statusText: "CAMPUS LOOP",
+  };
+
+  const updateDestinationSign = (stopName: string, openSeats: number, statusText: string): void => {
+    const cleanStop = (stopName.trim() || "CENTRAL LIBRARY").toUpperCase();
+    const clampedSeats = Math.max(0, Math.min(6, Math.round(Number.isFinite(openSeats) ? openSeats : 0)));
+    const cleanStatus = (statusText.trim() || "CAMPUS LOOP").toUpperCase();
+    lastSignState = {
+      stopName: cleanStop,
+      openSeats: clampedSeats,
+      statusText: cleanStatus,
+    };
+
+    if (signCtx && signCanvas) {
+      const w = signCanvas.width;
+      const h = signCanvas.height;
+
+      // Deep matte LED matrix backdrop
+      signCtx.fillStyle = "#0b1114";
+      signCtx.fillRect(0, 0, w, h);
+
+      // Subtle dark LED scanline border
+      signCtx.strokeStyle = "#1c3329";
+      signCtx.lineWidth = 4;
+      signCtx.strokeRect(3, 3, w - 6, h - 6);
+
+      // Top status bar
+      signCtx.fillStyle = "#123c2c";
+      signCtx.fillRect(8, 8, w - 16, 26);
+
+      signCtx.fillStyle = "#6ff0b2";
+      signCtx.font = "700 16px ui-monospace, SFMono-Regular, Menlo, monospace";
+      signCtx.textAlign = "left";
+      signCtx.textBaseline = "middle";
+      signCtx.fillText(`NUST H-12  •  ${cleanStatus}`, 18, 21);
+
+      const seatLabel = clampedSeats > 0 ? `${clampedSeats} SEATS` : "FULL";
+      signCtx.fillStyle = clampedSeats > 0 ? "#ffd15c" : "#ff6b6b";
+      signCtx.textAlign = "right";
+      signCtx.fillText(seatLabel, w - 18, 21);
+
+      // Primary glowing amber LED stop destination text
+      signCtx.fillStyle = "#ffb938";
+      signCtx.font = "800 34px ui-monospace, SFMono-Regular, Menlo, monospace";
+      signCtx.textAlign = "center";
+      signCtx.textBaseline = "middle";
+      signCtx.fillText(cleanStop.slice(0, 22), w * 0.5, 64);
+    }
+
+    signboardTexture.needsUpdate = true;
+  };
+
+  updateDestinationSign(labelText, 6, "CAMPUS LOOP");
+
+  const signVisorGeo = trackGeo(new THREE.BoxGeometry(1.26, 0.2, 0.1));
+  const signVisor = new THREE.Mesh(signVisorGeo, charcoalTrimMat);
+  signVisor.position.set(0, 1.98, -1.72);
+  group.add(signVisor);
+
+  const signScreenMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      name: "ShuttleLedDestinationScreen",
+      color: "#ffffff",
+      map: signboardTexture,
+      emissive: new THREE.Color("#ffffff"),
+      emissiveMap: signboardTexture,
+      emissiveIntensity: 1.15,
+      roughness: 0.25,
+      metalness: 0.08,
+    })
+  );
+  const signScreenGeo = trackGeo(new THREE.PlaneGeometry(1.18, 0.165));
+  const signScreen = new THREE.Mesh(signScreenGeo, signScreenMat);
+  signScreen.name = "ShuttleDestinationSignboard";
+  signScreen.position.set(0, 1.98, -1.775);
+  signScreen.rotation.y = Math.PI;
+  group.add(signScreen);
+
+  // ---------------------------------------------------------------------------
+  // 4. Dashboard, RHD Steering Wheel, Driver Bench, 3 Passenger Rows & Chrome Grab Rails
+  // ---------------------------------------------------------------------------
+  const driverSpec = ELECTRIC_SHUTTLE_SPEC.seatSocket;
+
+  // Dashboard console & digital SOC cluster
+  const dashGeo = trackGeo(new THREE.BoxGeometry(1.56, 0.32, 0.34));
+  const dashMesh = new THREE.Mesh(dashGeo, charcoalTrimMat);
+  dashMesh.position.set(0, 0.9, -1.62);
+  group.add(dashMesh);
+
+  // Tilted RHD steering column & steering wheel centered on driverSpec.steerPivotLocal
+  const steerColBase = new THREE.Vector3(driverSpec.steerPivotLocal[0], 0.42, -1.66);
+  const steerCenter = new THREE.Vector3(
+    driverSpec.steerPivotLocal[0],
+    driverSpec.steerPivotLocal[1],
+    driverSpec.steerPivotLocal[2]
+  );
+  addTube(group, steerColBase, steerCenter, 0.022, charcoalTrimMat);
+  const steerRimGeo = trackGeo(new THREE.TorusGeometry(0.165, 0.017, 10, 22));
+  const steerWheel = new THREE.Mesh(steerRimGeo, charcoalTrimMat);
+  steerWheel.name = "ShuttleSteeringWheel";
+  steerWheel.position.copy(steerCenter);
+  steerWheel.rotation.x = -0.35;
+  group.add(steerWheel);
+
+  // Reusable padded bench builder (cushion + backrest + base frame + chrome side arm/grab rails)
+  const benchCushionGeo = trackGeo(new THREE.BoxGeometry(1.48, 0.11, 0.44));
+  const benchBackGeo = trackGeo(new THREE.BoxGeometry(1.48, 0.46, 0.1));
+  const benchBaseGeo = trackGeo(new THREE.BoxGeometry(1.42, 0.32, 0.38));
+
+  const addShuttleBench = (zSeat: number, benchName: string, withBackGrabRail: boolean): void => {
+    const bench = new THREE.Group();
+    bench.name = benchName;
+
+    const base = new THREE.Mesh(benchBaseGeo, charcoalTrimMat);
+    base.position.set(0, 0.52, zSeat + 0.02);
+    base.castShadow = false;
+    base.receiveShadow = true;
+
+    const cushion = new THREE.Mesh(benchCushionGeo, cushionMat);
+    cushion.position.set(0, 0.72, zSeat);
+    cushion.castShadow = false;
+    cushion.receiveShadow = true;
+
+    const backrest = new THREE.Mesh(benchBackGeo, cushionMat);
+    backrest.position.set(0, 1.02, zSeat + 0.22);
+    backrest.rotation.x = -0.1;
+    backrest.castShadow = false;
+    backrest.receiveShadow = true;
+
+    bench.add(base, cushion, backrest);
+
+    // Chrome side hip-guard armrests
+    for (const side of [-1, 1] as const) {
+      addTube(
+        bench,
+        new THREE.Vector3(side * 0.76, 0.72, zSeat - 0.18),
+        new THREE.Vector3(side * 0.76, 0.94, zSeat - 0.14),
+        0.014,
+        chromeMat
+      );
+      addTube(
+        bench,
+        new THREE.Vector3(side * 0.76, 0.94, zSeat - 0.14),
+        new THREE.Vector3(side * 0.76, 0.94, zSeat + 0.2),
+        0.014,
+        chromeMat
+      );
+    }
+
+    if (withBackGrabRail) {
+      addTube(
+        bench,
+        new THREE.Vector3(-0.68, 1.27, zSeat + 0.26),
+        new THREE.Vector3(0.68, 1.27, zSeat + 0.26),
+        0.014,
+        chromeMat
+      );
+    }
+
+    group.add(bench);
+  };
+
+  // Forward driver bench + 3 open passenger bench rows
+  addShuttleBench(driverSpec.pelvisLocal[2], "ShuttleDriverBench", true);
+  addShuttleBench(-0.14, "ShuttlePassengerBench_Row1", true);
+  addShuttleBench(0.74, "ShuttlePassengerBench_Row2", true);
+  addShuttleBench(1.62, "ShuttlePassengerBench_Row3", false);
+
+  // Full-length overhead chrome grab rails along both roof rails
+  for (const side of [-1, 1] as const) {
+    addTube(
+      group,
+      new THREE.Vector3(side * 0.68, 1.94, -1.2),
+      new THREE.Vector3(side * 0.68, 1.94, 1.82),
+      0.015,
+      chromeMat
+    );
+  }
+
+  // Exact 3D Driver Seat & Grip/Pedal Anchor Nodes
+  const driverSeatAnchor = new THREE.Object3D();
+  driverSeatAnchor.name = "ShuttleDriverSeatAnchor";
+  driverSeatAnchor.position.set(
+    driverSpec.pelvisLocal[0],
+    driverSpec.pelvisLocal[1],
+    driverSpec.pelvisLocal[2]
+  );
+  driverSeatAnchor.rotation.y = driverSpec.riderForwardYawOffsetRad;
+  group.add(driverSeatAnchor);
+
+  const leftGripTarget = new THREE.Object3D();
+  leftGripTarget.name = "ShuttleDriverLeftGrip";
+  leftGripTarget.position.set(
+    driverSpec.leftGripLocal[0],
+    driverSpec.leftGripLocal[1],
+    driverSpec.leftGripLocal[2]
+  );
+  group.add(leftGripTarget);
+
+  const rightGripTarget = new THREE.Object3D();
+  rightGripTarget.name = "ShuttleDriverRightGrip";
+  rightGripTarget.position.set(
+    driverSpec.rightGripLocal[0],
+    driverSpec.rightGripLocal[1],
+    driverSpec.rightGripLocal[2]
+  );
+  group.add(rightGripTarget);
+
+  const leftFootpegTarget = new THREE.Object3D();
+  leftFootpegTarget.name = "ShuttleDriverLeftFoot";
+  leftFootpegTarget.position.set(
+    driverSpec.leftFootpegLocal[0],
+    driverSpec.leftFootpegLocal[1],
+    driverSpec.leftFootpegLocal[2]
+  );
+  group.add(leftFootpegTarget);
+
+  const rightFootpegTarget = new THREE.Object3D();
+  rightFootpegTarget.name = "ShuttleDriverRightFoot";
+  rightFootpegTarget.position.set(
+    driverSpec.rightFootpegLocal[0],
+    driverSpec.rightFootpegLocal[1],
+    driverSpec.rightFootpegLocal[2]
+  );
+  group.add(rightFootpegTarget);
+
+  // Exact 3D Passenger Bench Seat Anchors + Foot & Hand IK Targets (length 6) matching SHUTTLE_PASSENGER_SEAT_SOCKETS
+  const passengerSeatAnchors: THREE.Object3D[] = [];
+  const passengerSeatSockets: ShuttlePassengerSeatTargets[] = SHUTTLE_PASSENGER_SEAT_SOCKETS.map((sock) => {
+    const anchor = new THREE.Object3D();
+    anchor.name = `ShuttleSeatAnchor_${sock.seatId}`;
+    anchor.position.set(sock.pelvisLocal[0], sock.pelvisLocal[1], sock.pelvisLocal[2]);
+    anchor.rotation.y = sock.riderForwardYawOffsetRad;
+    group.add(anchor);
+    passengerSeatAnchors.push(anchor);
+
+    const leftFootpegTarget = new THREE.Object3D();
+    leftFootpegTarget.name = `ShuttleLeftFoot_${sock.seatId}`;
+    leftFootpegTarget.position.set(sock.leftFootLocal[0], sock.leftFootLocal[1], sock.leftFootLocal[2]);
+    group.add(leftFootpegTarget);
+
+    const rightFootpegTarget = new THREE.Object3D();
+    rightFootpegTarget.name = `ShuttleRightFoot_${sock.seatId}`;
+    rightFootpegTarget.position.set(sock.rightFootLocal[0], sock.rightFootLocal[1], sock.rightFootLocal[2]);
+    group.add(rightFootpegTarget);
+
+    // Relaxed seated bench-rail / lap hand targets positioned forward of the pelvis (shuttle faces -Z)
+    const leftGripTarget = new THREE.Object3D();
+    leftGripTarget.name = `ShuttleLeftHand_${sock.seatId}`;
+    leftGripTarget.position.set(
+      sock.pelvisLocal[0] - 0.18,
+      sock.pelvisLocal[1] + 0.08,
+      sock.pelvisLocal[2] - 0.28
+    );
+    group.add(leftGripTarget);
+
+    const rightGripTarget = new THREE.Object3D();
+    rightGripTarget.name = `ShuttleRightHand_${sock.seatId}`;
+    rightGripTarget.position.set(
+      sock.pelvisLocal[0] + 0.18,
+      sock.pelvisLocal[1] + 0.08,
+      sock.pelvisLocal[2] - 0.28
+    );
+    group.add(rightGripTarget);
+
+    return {
+      seatId: sock.seatId,
+      seatAnchor: anchor,
+      leftGripTarget,
+      rightGripTarget,
+      leftFootpegTarget,
+      rightFootpegTarget,
+    };
+  });
+
+  // ---------------------------------------------------------------------------
+  // 5. Four Articulated Alloy Wheels with Smooth Spin & Front Steer Support
+  // ---------------------------------------------------------------------------
+  const wheelR = ELECTRIC_SHUTTLE_SPEC.wheelRadiusM;
+  const tireTubeR = 0.085;
+  const majorR = Math.max(0.14, wheelR - tireTubeR);
+  const wheelTireGeo = trackGeo(new THREE.TorusGeometry(majorR, tireTubeR, 14, 28));
+  wheelTireGeo.rotateY(Math.PI / 2);
+  const wheelRimGeo = trackGeo(new THREE.CylinderGeometry(majorR - 0.02, majorR - 0.02, 0.16, 18));
+  wheelRimGeo.rotateZ(Math.PI / 2);
+  const wheelHubGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.19, 12));
+  wheelHubGeo.rotateZ(Math.PI / 2);
+  const wheelSpokeGeo = trackGeo(new THREE.BoxGeometry(0.175, 0.026, majorR * 1.65));
+
+  const wheels: THREE.Object3D[] = [];
+  const frontWheelPivots: THREE.Object3D[] = [];
+
+  const shuttleWheelDefs: ReadonlyArray<{
+    name: string;
+    x: number;
+    z: number;
+    isFront: boolean;
+  }> = [
+    { name: "shuttle-wheel-front-left", x: -0.78, z: -1.58, isFront: true },
+    { name: "shuttle-wheel-front-right", x: 0.78, z: -1.58, isFront: true },
+    { name: "shuttle-wheel-back-left", x: -0.78, z: 1.62, isFront: false },
+    { name: "shuttle-wheel-back-right", x: 0.78, z: 1.62, isFront: false },
+  ];
+
+  for (const def of shuttleWheelDefs) {
+    const pivot = new THREE.Group();
+    pivot.name = def.isFront ? `SteerPivot_${def.name}` : `WheelMount_${def.name}`;
+    pivot.position.set(def.x, wheelR, def.z);
+    group.add(pivot);
+
+    const spin = new THREE.Group();
+    spin.name = `WheelSpin_${def.name}`;
+    pivot.add(spin);
+
+    const tire = new THREE.Mesh(wheelTireGeo, tireMat);
+    tire.scale.x = 1.12;
+    tire.castShadow = true;
+    tire.receiveShadow = true;
+    const rim = new THREE.Mesh(wheelRimGeo, rimMat);
+    const hub = new THREE.Mesh(wheelHubGeo, charcoalTrimMat);
+    spin.add(tire, rim, hub);
+
+    // 6-spoke brushed aluminum pattern (3 crossed bars)
+    for (let s = 0; s < 3; s++) {
+      const spokeBar = new THREE.Mesh(wheelSpokeGeo, rimMat);
+      spokeBar.rotation.x = (s / 3) * Math.PI;
+      spin.add(spokeBar);
+    }
+
+    wheels.push(spin);
+    if (def.isFront) {
+      frontWheelPivots.push(pivot);
+    }
+  }
+
+  group.updateMatrixWorld(true);
+
+  return {
+    group,
+    wheels,
+    frontWheelPivots,
+    driverSeatAnchor,
+    leftGripTarget,
+    rightGripTarget,
+    leftFootpegTarget,
+    rightFootpegTarget,
+    passengerSeatAnchors,
+    passengerSeatSockets,
+    headlightMat,
+    brakeLightMat,
+    signboardTexture,
+    updateDestinationSign,
+    setWheelMotion(wheelSpinRad: number, steerAngleRad = 0) {
+      for (const p of frontWheelPivots) {
+        p.rotation.y = steerAngleRad;
+      }
+      for (const w of wheels) {
+        w.rotation.x = -wheelSpinRad;
+      }
+    },
+    getLastDestinationSignText() {
+      return { ...lastSignState };
+    },
+    dispose() {
+      for (const d of disposables) d.dispose();
+      disposables.length = 0;
+    },
+  };
+}
+
+export function createVehicleVisualRig(scene: THREE.Scene, spec: AnyVehicleSpec): VehicleVisualRig {
   const group = new THREE.Group();
   group.name = `Vehicle_${spec.id}`;
   const disposables: Array<{ dispose(): void }> = [];
@@ -1473,6 +3453,7 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
     suspensionScale: 1,
     eqCompression,
     motorcycleLeanGroup: null,
+    bicycleCrankGroup: null,
     currentLeanRad: 0,
   };
 
@@ -1483,7 +3464,7 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
     // Mount calibrated cabin sockets synchronously so seating/IK work immediately (including headless tests).
     seatSocket = buildCabinSeatSocket(group, spec);
 
-    // Load sculpted CC0 Kenney Car Kit GLB asynchronously with articulated real wheels & clearcoat PBR.
+    // Load sculpted CC0 Kenney Car Kit GLB asynchronously with articulated real wheels & automotive PBR.
     const modelUrl = spec.modelUrl;
     if (typeof window !== "undefined") {
       void cloneNormalizedGlb(modelUrl, {
@@ -1535,6 +3516,53 @@ export function createVehicleVisualRig(scene: THREE.Scene, spec: VehicleSpec): V
           // Non-fatal in offline/headless contexts; rig remains valid and safely disposable.
         });
     }
+  } else if (spec.vehicleClass === "bicycle") {
+    // Sculpted diamond-frame Campus Bicycle with wire basket, brass bell, rear rack & kickstand
+    const built = buildCampusBicycleMesh(spec, { headlightMat, brakeLightMat });
+    disposables.push({ dispose: () => built.dispose() });
+
+    const groundY = computeChassisGroundOffsetY(spec);
+    built.group.position.y = groundY;
+    group.add(built.group);
+
+    wheels.push(...built.wheels);
+    frontWheelPivots.push(...built.frontWheelPivots);
+    meta.motorcycleLeanGroup = built.leanGroup;
+    meta.bicycleCrankGroup = built.crankGroup;
+    meta.wheelSpinSign = -1;
+    meta.suspensionScale = 1;
+    seatSocket = built.seatSocket;
+
+    headlightSpot.position.set(0, groundY + 0.68, -spec.wheelbaseM * 0.5 - 0.04);
+    headlightSpot.target.position.set(0, groundY + 0.16, -16);
+  } else if (spec.vehicleClass === "electric_shuttle") {
+    // Sculpted open-sided NUST Electric Campus Shuttle with solar canopy & LED destination signboard
+    const built = buildElectricShuttleVisual("CENTRAL LIBRARY", { headlightMat, brakeLightMat });
+    disposables.push({ dispose: () => built.dispose() });
+
+    const groundY = computeChassisGroundOffsetY(spec);
+    built.group.position.y = groundY;
+    group.add(built.group);
+
+    wheels.push(...built.wheels);
+    frontWheelPivots.push(...built.frontWheelPivots);
+    meta.wheelSpinSign = -1;
+    meta.suspensionScale = 1;
+
+    seatSocket = {
+      seatId: spec.seatSocket.seatId,
+      spec: spec.seatSocket,
+      seatAnchor: built.driverSeatAnchor,
+      leftGripTarget: built.leftGripTarget,
+      rightGripTarget: built.rightGripTarget,
+      leftFootpegTarget: built.leftFootpegTarget,
+      rightFootpegTarget: built.rightFootpegTarget,
+      passengerAnchor: built.passengerSeatAnchors[0] ?? null,
+      ready: true,
+    };
+
+    headlightSpot.position.set(0, groundY + 0.62, -2.42);
+    headlightSpot.target.position.set(0, groundY + 0.18, -24);
   } else {
     // Sculpted multi-part Touring / Commuter Motorcycle (motorcycle class without GLB)
     const built = buildSculptedTouringMotorcycle(
@@ -1608,7 +3636,7 @@ export function syncVehicleRig(
 
     let comp: number;
     if (wheelCount === 2) {
-      // Motorcycle: average front pair (FL+FR) for front wheel, rear pair (RL+RR) for rear wheel
+      // Motorcycle / Bicycle: average front pair (FL+FR) for front wheel, rear pair (RL+RR) for rear wheel
       const cA = phys.wheelCompressions[idx * 2] ?? eqComp;
       const cB = phys.wheelCompressions[idx * 2 + 1] ?? eqComp;
       comp = (cA + cB) * 0.5;
@@ -1618,6 +3646,10 @@ export function syncVehicleRig(
 
     const deltaWorldM = THREE.MathUtils.clamp((comp - eqComp) * 0.14, -0.07, 0.08);
     w.position.y = deltaWorldM * suspScale;
+  }
+
+  if (meta?.bicycleCrankGroup) {
+    meta.bicycleCrankGroup.rotation.x = spinSign * phys.wheelSpinRad * 0.48;
   }
 
   // Smooth authentic banking lean on motorcycles: upright at standstill while driven, kickstand tilt only when parked

@@ -78,32 +78,324 @@ BLOCKED_NAME_PATTERNS = [
         r"\bjohar\b",
         r"\bamna\b",
         r"\bliap\b",
+        r"\brector\b",
     ]
 ]
 
-# Fictionalized landmark identity map for publicly visible academic & civic exteriors
-FICTIONAL_LANDMARKS: list[tuple[re.Pattern[str], str, str, float, str]] = [
-    (re.compile(r"central library cafe", re.I), "Commons Courtyard Cafe", "plaza-cafe", 5.5, "cafe"),
-    (re.compile(r"central library", re.I), "H-12 Knowledge Commons", "glass-pavilion", 14.5, "library"),
-    (re.compile(r"seecs ug", re.I), "Computing & Circuits Hall (West)", "brick-academic", 15.0, "engineering"),
-    (re.compile(r"seecs pg", re.I), "Computing & Circuits Hall (North)", "brick-academic", 14.0, "engineering"),
-    (re.compile(r"seecs faculty", re.I), "Systems Research Wing", "concrete-modern", 13.5, "engineering"),
-    (re.compile(r"sada", re.I), "Design & Architecture Atelier", "atelier-cantilever", 13.0, "arts"),
-    (re.compile(r"concordia.?1", re.I), "Concordia Commons East", "plaza-cafe", 9.0, "hub"),
-    (re.compile(r"concordia.?2|c2", re.I), "Concordia Pavilion West", "plaza-cafe", 8.5, "hub"),
-    (re.compile(r"main office", re.I), "Sector H-12 Civic Hall", "civic-colonnade", 17.0, "admin"),
-    (re.compile(r"auditorium", re.I), "Margalla Grand Auditorium", "auditorium", 16.0, "auditorium"),
-    (re.compile(r"s3h", re.I), "Humanities & Policy Hall", "concrete-modern", 14.0, "academic"),
-    (re.compile(r"rimms", re.I), "Microsystems Innovation Lab", "glass-pavilion", 12.5, "research"),
-    (re.compile(r"asab", re.I), "Biosciences Pavilion", "concrete-modern", 13.0, "research"),
-    (re.compile(r"nice", re.I), "Civil & Geo-Engineering Hall", "brick-academic", 14.0, "engineering"),
-    (re.compile(r"iaec", re.I), "Applied Sciences Annex", "concrete-modern", 12.0, "academic"),
-    (re.compile(r"chemical|scme", re.I), "Materials & Process Engineering", "brick-academic", 14.5, "engineering"),
-    (re.compile(r"nbs|business", re.I), "Venture & Management School", "glass-pavilion", 14.5, "academic"),
-    (re.compile(r"smme", re.I), "Robotics & Mechanics Hall", "brick-academic", 14.0, "engineering"),
-    (re.compile(r"igis", re.I), "Earth Observation Institute", "concrete-modern", 12.0, "research"),
-    (re.compile(r"gym|sport", re.I), "Campus Athletics Pavilion", "concrete-modern", 10.5, "sports"),
-    (re.compile(r"masjid|mosque", re.I), "Tranquility Courtyard Pavilion", "courtyard-stone", 11.5, "civic"),
+# Verified official public NUST H-12 landmark identity map (M12-T01..T04).
+# Tuple fields:
+#   (osm_name_regex, official_name, acronym, architectural_style, height_m, district_role, confidence, source_url)
+VERIFIED_PUBLIC_LANDMARKS: list[tuple[re.Pattern[str], str, str, str, float, str, str, str]] = [
+    (
+        re.compile(r"central library cafe", re.I),
+        "Central Library Cafe",
+        "CLC",
+        "plaza-cafe",
+        5.5,
+        "cafe",
+        "verified_public_reference",
+        "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/",
+    ),
+    (
+        re.compile(r"central library", re.I),
+        "NUST Central Library",
+        "CL",
+        "glass-pavilion",
+        14.5,
+        "library",
+        "verified_public_reference",
+        "https://nust.edu.pk/campus-life/campus-facilities/central-library/",
+    ),
+    (
+        re.compile(r"seecs ug", re.I),
+        "SEECS — UG Block",
+        "SEECS",
+        "brick-academic",
+        15.0,
+        "engineering",
+        "verified_public_reference",
+        "https://seecs.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"seecs pg", re.I),
+        "SEECS — PG Block",
+        "SEECS",
+        "brick-academic",
+        14.0,
+        "engineering",
+        "verified_public_reference",
+        "https://seecs.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"seecs faculty", re.I),
+        "SEECS — Faculty Block",
+        "SEECS",
+        "concrete-modern",
+        13.5,
+        "engineering",
+        "verified_public_reference",
+        "https://seecs.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bsns\b|school of natural sciences", re.I),
+        "School of Natural Sciences (SNS)",
+        "SNS",
+        "concrete-modern",
+        18.0,
+        "academic",
+        "verified_public_reference",
+        "https://sns.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bnice\b", re.I),
+        "SCEE — NICE (Civil Engineering)",
+        "SCEE",
+        "brick-academic",
+        14.0,
+        "engineering",
+        "verified_public_reference",
+        "https://scee.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\biese\b|environmental sciences and engineering", re.I),
+        "SCEE — IESE (Environmental Engineering)",
+        "IESE",
+        "concrete-modern",
+        14.0,
+        "engineering",
+        "verified_public_reference",
+        "https://scee.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bigis\b|geographical information systems", re.I),
+        "Institute of Geographical Information Systems (IGIS)",
+        "IGIS",
+        "concrete-modern",
+        12.0,
+        "research",
+        "verified_public_reference",
+        "https://igis.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bnbs\b|nust business school", re.I),
+        "NUST Business School (NBS)",
+        "NBS",
+        "glass-pavilion",
+        14.5,
+        "academic",
+        "verified_public_reference",
+        "https://nbs.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bsmme\b|mechanical and manufacturing", re.I),
+        "School of Mechanical and Manufacturing Engineering (SMME)",
+        "SMME",
+        "brick-academic",
+        14.5,
+        "engineering",
+        "verified_public_reference",
+        "https://smme.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"scme canteen", re.I),
+        "SCME Canteen",
+        "SCME",
+        "plaza-cafe",
+        6.0,
+        "cafe",
+        "licensed_map_feature",
+        "https://scme.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"chemical|\bscme\b", re.I),
+        "School of Chemical and Materials Engineering (SCME)",
+        "SCME",
+        "brick-academic",
+        14.5,
+        "engineering",
+        "verified_public_reference",
+        "https://scme.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bsada\b", re.I),
+        "School of Art, Design and Architecture (SADA)",
+        "SADA",
+        "atelier-cantilever",
+        13.5,
+        "arts",
+        "verified_public_reference",
+        "https://sada.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bs3h\b", re.I),
+        "School of Social Sciences and Humanities (S3H)",
+        "S3H",
+        "concrete-modern",
+        14.0,
+        "academic",
+        "verified_public_reference",
+        "https://s3h.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"asab greenhouse", re.I),
+        "ASAB Research Greenhouse",
+        "ASAB",
+        "glass-pavilion",
+        5.5,
+        "research",
+        "licensed_map_feature",
+        "https://asab.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\basab\b|applied biosciences", re.I),
+        "Atta-ur-Rahman School of Applied Biosciences (ASAB)",
+        "ASAB",
+        "concrete-modern",
+        13.5,
+        "research",
+        "verified_public_reference",
+        "https://asab.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bnshs\b|school of health sciences", re.I),
+        "NUST School of Health Sciences (NSHS)",
+        "NSHS",
+        "glass-pavilion",
+        15.0,
+        "health",
+        "verified_public_reference",
+        "https://nshs.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"concordia.?1", re.I),
+        "Concordia 1",
+        "C1",
+        "plaza-cafe",
+        9.0,
+        "hub",
+        "verified_public_reference",
+        "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/",
+    ),
+    (
+        re.compile(r"concordia.?2|\bc2\b", re.I),
+        "Concordia 2",
+        "C2",
+        "plaza-cafe",
+        8.5,
+        "hub",
+        "verified_public_reference",
+        "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/",
+    ),
+    (
+        re.compile(r"south edge|c-?3", re.I),
+        "Concordia 3 (South Edge Cafe)",
+        "C3",
+        "plaza-cafe",
+        7.5,
+        "hub",
+        "licensed_map_feature",
+        "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/",
+    ),
+    (
+        re.compile(r"main office", re.I),
+        "NUST Main Office",
+        "NMO",
+        "civic-colonnade",
+        17.0,
+        "admin",
+        "verified_public_reference",
+        "https://nust.edu.pk/about-us/",
+    ),
+    (
+        re.compile(r"auditorium", re.I),
+        "Jinnah Auditorium",
+        "JA",
+        "auditorium",
+        16.0,
+        "auditorium",
+        "verified_public_reference",
+        "https://nust.edu.pk/about-us/campuses/islamabad-campus/",
+    ),
+    (
+        re.compile(r"old gym|gym|sport", re.I),
+        "Sports Complex",
+        "SPX",
+        "concrete-modern",
+        10.5,
+        "sports",
+        "verified_public_reference",
+        "https://nust.edu.pk/campus-life/sports/",
+    ),
+    (
+        re.compile(r"swimming pool area", re.I),
+        "Sports Complex — Aquatics Annex",
+        "SPX",
+        "concrete-modern",
+        8.5,
+        "sports",
+        "licensed_map_feature",
+        "https://nust.edu.pk/campus-life/sports/",
+    ),
+    (
+        re.compile(r"swimming pool", re.I),
+        "Sports Complex — Swimming Pool",
+        "SPX",
+        "glass-pavilion",
+        9.5,
+        "sports",
+        "verified_public_reference",
+        "https://nust.edu.pk/campus-life/sports/",
+    ),
+    (
+        re.compile(r"\brimms\b", re.I),
+        "RIMMS",
+        "RIMMS",
+        "glass-pavilion",
+        12.5,
+        "research",
+        "verified_public_reference",
+        "https://rimms.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\biaec\b", re.I),
+        "IAEC Academic Block",
+        "IAEC",
+        "concrete-modern",
+        12.0,
+        "academic",
+        "licensed_map_feature",
+        "https://nust.edu.pk/",
+    ),
+    (
+        re.compile(r"law school", re.I),
+        "NUST Law School (NLS)",
+        "NLS",
+        "concrete-modern",
+        13.5,
+        "academic",
+        "verified_public_reference",
+        "https://nls.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"\bcips\b", re.I),
+        "CIPS Academic Wing",
+        "CIPS",
+        "concrete-modern",
+        13.0,
+        "academic",
+        "verified_public_reference",
+        "https://cips.nust.edu.pk/",
+    ),
+    (
+        re.compile(r"masjid|mosque", re.I),
+        "Campus Masjid",
+        "MASJID",
+        "courtyard-stone",
+        11.5,
+        "civic",
+        "licensed_map_feature",
+        "https://nust.edu.pk/campus-life/",
+    ),
 ]
 
 
@@ -112,14 +404,19 @@ def is_private_or_sensitive(tags: dict[str, str]) -> bool:
         return True
     if tags.get("access") in {"private", "no"}:
         return True
+    if tags.get("tourism") == "hostel":
+        return True
     if tags.get("building") in BLOCKED_BUILDING_TYPES:
         return True
     if tags.get("landuse") == "residential":
         return True
-    name = tags.get("name", "")
-    for pat in BLOCKED_NAME_PATTERNS:
-        if pat.search(name):
-            return True
+    for field in ("name", "official_name", "loc_name"):
+        val = tags.get(field, "")
+        if not val:
+            continue
+        for pat in BLOCKED_NAME_PATTERNS:
+            if pat.search(val):
+                return True
     return False
 
 
@@ -198,11 +495,13 @@ def deterministic_seed_val(key: str) -> float:
     return int.from_bytes(digest[:4], "big") / 0xFFFFFFFF
 
 
-def classify_building(way_id: str, tags: dict[str, str], area_m2: float) -> tuple[str, str, float, str, str]:
+def classify_building(
+    way_id: str, tags: dict[str, str], area_m2: float
+) -> tuple[str, str | None, str, float, str, str, str | None]:
     osm_name = tags.get("name", "")
-    for pat, label, style, height, district_role in FICTIONAL_LANDMARKS:
+    for pat, label, acronym, style, height, district_role, confidence, source_url in VERIFIED_PUBLIC_LANDMARKS:
         if pat.search(osm_name):
-            return label, style, height, district_role, "licensed_map_feature"
+            return label, acronym, style, height, district_role, confidence, source_url
 
     # Unnamed public campus structure: infer plausible style and height deterministically
     r = deterministic_seed_val(f"bld:{way_id}")
@@ -210,10 +509,89 @@ def classify_building(way_id: str, tags: dict[str, str], area_m2: float) -> tupl
         styles = ["concrete-modern", "brick-academic", "glass-pavilion"]
         style = styles[int(r * len(styles)) % len(styles)]
         height = round(10.5 + (r * 5.0), 1)
-        return f"Academic Wing {way_id[-3:]}", style, height, "academic", "inferred_geometry"
+        return f"Academic Wing {way_id[-3:]}", None, style, height, "academic", "inferred_geometry", None
     if area_m2 > 300:
-        return f"Campus Pavilion {way_id[-3:]}", "concrete-modern", round(7.5 + r * 3.5, 1), "pavilion", "inferred_geometry"
-    return f"Student Kiosk {way_id[-3:]}", "plaza-cafe", round(4.5 + r * 2.0, 1), "kiosk", "inferred_geometry"
+        return (
+            f"Campus Pavilion {way_id[-3:]}",
+            None,
+            "concrete-modern",
+            round(7.5 + r * 3.5, 1),
+            "pavilion",
+            "inferred_geometry",
+            None,
+        )
+    return (
+        f"Student Kiosk {way_id[-3:]}",
+        None,
+        "plaza-cafe",
+        round(4.5 + r * 2.0, 1),
+        "kiosk",
+        "inferred_geometry",
+        None,
+    )
+
+
+def simplify_ring_max_vertices(
+    ring: list[tuple[float, float]], max_vertices: int = 22
+) -> list[tuple[float, float]]:
+    eps = 0.85
+    cur = ring
+    while len(cur) > max_vertices and eps < 10.0:
+        cand = simplify_rdp(ring + [ring[0]], eps)[:-1]
+        if len(cand) >= 3:
+            cur = cand
+        eps += 0.4
+    return cur
+
+
+def make_rect_footprint(cx: float, cz: float, width_m: float, depth_m: float) -> list[tuple[float, float]]:
+    """Return a clean counter-clockwise rectangular footprint centered at (cx, cz)."""
+    hw = width_m * 0.5
+    hd = depth_m * 0.5
+    pts = [
+        (round(cx - hw, 3), round(cz - hd, 3)),
+        (round(cx + hw, 3), round(cz - hd, 3)),
+        (round(cx + hw, 3), round(cz + hd, 3)),
+        (round(cx - hw, 3), round(cz + hd, 3)),
+    ]
+    if polygon_signed_area(pts) < 0:
+        pts.reverse()
+    return pts
+
+
+def make_building_entry(
+    bld_id: str,
+    ring: list[tuple[float, float]],
+    label: str,
+    acronym: str | None,
+    style: str,
+    height: float,
+    role: str,
+    confidence: str,
+    authoring_status: str,
+    source_url: str | None = None,
+) -> dict:
+    area = abs(polygon_signed_area(ring))
+    floors = max(1, round(height / 3.6))
+    entry: dict = {
+        "id": bld_id,
+        "name": label,
+        "style": style,
+        "role": role,
+        "height": height,
+        "floors": floors,
+        "areaM2": round(area, 1),
+        "centroid": [polygon_centroid(ring)[0], polygon_centroid(ring)[1]],
+        "footprint": [[p[0], p[1]] for p in ring],
+        "bbox": polygon_bbox(ring),
+        "confidence": confidence,
+        "authoringStatus": authoring_status,
+    }
+    if acronym:
+        entry["acronym"] = acronym
+    if source_url:
+        entry["sourceUrl"] = source_url
+    return entry
 
 
 def tile_id_for(x: float, z: float) -> str:
@@ -257,6 +635,8 @@ def build_world_from_osm(osm_path: Path) -> dict:
     sports_pitches: list[dict] = []
     water_bodies: list[dict] = []
     filtered_private_count = 0
+    ways_by_id: dict[str, tuple[list[str], dict[str, str]]] = {}
+    emitted_building_way_ids: set[str] = set()
 
     for el in root:
         if el.tag != "way":
@@ -264,6 +644,7 @@ def build_world_from_osm(osm_path: Path) -> dict:
         way_id = el.attrib["id"]
         nd_refs = [c.attrib["ref"] for c in el if c.tag == "nd"]
         tags = {c.attrib["k"]: c.attrib["v"] for c in el if c.tag == "tag"}
+        ways_by_id[way_id] = (nd_refs, tags)
 
         if is_private_or_sensitive(tags):
             filtered_private_count += 1
@@ -338,26 +719,30 @@ def build_world_from_osm(osm_path: Path) -> dict:
                 continue
 
         # 2. Public exterior buildings
-        if "building" in tags:
+        # Note: OSM way 1359812880 ("SNS New Building") carries building:levels=5 but is mistagged leisure=pitch.
+        is_sns_building = way_id == "1359812880" or (
+            "building:levels" in tags
+            and bool(re.search(r"\bsns\b|school of natural sciences", tags.get("name", ""), re.I))
+        )
+        if "building" in tags or is_sns_building:
             if area < 35.0:
                 continue
-            label, style, height, role, confidence = classify_building(way_id, tags, area)
-            floors = max(1, round(height / 3.6))
+            label, acronym, style, height, role, confidence, source_url = classify_building(way_id, tags, area)
             buildings.append(
-                {
-                    "id": f"bld_{way_id}",
-                    "name": label,
-                    "style": style,
-                    "role": role,
-                    "height": height,
-                    "floors": floors,
-                    "areaM2": round(area, 1),
-                    "centroid": [polygon_centroid(ring)[0], polygon_centroid(ring)[1]],
-                    "footprint": [[p[0], p[1]] for p in ring],
-                    "bbox": polygon_bbox(ring),
-                    "confidence": confidence,
-                }
+                make_building_entry(
+                    bld_id=f"bld_{way_id}",
+                    ring=ring,
+                    label=label,
+                    acronym=acronym,
+                    style=style,
+                    height=height,
+                    role=role,
+                    confidence=confidence,
+                    authoring_status="osm_inspired_footprint",
+                    source_url=source_url,
+                )
             )
+            emitted_building_way_ids.add(way_id)
             continue
 
         # 3. Water bodies
@@ -407,6 +792,99 @@ def build_world_from_osm(osm_path: Path) -> dict:
                 }
             )
 
+    # 6. Public academic building multipolygon relations (e.g., NBS relation 16441514, IESE/SCEE relation 16441515)
+    for el in root:
+        if el.tag != "relation":
+            continue
+        rel_id = el.attrib["id"]
+        tags = {c.attrib["k"]: c.attrib["v"] for c in el if c.tag == "tag"}
+        if tags.get("type") != "multipolygon" or "building" not in tags:
+            continue
+        if is_private_or_sensitive(tags):
+            filtered_private_count += 1
+            continue
+        # Only ingest explicitly named public academic/institutional multipolygons (never unnamed residential blocks)
+        if not tags.get("name"):
+            continue
+        outer_way_ref: str | None = None
+        for member in el:
+            if member.tag == "member" and member.attrib.get("type") == "way" and member.attrib.get("role") == "outer":
+                outer_way_ref = member.attrib.get("ref")
+                break
+        if not outer_way_ref or outer_way_ref in emitted_building_way_ids or outer_way_ref not in ways_by_id:
+            continue
+        outer_nds, outer_tags = ways_by_id[outer_way_ref]
+        if is_private_or_sensitive(outer_tags):
+            filtered_private_count += 1
+            continue
+        if len(outer_nds) < 4 or outer_nds[0] != outer_nds[-1]:
+            continue
+        outer_pts = [nodes[r] for r in outer_nds[:-1] if r in nodes]
+        ring = clean_polyline(outer_pts, 0.9)
+        if len(ring) < 3:
+            continue
+        area = polygon_signed_area(ring)
+        if abs(area) < 35.0:
+            continue
+        if area < 0:
+            ring = list(reversed(ring))
+            area = -area
+        ring = simplify_ring_max_vertices(ring, max_vertices=22)
+        cx, cz = polygon_centroid(ring)
+        if abs(cx) > WORLD_HALF_EXTENT_M or abs(cz) > WORLD_HALF_EXTENT_M:
+            continue
+        label, acronym, style, height, role, confidence, source_url = classify_building(f"rel_{rel_id}", tags, area)
+        buildings.append(
+            make_building_entry(
+                bld_id=f"bld_rel_{rel_id}",
+                ring=ring,
+                label=label,
+                acronym=acronym,
+                style=style,
+                height=height,
+                role=role,
+                confidence=confidence,
+                authoring_status="osm_inspired_footprint",
+                source_url=source_url,
+            )
+        )
+        emitted_building_way_ids.add(outer_way_ref)
+
+    # 7. Authored campus-inspired public landmark placements when absent from the central [-520..520] OSM extract
+    existing_acronyms = {b.get("acronym") for b in buildings}
+    if "SMME" not in existing_acronyms:
+        smme_ring = make_rect_footprint(325.0, -330.0, 44.0, 32.0)
+        buildings.append(
+            make_building_entry(
+                bld_id="bld_authored_smme",
+                ring=smme_ring,
+                label="School of Mechanical and Manufacturing Engineering (SMME)",
+                acronym="SMME",
+                style="brick-academic",
+                height=14.5,
+                role="engineering",
+                confidence="verified_public_reference",
+                authoring_status="authored_game_placement",
+                source_url="https://smme.nust.edu.pk/",
+            )
+        )
+    if "NMC" not in existing_acronyms:
+        med_ring = make_rect_footprint(245.0, 405.0, 36.0, 28.0)
+        buildings.append(
+            make_building_entry(
+                bld_id="bld_authored_medical_centre",
+                ring=med_ring,
+                label="NUST Medical Centre",
+                acronym="NMC",
+                style="concrete-modern",
+                height=9.5,
+                role="health",
+                confidence="verified_public_reference",
+                authoring_status="authored_game_placement",
+                source_url="https://nust.edu.pk/campus-life/campus-facilities/medical-centre/",
+            )
+        )
+
     # Sort deterministically by ID
     roads.sort(key=lambda r: r["id"])
     footways.sort(key=lambda w: w["id"])
@@ -415,41 +893,54 @@ def build_world_from_osm(osm_path: Path) -> dict:
     sports_pitches.sort(key=lambda p: p["id"])
     water_bodies.sort(key=lambda w: w["id"])
 
-    # Pick key recognizable landmarks for gameplay spawn, quests, and minimap markers
+    # Emit verified official public NUST H-12 landmarks for gameplay, map markers, and discovery
     landmarks: list[dict] = []
-    seen_roles: set[str] = set()
-    preferred_names = [
-        "Sector H-12 Civic Hall",
-        "H-12 Knowledge Commons",
-        "Computing & Circuits Hall (West)",
-        "Concordia Commons East",
-        "Concordia Pavilion West",
-        "Design & Architecture Atelier",
-        "Margalla Grand Auditorium",
-        "Humanities & Policy Hall",
-        "Materials & Process Engineering",
-        "Campus Athletics Pavilion",
+    verified_landmark_specs: list[tuple[str, str, str, str]] = [
+        ("bld_209141896", "NUST Main Office", "Main Office", "NMO"),
+        ("bld_1056118368", "NUST Central Library", "Central Library", "CL"),
+        ("bld_209836876", "Jinnah Auditorium", "Jinnah Auditorium", "JA"),
+        ("bld_661630148", "SEECS — School of Electrical Engineering and Computer Science", "SEECS", "SEECS"),
+        ("bld_1359812880", "SNS — School of Natural Sciences", "SNS", "SNS"),
+        ("bld_209189592", "SCEE — School of Civil and Environmental Engineering (NICE)", "SCEE (NICE)", "SCEE"),
+        ("bld_rel_16441515", "SCEE — IESE (Environmental Sciences & Engineering)", "IESE", "IESE"),
+        ("bld_1253900709", "IGIS — Institute of Geographical Information Systems", "IGIS", "IGIS"),
+        ("bld_rel_16441514", "NBS — NUST Business School", "NBS", "NBS"),
+        ("bld_authored_smme", "SMME — School of Mechanical and Manufacturing Engineering", "SMME", "SMME"),
+        ("bld_1035942966", "SCME — School of Chemical and Materials Engineering", "SCME", "SCME"),
+        ("bld_738027653", "SADA — School of Art, Design and Architecture", "SADA", "SADA"),
+        ("bld_536942055", "S3H — School of Social Sciences and Humanities", "S3H", "S3H"),
+        ("bld_208827279", "ASAB — Atta-ur-Rahman School of Applied Biosciences", "ASAB", "ASAB"),
+        ("bld_1150520234", "NSHS — NUST School of Health Sciences", "NSHS", "NSHS"),
+        ("bld_208966900", "Concordia 1", "Concordia 1", "C1"),
+        ("bld_209650351", "Concordia 2", "Concordia 2", "C2"),
+        ("bld_670473305", "Central Library Cafe", "Library Cafe", "CLC"),
+        ("bld_209832837", "Sports Complex", "Sports Complex", "SPX"),
+        ("bld_authored_medical_centre", "NUST Medical Centre", "Medical Centre", "NMC"),
     ]
+    by_id = {b["id"]: b for b in buildings}
     by_name = {b["name"]: b for b in buildings}
-    for pname in preferred_names:
-        b = by_name.get(pname)
+    for bld_id, display_name, short_name, acronym in verified_landmark_specs:
+        b = by_id.get(bld_id)
         if b:
-            landmarks.append(
-                {
-                    "id": f"lm_{b['id']}",
-                    "buildingId": b["id"],
-                    "name": b["name"],
-                    "role": b["role"],
-                    "position": [b["centroid"][0], 0.0, b["centroid"][1]],
-                    "confidence": b["confidence"],
-                }
-            )
-            seen_roles.add(b["role"])
+            lm_entry: dict = {
+                "id": f"lm_{b['id']}",
+                "buildingId": b["id"],
+                "name": display_name,
+                "shortName": short_name,
+                "acronym": acronym,
+                "role": b["role"],
+                "position": [b["centroid"][0], 0.0, b["centroid"][1]],
+                "confidence": b["confidence"],
+                "authoringStatus": b["authoringStatus"],
+            }
+            if b.get("sourceUrl"):
+                lm_entry["sourceUrl"] = b["sourceUrl"]
+            landmarks.append(lm_entry)
 
-    # Determine safe player spawn plaza near Knowledge Commons / Civic Hall on a road/plaza clear of buildings
+    # Determine safe player spawn plaza near NUST Central Library / Main Office on a road/plaza clear of buildings
     spawn_x, spawn_z = 0.0, 0.0
-    if "H-12 Knowledge Commons" in by_name:
-        kc = by_name["H-12 Knowledge Commons"]
+    if "NUST Central Library" in by_name:
+        kc = by_name["NUST Central Library"]
         spawn_x = round(kc["bbox"]["maxX"] + 16.0, 2)
         spawn_z = round(kc["centroid"][1], 2)
     elif buildings:
@@ -636,18 +1127,19 @@ def main() -> int:
     out_path = out_dir / "h12-world.json"
     out_path.write_text(json.dumps(world, indent=2) + "\n", encoding="utf-8")
 
-    manifest_path = repo_root / "assets-manifests" / "world-tiles.json"
-    manifest = {
-        "schemaVersion": "1.0.0",
-        "worldVersion": world["worldVersion"],
-        "tileSizeMeters": TILE_SIZE_M,
-        "contentHash": world["contentHash"],
-        "sourceRef": world["sourceRef"],
-        "attribution": world["attribution"],
-        "stats": world["stats"],
-        "tiles": world["tiles"],
-    }
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    if "--no-manifest" not in sys.argv[1:]:
+        manifest_path = repo_root / "assets-manifests" / "world-tiles.json"
+        manifest = {
+            "schemaVersion": "1.0.0",
+            "worldVersion": world["worldVersion"],
+            "tileSizeMeters": TILE_SIZE_M,
+            "contentHash": world["contentHash"],
+            "sourceRef": world["sourceRef"],
+            "attribution": world["attribution"],
+            "stats": world["stats"],
+            "tiles": world["tiles"],
+        }
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     print(f"Generated {out_path} ({out_path.stat().st_size / 1024:.1f} KiB)")
     print(f"Stats: {json.dumps(world['stats'])}")

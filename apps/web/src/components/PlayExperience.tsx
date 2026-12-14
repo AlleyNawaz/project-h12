@@ -704,6 +704,10 @@ export function PlayExperience() {
       performanceSession: inspector ? inspector.getPerformanceSessionReport() : null,
       inputLifecycle: inspector ? inspector.getInputLifecycleDiagnostics() : null,
       playerRenderability: inspector ? inspector.getPlayerRenderability() : null,
+      shuttle: inspector ? inspector.getShuttleSnapshot() : null,
+      campusActivities: inspector ? inspector.getCampusActivitySnapshot() : null,
+      boundaryStatus: inspector ? inspector.getBoundaryStatus() : null,
+      chunkStreamer: inspector ? inspector.getChunkStreamerStats() : null,
     };
     return JSON.stringify(report, null, 2);
   };
@@ -731,7 +735,8 @@ export function PlayExperience() {
             hud?.lifecycle === "running" &&
             !hud.mapOpen &&
             !hud.activeDialogue &&
-            !hud.activeFoodMenu
+            !hud.activeFoodMenu &&
+            !hud.campusActivity?.pendingPrompt
           ) {
             engine?.requestPointerLock();
           }
@@ -872,9 +877,10 @@ export function PlayExperience() {
             </div>
 
             <p className="mt-5 text-[11px] leading-relaxed text-[#9c968a]">
-              WASD moves, Mouse looks, Shift sprints, Space jumps, E talks to NPCs, F drives
-              vehicles, V switches camera, M opens map, P enters Photo Mode, Esc pauses. Base map
-              outline {world.attribution}.
+              WASD moves, Mouse looks, Shift sprints, Space jumps, E talks to NPCs or joins campus
+              activities, B boards the Electric Shuttle, F drives vehicles or rides the bicycle, V
+              switches camera, M opens map, P enters Photo Mode, Esc pauses. Base map outline{" "}
+              {world.attribution}.
             </p>
           </div>
         </div>
@@ -1076,6 +1082,37 @@ export function PlayExperience() {
             onStartSparring={() => engine.startArenaSparring()}
             onStartPursuit={() => engine.startArenaPursuit()}
             onStopArenaMode={() => engine.stopArenaActivity()}
+            shuttleService={hud.shuttleService}
+            shuttleKeyLabel={
+              hud.settings.accessibility.keyBindings?.shuttleToggle
+                ?.replace(/^Key/, "")
+                .replace(/^Digit/, "") || "B"
+            }
+            mapKeyLabel={
+              (hud.settings.accessibility.keyBindings?.mapToggle ?? hud.settings.keyBindings.map)
+                ?.replace(/^Key/, "")
+                .replace(/^Digit/, "") || "M"
+            }
+            photoKeyLabel={
+              (hud.settings.accessibility.keyBindings?.photoToggle ?? hud.settings.keyBindings.photo)
+                ?.replace(/^Key/, "")
+                .replace(/^Digit/, "") || "P"
+            }
+            interactKeyLabel={
+              (hud.settings.accessibility.keyBindings?.interact ?? hud.settings.keyBindings.interact)
+                ?.replace(/^Key/, "")
+                .replace(/^Digit/, "") || "E"
+            }
+            shuttlePositions={hud.shuttlePositions}
+            shuttleStops={hud.shuttleStops}
+            boundaryWarning={hud.boundaryWarning}
+            onReturnToCampus={() => engine.returnToCampus()}
+            campusActivity={hud.campusActivity}
+            onSubmitActivityChoice={(choiceIndex) => engine.submitCampusActivityChoice(choiceIndex)}
+            onCancelActivity={() => engine.cancelCampusActivity()}
+            routeGuidance={hud.routeGuidance}
+            onSetRouteGuidance={(landmarkId) => engine.setRouteGuidance(landmarkId)}
+            onTravelToArcade={() => engine.travelToArcadeDistrict()}
             lastPhotoDataUrl={lastPhotoUrl}
           />
 
@@ -1101,9 +1138,21 @@ export function PlayExperience() {
               engine.resume();
             }}
             onTeleportToArena={() => {
-              engine.teleportToActionArena();
+              engine.travelToArcadeDistrict();
               engine.resume();
             }}
+            onTravelToArcade={() => {
+              engine.travelToArcadeDistrict();
+              engine.resume();
+            }}
+            onReturnToCampus={() => {
+              engine.returnToCampus();
+              engine.resume();
+            }}
+            onFastTravel={(x, z, name) => engine.fastTravelToLandmark(x, z, name)}
+            onSetRouteGuidance={(landmarkId) => engine.setRouteGuidance(landmarkId)}
+            activeRouteLandmarkId={hud.routeGuidance?.landmarkId ?? null}
+            inArcadeDistrict={hud.arena.inArena}
             onToggleFullscreen={toggleFullscreen}
             missions={hud.missions}
             castRelationships={hud.castRelationships}

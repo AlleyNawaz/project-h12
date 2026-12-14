@@ -3,15 +3,22 @@ import path from "node:path";
 import * as THREE from "../packages/engine/node_modules/three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  BODY_HEIGHT_SCALE_MAX,
+  BODY_HEIGHT_SCALE_MIN,
+  BODY_SHOULDER_SCALE_MAX,
+  BODY_SHOULDER_SCALE_MIN,
   CHARACTER_MODEL_URLS,
   RiggedCharacter,
   clearCharacterTemplateCache,
   parseCharacterGlbBuffer,
   setCharacterFetchTimeoutForTests,
   setCharacterTemplateLoader,
+  type CampusRoleStyle,
   type CharacterActionState,
   type CharacterModelKey,
+  type CharacterMountedSeatTargets,
 } from "../packages/engine/src/entities/RiggedCharacter";
+import { PlayerAvatar } from "../packages/engine/src/entities/PlayerAvatar";
 import { inspectObjectRenderability } from "../packages/engine/src/entities/population/PopulationDirector";
 
 const PUBLIC_ROOT = path.resolve(import.meta.dirname, "../apps/web/public");
@@ -1019,6 +1026,368 @@ describe("RiggedCharacter Load State Machine, Renderability & Natural Animation 
       } finally {
         process.off("unhandledRejection", onUnhandledRejection);
         setCharacterFetchTimeoutForTests(null);
+      }
+    });
+  });
+
+  describe("M21-M23: Smooth PBR shading, body proportions, campus role styling & bicycle/shuttle poses", () => {
+    beforeEach(() => {
+      setCharacterTemplateLoader(loadRealGlbFromDisk);
+    });
+
+    it("applies smooth shading and module-cached woven fabric / skin micro-detail PBR textures across SkinnedMeshes", async () => {
+      const scene = new THREE.Scene();
+      const charA = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+      const charB = new RiggedCharacter(CHARACTER_MODEL_URLS.woman_casual, 1.72);
+      scene.add(charA.root, charB.root);
+
+      try {
+        expect(await charA.waitForReady()).toBe(true);
+        expect(await charB.waitForReady()).toBe(true);
+
+        const inspectMaterials = (root: THREE.Object3D) => {
+          let clothMat: THREE.MeshStandardMaterial | null = null;
+          let skinMat: THREE.MeshStandardMaterial | null = null;
+          let totalStdMats = 0;
+
+          root.traverse((obj) => {
+            if (!(obj instanceof THREE.SkinnedMesh)) return;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const mat of mats) {
+              if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+              totalStdMats += 1;
+              expect(mat.flatShading).toBe(false);
+              if (/skin/i.test(mat.name) && !skinMat) {
+                skinMat = mat;
+              } else if (!/skin|hair|eye|eyebrow|gold/i.test(mat.name) && !clothMat) {
+                clothMat = mat;
+              }
+            }
+          });
+          return { clothMat, skinMat, totalStdMats };
+        };
+
+        const matsA = inspectMaterials(charA.root);
+        const matsB = inspectMaterials(charB.root);
+
+        expect(matsA.totalStdMats).toBeGreaterThan(2);
+        expect(matsA.clothMat).not.toBeNull();
+        expect(matsA.skinMat).not.toBeNull();
+        expect(matsB.clothMat).not.toBeNull();
+        expect(matsB.skinMat).not.toBeNull();
+
+        // Both cloth and skin carry cached procedural roughness + bump micro-textures even in Node/Vitest
+        expect(matsA.clothMat!.roughnessMap).not.toBeNull();
+        expect(matsA.clothMat!.bumpMap).not.toBeNull();
+        expect(matsA.clothMat!.roughness).toBeGreaterThanOrEqual(0.8);
+        expect(matsA.skinMat!.roughnessMap).not.toBeNull();
+        expect(matsA.skinMat!.bumpMap).not.toBeNull();
+        expect(matsA.skinMat!.roughness).toBeGreaterThanOrEqual(0.7);
+
+        // Textures are cached once at module level and shared cleanly across independent character instances
+        expect(matsA.clothMat!.roughnessMap).toBe(matsB.clothMat!.roughnessMap);
+        expect(matsA.clothMat!.bumpMap).toBe(matsB.clothMat!.bumpMap);
+        expect(matsA.skinMat!.roughnessMap).toBe(matsB.skinMat!.roughnessMap);
+        expect(matsA.skinMat!.bumpMap).toBe(matsB.skinMat!.bumpMap);
+      } finally {
+        charA.dispose();
+        charB.dispose();
+      }
+    });
+
+    it("clamps setBodyProportions safely to [0.93..1.08] x [0.94..1.08], keeps feet grounded at y=0, and delegates via PlayerAvatar", async () => {
+      const scene = new THREE.Scene();
+      const avatar = new PlayerAvatar(scene, CHARACTER_MODEL_URLS.man_casual, 1.78);
+
+      try {
+        // Test pre-load clamping and NaN/Infinity safety
+        avatar.setBodyProportions(0.5, 2.5);
+        expect(avatar.getBodyProportions()).toEqual({
+          heightScale: BODY_HEIGHT_SCALE_MIN,
+          shoulderScale: BODY_SHOULDER_SCALE_MAX,
+        });
+
+        expect(await avatar.waitForRigReady()).toBe(true);
+        avatar.update(1 / 60, new THREE.Vector3(0, 0, 0), 0, 0, false, true, true);
+        const shortReport = avatar.getRenderabilityReport();
+        expect(shortReport.failureReason).toBeNull();
+        expect(shortReport.hasFiniteWorldBounds).toBe(true);
+        const shortHeight = shortReport.worldBoundsMax![1] - shortReport.worldBoundsMin![1];
+        expect(Math.abs(shortReport.worldBoundsMin![1])).toBeLessThan(0.08);
+
+        // Clamp upper height + lower shoulder
+        avatar.setBodyProportions(1.9, 0.4);
+        expect(avatar.getBodyProportions()).toEqual({
+          heightScale: BODY_HEIGHT_SCALE_MAX,
+          shoulderScale: BODY_SHOULDER_SCALE_MIN,
+        });
+        avatar.update(1 / 60, new THREE.Vector3(0, 0, 0), 0, 0, false, true, true);
+        const tallReport = avatar.getRenderabilityReport();
+        expect(tallReport.failureReason).toBeNull();
+        expect(tallReport.hasFiniteWorldBounds).toBe(true);
+        const tallHeight = tallReport.worldBoundsMax![1] - tallReport.worldBoundsMin![1];
+        expect(Math.abs(tallReport.worldBoundsMin![1])).toBeLessThan(0.08);
+        expect(tallHeight).toBeGreaterThan(shortHeight + 0.15);
+
+        // Non-finite inputs safely revert to neutral 1.0 proportions
+        avatar.setBodyProportions(Number.NaN, Number.POSITIVE_INFINITY);
+        expect(avatar.getBodyProportions()).toEqual({ heightScale: 1.0, shoulderScale: 1.0 });
+      } finally {
+        avatar.dispose(scene);
+      }
+    });
+
+    it("applies tasteful campus role wardrobe styling across all 8 roles without tinting skin/hair/eyes", async () => {
+      const allRoles: readonly CampusRoleStyle[] = [
+        "student",
+        "lecturer",
+        "professor",
+        "nurse",
+        "coach",
+        "shuttle_driver",
+        "cafeteria_staff",
+        "admin_staff",
+      ];
+
+      const scene = new THREE.Scene();
+      const avatar = new PlayerAvatar(scene, CHARACTER_MODEL_URLS.man_suit, 1.78);
+
+      try {
+        expect(await avatar.waitForRigReady()).toBe(true);
+
+        const findMaterial = (root: THREE.Object3D, meshPattern: RegExp, matPattern: RegExp) => {
+          let found: THREE.MeshStandardMaterial | null = null;
+          root.traverse((obj) => {
+            if (found || !(obj instanceof THREE.Mesh) || !meshPattern.test(obj.name)) return;
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) {
+              if (m instanceof THREE.MeshStandardMaterial && matPattern.test(m.name)) {
+                found = m;
+                return;
+              }
+            }
+          });
+          return found;
+        };
+
+        const skinBefore = findMaterial(avatar.group, /Head/i, /^Skin$/i)!.color.clone();
+        const hairBefore = findMaterial(avatar.group, /Head/i, /^Hair$/i)!.color.clone();
+        const eyeBefore = findMaterial(avatar.group, /Head/i, /^Eye$/i)!.color.clone();
+
+        const roleTopColors = new Map<CampusRoleStyle, THREE.Color>();
+        for (const role of allRoles) {
+          avatar.applyCampusRoleStyling(role);
+          expect(avatar.getCampusRole()).toBe(role);
+
+          // Skin, hair, and eye materials must stay completely untouched
+          expect(findMaterial(avatar.group, /Head/i, /^Skin$/i)!.color.equals(skinBefore)).toBe(true);
+          expect(findMaterial(avatar.group, /Head/i, /^Hair$/i)!.color.equals(hairBefore)).toBe(true);
+          expect(findMaterial(avatar.group, /Head/i, /^Eye$/i)!.color.equals(eyeBefore)).toBe(true);
+
+          const bodySuit = findMaterial(avatar.group, /Body/i, /^Suit$/i)!;
+          expect(bodySuit.roughness).toBeGreaterThanOrEqual(0.76);
+          expect(bodySuit.metalness).toBeLessThanOrEqual(0.05);
+          roleTopColors.set(role, bodySuit.color.clone());
+        }
+
+        // Nurse top should be crisp clinical light tone; lecturer blazer darker tailored navy
+        const nurseHsl = { h: 0, s: 0, l: 0 };
+        const lecturerHsl = { h: 0, s: 0, l: 0 };
+        roleTopColors.get("nurse")!.getHSL(nurseHsl, THREE.SRGBColorSpace);
+        roleTopColors.get("lecturer")!.getHSL(lecturerHsl, THREE.SRGBColorSpace);
+        expect(nurseHsl.l).toBeGreaterThan(0.75);
+        expect(lecturerHsl.l).toBeLessThan(0.45);
+
+        // Re-applying nurse after cycling other roles yields identical RGB (zero color compounding)
+        avatar.applyCampusRoleStyling("nurse");
+        const nurseRepeat = findMaterial(avatar.group, /Body/i, /^Suit$/i)!.color.clone();
+        expect(nurseRepeat.r).toBeCloseTo(roleTopColors.get("nurse")!.r, 5);
+        expect(nurseRepeat.g).toBeCloseTo(roleTopColors.get("nurse")!.g, 5);
+        expect(nurseRepeat.b).toBeCloseTo(roleTopColors.get("nurse")!.b, 5);
+
+        // Shuttle operator styling persists cleanly across swapModel onto worker rig (emerald vest/cap accent)
+        avatar.applyCampusRoleStyling("shuttle_driver");
+        avatar.swapModel(CHARACTER_MODEL_URLS.man_worker);
+        expect(await avatar.waitForRigReady()).toBe(true);
+        const vestMat = findMaterial(avatar.group, /Body/i, /Worker_Vest/i)!;
+        expect(vestMat.color.g).toBeGreaterThan(vestMat.color.r);
+      } finally {
+        avatar.dispose(scene);
+      }
+    });
+
+    it("drives ride_bicycle with live pedaling leg cycle (standalone + mounted IK) and hands on swept handlebars", async () => {
+      const scene = new THREE.Scene();
+      const char = new RiggedCharacter(CHARACTER_MODEL_URLS.man_casual, 1.78);
+      scene.add(char.root);
+
+      try {
+        expect(await char.waitForReady()).toBe(true);
+
+        // 1. Standalone ride_bicycle: speedMs = 5.5 drives active live opposing crank pedaling
+        let minFootLY = Infinity;
+        let maxFootLY = -Infinity;
+        let maxAntiPhaseDiff = 0;
+        for (let i = 0; i < 90; i++) {
+          char.update(1 / 60, 5.5, true, false, "ride_bicycle");
+          char.root.updateMatrixWorld(true);
+          const fLY = findBone(char.root, /^Foot\.?L$/i).getWorldPosition(new THREE.Vector3()).y;
+          const fRY = findBone(char.root, /^Foot\.?R$/i).getWorldPosition(new THREE.Vector3()).y;
+          minFootLY = Math.min(minFootLY, fLY);
+          maxFootLY = Math.max(maxFootLY, fLY);
+          maxAntiPhaseDiff = Math.max(maxAntiPhaseDiff, Math.abs(fLY - fRY));
+        }
+        expect(char.getActionState()).toBe("ride_bicycle");
+        expect(assertAllBonesFinite(char.root)).toBeGreaterThan(30);
+        expect(maxFootLY - minFootLY).toBeGreaterThan(0.1);
+        expect(maxAntiPhaseDiff).toBeGreaterThan(0.1);
+        expect(char.getRenderabilityReport().failureReason).toBeNull();
+      } finally {
+        char.dispose();
+      }
+
+      // 2. Mounted ride_bicycle IK on a commuter bicycle rig
+      const bikeGroup = new THREE.Group();
+      bikeGroup.position.set(18, 0.2, -30);
+      const seatAnchor = new THREE.Object3D();
+      seatAnchor.position.set(0, 0.88, 0.16);
+      seatAnchor.rotation.y = Math.PI;
+      bikeGroup.add(seatAnchor);
+
+      const leftGrip = new THREE.Object3D();
+      leftGrip.position.set(-0.29, 1.04, -0.36);
+      bikeGroup.add(leftGrip);
+      const rightGrip = new THREE.Object3D();
+      rightGrip.position.set(0.29, 1.04, -0.36);
+      bikeGroup.add(rightGrip);
+
+      const leftPedal = new THREE.Object3D();
+      leftPedal.position.set(-0.15, 0.34, 0.02);
+      bikeGroup.add(leftPedal);
+      const rightPedal = new THREE.Object3D();
+      rightPedal.position.set(0.15, 0.34, 0.02);
+      bikeGroup.add(rightPedal);
+
+      scene.add(bikeGroup);
+      bikeGroup.updateMatrixWorld(true);
+
+      const avatar = new PlayerAvatar(scene, CHARACTER_MODEL_URLS.woman_casual, 1.72);
+      try {
+        expect(await avatar.waitForRigReady()).toBe(true);
+
+        const baseTargets: CharacterMountedSeatTargets = {
+          seatId: "h12-bicycle:rider",
+          pose: "ride_bicycle",
+          seatAnchor,
+          leftGripTarget: leftGrip,
+          rightGripTarget: rightGrip,
+          leftFootpegTarget: leftPedal,
+          rightFootpegTarget: rightPedal,
+          steerAngleRad: 0.08,
+          speedMs: 5.2,
+          wheelSpeedMs: 5.2,
+          braking: false,
+          throttle: 0.65,
+          leanRad: 0.04,
+          openCabin: true,
+          cameraView: "vehicle_chase",
+        };
+
+        let minMountedFootY = Infinity;
+        let maxMountedFootY = -Infinity;
+        for (let i = 0; i < 75; i++) {
+          avatar.updateMounted(1 / 60, baseTargets);
+          const fLY = findBone(avatar.group, /^Foot\.?L$/i).getWorldPosition(new THREE.Vector3()).y;
+          minMountedFootY = Math.min(minMountedFootY, fLY);
+          maxMountedFootY = Math.max(maxMountedFootY, fLY);
+        }
+
+        const diag = avatar.getDiagnostics();
+        expect(diag.mounted).toBe(true);
+        expect(diag.activeState).toBe("ride_bicycle");
+        expect(diag.saddleErrorM!).toBeLessThanOrEqual(0.06);
+        expect(diag.leftWristErrorM!).toBeLessThanOrEqual(0.05);
+        expect(diag.rightWristErrorM!).toBeLessThanOrEqual(0.05);
+        expect(maxMountedFootY - minMountedFootY).toBeGreaterThan(0.14);
+      } finally {
+        avatar.dispose(scene);
+      }
+    });
+
+    it("drives sit_shuttle with relaxed 90-deg seated passenger posture, gentle glance turns, and no forced helmet", async () => {
+      const scene = new THREE.Scene();
+      const shuttle = new THREE.Group();
+      shuttle.position.set(45, 0.4, 80);
+
+      const seatAnchor = new THREE.Object3D();
+      seatAnchor.position.set(0.42, 0.72, 0.25);
+      seatAnchor.rotation.y = Math.PI;
+      shuttle.add(seatAnchor);
+
+      const leftLap = new THREE.Object3D();
+      leftLap.position.set(0.24, 0.84, -0.02);
+      shuttle.add(leftLap);
+      const rightRail = new THREE.Object3D();
+      rightRail.position.set(0.62, 0.94, -0.08);
+      shuttle.add(rightRail);
+
+      const leftFloor = new THREE.Object3D();
+      leftFloor.position.set(0.3, 0.22, -0.22);
+      shuttle.add(leftFloor);
+      const rightFloor = new THREE.Object3D();
+      rightFloor.position.set(0.54, 0.22, -0.22);
+      shuttle.add(rightFloor);
+
+      scene.add(shuttle);
+      shuttle.updateMatrixWorld(true);
+
+      const avatar = new PlayerAvatar(scene, CHARACTER_MODEL_URLS.woman_formal, 1.72);
+      try {
+        expect(await avatar.waitForRigReady()).toBe(true);
+
+        const shuttleTargets: CharacterMountedSeatTargets = {
+          seatId: "h12-shuttle:passenger-1",
+          pose: "sit_shuttle",
+          seatAnchor,
+          leftGripTarget: leftLap,
+          rightGripTarget: rightRail,
+          leftFootpegTarget: leftFloor,
+          rightFootpegTarget: rightFloor,
+          steerAngleRad: 0.05,
+          speedMs: 8.5,
+          braking: false,
+          throttle: 0.4,
+          leanRad: 0,
+          openCabin: true,
+          cameraView: "shuttle_passenger",
+        };
+
+        avatar.updateMounted(1 / 60, shuttleTargets);
+        const headQStart = findBone(avatar.group, /^Head$/i).quaternion.clone();
+
+        // Advance 2.0 seconds of riding so gentle sightseeing glance turns evolve
+        let maxHeadAngle = 0;
+        for (let i = 0; i < 120; i++) {
+          avatar.updateMounted(1 / 60, shuttleTargets);
+          const q = findBone(avatar.group, /^Head$/i).quaternion;
+          maxHeadAngle = Math.max(maxHeadAngle, headQStart.angleTo(q));
+        }
+
+        const diag = avatar.getDiagnostics();
+        expect(diag.mounted).toBe(true);
+        expect(diag.activeState).toBe("sit_shuttle");
+        expect(diag.visibleAncestry).toBe(true);
+        expect(diag.saddleErrorM!).toBeLessThanOrEqual(0.06);
+        expect(maxHeadAngle).toBeGreaterThan(0.06);
+        // Open-canopy shuttle passenger should NOT have a motorcycle helmet auto-equipped
+        expect(avatar.getActiveAccessories()).not.toContain("helmet");
+
+        // Verify standalone evaluateTargetPose("sit_shuttle") + clean dismount back to idle
+        avatar.update(1 / 60, new THREE.Vector3(48, 0, 82), 0.3, 0, false, true, true);
+        expect(avatar.getDiagnostics().mounted).toBe(false);
+        expect(avatar.getDiagnostics().activeState).toBe("idle");
+      } finally {
+        avatar.dispose(scene);
       }
     });
   });

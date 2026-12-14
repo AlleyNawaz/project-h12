@@ -26,147 +26,347 @@
     311.2
   ],
   "stats": {
-    "buildings": 62,
+    "buildings": 66,
     "roads": 115,
     "footways": 150,
     "greenZones": 25,
-    "sportsPitches": 8,
+    "sportsPitches": 7,
     "waterBodies": 1,
-    "trees": 566,
+    "trees": 547,
     "tiles": 65,
-    "filteredPrivateWays": 32
+    "filteredPrivateWays": 35
   },
   "landmarks": [
     {
       "id": "lm_bld_209141896",
       "buildingId": "bld_209141896",
-      "name": "Sector H-12 Civic Hall",
+      "name": "NUST Main Office",
+      "shortName": "Main Office",
+      "acronym": "NMO",
       "role": "admin",
       "position": [
         239.26,
         0.0,
         251.831
       ],
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nust.edu.pk/about-us/"
     },
     {
       "id": "lm_bld_1056118368",
       "buildingId": "bld_1056118368",
-      "name": "H-12 Knowledge Commons",
+      "name": "NUST Central Library",
+      "shortName": "Central Library",
+      "acronym": "CL",
       "role": "library",
       "position": [
         178.701,
         0.0,
         311.204
       ],
-      "confidence": "licensed_map_feature"
-    },
-    {
-      "id": "lm_bld_661630148",
-      "buildingId": "bld_661630148",
-      "name": "Computing & Circuits Hall (West)",
-      "role": "engineering",
-      "position": [
-        -24.862,
-        0.0,
-        286.233
-      ],
-      "confidence": "licensed_map_feature"
-    },
-    {
-      "id": "lm_bld_208966900",
-      "buildingId": "bld_208966900",
-      "name": "Concordia Commons East",
-      "role": "hub",
-      "position": [
-        -21.792,
-        0.0,
-        -189.028
-      ],
-      "confidence": "licensed_map_feature"
-    },
-    {
-      "id": "lm_bld_209650351",
-      "buildingId": "bld_209650351",
-      "name": "Concordia Pavilion West",
-      "role": "hub",
-      "position": [
-        -224.723,
-        0.0,
-        196.518
-      ],
-      "confidence": "licensed_map_feature"
-    },
-    {
-      "id": "lm_bld_738027653",
-      "buildingId": "bld_738027653",
-      "name": "Design & Architecture Atelier",
-      "role": "arts",
-      "position": [
-        -153.457,
-        0.0,
-        -133.596
-      ],
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/central-library/"
     },
     {
       "id": "lm_bld_209836876",
       "buildingId": "bld_209836876",
-      "name": "Margalla Grand Auditorium",
+      "name": "Jinnah Auditorium",
+      "shortName": "Jinnah Auditorium",
+      "acronym": "JA",
       "role": "auditorium",
       "position": [
         255.283,
         0.0,
         174.647
       ],
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nust.edu.pk/about-us/campuses/islamabad-campus/"
     },
     {
-      "id": "lm_bld_536942055",
-      "buildingId": "bld_536942055",
-      "name": "Humanities & Policy Hall",
+      "id": "lm_bld_661630148",
+      "buildingId": "bld_661630148",
+      "name": "SEECS \u2014 School of Electrical Engineering and Computer Science",
+      "shortName": "SEECS",
+      "acronym": "SEECS",
+      "role": "engineering",
+      "position": [
+        -24.862,
+        0.0,
+        286.233
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://seecs.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_1359812880",
+      "buildingId": "bld_1359812880",
+      "name": "SNS \u2014 School of Natural Sciences",
+      "shortName": "SNS",
+      "acronym": "SNS",
       "role": "academic",
       "position": [
-        226.237,
+        355.983,
         0.0,
-        52.861
+        -418.778
       ],
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://sns.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_209189592",
+      "buildingId": "bld_209189592",
+      "name": "SCEE \u2014 School of Civil and Environmental Engineering (NICE)",
+      "shortName": "SCEE (NICE)",
+      "acronym": "SCEE",
+      "role": "engineering",
+      "position": [
+        -501.935,
+        0.0,
+        452.984
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://scee.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_rel_16441515",
+      "buildingId": "bld_rel_16441515",
+      "name": "SCEE \u2014 IESE (Environmental Sciences & Engineering)",
+      "shortName": "IESE",
+      "acronym": "IESE",
+      "role": "engineering",
+      "position": [
+        -59.486,
+        0.0,
+        -342.317
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://scee.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_1253900709",
+      "buildingId": "bld_1253900709",
+      "name": "IGIS \u2014 Institute of Geographical Information Systems",
+      "shortName": "IGIS",
+      "acronym": "IGIS",
+      "role": "research",
+      "position": [
+        -201.354,
+        0.0,
+        -21.521
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://igis.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_rel_16441514",
+      "buildingId": "bld_rel_16441514",
+      "name": "NBS \u2014 NUST Business School",
+      "shortName": "NBS",
+      "acronym": "NBS",
+      "role": "academic",
+      "position": [
+        72.458,
+        0.0,
+        82.567
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nbs.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_authored_smme",
+      "buildingId": "bld_authored_smme",
+      "name": "SMME \u2014 School of Mechanical and Manufacturing Engineering",
+      "shortName": "SMME",
+      "acronym": "SMME",
+      "role": "engineering",
+      "position": [
+        325.0,
+        0.0,
+        -330.0
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "authored_game_placement",
+      "sourceUrl": "https://smme.nust.edu.pk/"
     },
     {
       "id": "lm_bld_1035942966",
       "buildingId": "bld_1035942966",
-      "name": "Materials & Process Engineering",
+      "name": "SCME \u2014 School of Chemical and Materials Engineering",
+      "shortName": "SCME",
+      "acronym": "SCME",
       "role": "engineering",
       "position": [
         243.747,
         0.0,
         -475.486
       ],
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://scme.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_738027653",
+      "buildingId": "bld_738027653",
+      "name": "SADA \u2014 School of Art, Design and Architecture",
+      "shortName": "SADA",
+      "acronym": "SADA",
+      "role": "arts",
+      "position": [
+        -153.457,
+        0.0,
+        -133.596
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://sada.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_536942055",
+      "buildingId": "bld_536942055",
+      "name": "S3H \u2014 School of Social Sciences and Humanities",
+      "shortName": "S3H",
+      "acronym": "S3H",
+      "role": "academic",
+      "position": [
+        226.237,
+        0.0,
+        52.861
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://s3h.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_208827279",
+      "buildingId": "bld_208827279",
+      "name": "ASAB \u2014 Atta-ur-Rahman School of Applied Biosciences",
+      "shortName": "ASAB",
+      "acronym": "ASAB",
+      "role": "research",
+      "position": [
+        -241.096,
+        0.0,
+        -179.395
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://asab.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_1150520234",
+      "buildingId": "bld_1150520234",
+      "name": "NSHS \u2014 NUST School of Health Sciences",
+      "shortName": "NSHS",
+      "acronym": "NSHS",
+      "role": "health",
+      "position": [
+        419.794,
+        0.0,
+        -371.544
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nshs.nust.edu.pk/"
+    },
+    {
+      "id": "lm_bld_208966900",
+      "buildingId": "bld_208966900",
+      "name": "Concordia 1",
+      "shortName": "Concordia 1",
+      "acronym": "C1",
+      "role": "hub",
+      "position": [
+        -21.792,
+        0.0,
+        -189.028
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/"
+    },
+    {
+      "id": "lm_bld_209650351",
+      "buildingId": "bld_209650351",
+      "name": "Concordia 2",
+      "shortName": "Concordia 2",
+      "acronym": "C2",
+      "role": "hub",
+      "position": [
+        -224.723,
+        0.0,
+        196.518
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/"
+    },
+    {
+      "id": "lm_bld_670473305",
+      "buildingId": "bld_670473305",
+      "name": "Central Library Cafe",
+      "shortName": "Library Cafe",
+      "acronym": "CLC",
+      "role": "cafe",
+      "position": [
+        110.773,
+        0.0,
+        332.365
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/"
     },
     {
       "id": "lm_bld_209832837",
       "buildingId": "bld_209832837",
-      "name": "Campus Athletics Pavilion",
+      "name": "Sports Complex",
+      "shortName": "Sports Complex",
+      "acronym": "SPX",
       "role": "sports",
       "position": [
         251.398,
         0.0,
         -8.917
       ],
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "sourceUrl": "https://nust.edu.pk/campus-life/sports/"
+    },
+    {
+      "id": "lm_bld_authored_medical_centre",
+      "buildingId": "bld_authored_medical_centre",
+      "name": "NUST Medical Centre",
+      "shortName": "Medical Centre",
+      "acronym": "NMC",
+      "role": "health",
+      "position": [
+        245.0,
+        0.0,
+        405.0
+      ],
+      "confidence": "verified_public_reference",
+      "authoringStatus": "authored_game_placement",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/medical-centre/"
     }
   ],
   "buildings": [
     {
       "id": "bld_1035942966",
-      "name": "Materials & Process Engineering",
+      "name": "School of Chemical and Materials Engineering (SCME)",
       "style": "brick-academic",
       "role": "engineering",
       "height": 14.5,
       "floors": 4,
-      "areaM2": 2402.1,
+      "areaM2": 2404.5,
       "centroid": [
         243.747,
         -475.486
@@ -479,16 +679,19 @@
         "minZ": -502.399,
         "maxZ": -442.918
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SCME",
+      "sourceUrl": "https://scme.nust.edu.pk/"
     },
     {
       "id": "bld_1056118368",
-      "name": "H-12 Knowledge Commons",
+      "name": "NUST Central Library",
       "style": "glass-pavilion",
       "role": "library",
       "height": 14.5,
       "floors": 4,
-      "areaM2": 1390.7,
+      "areaM2": 1384.0,
       "centroid": [
         178.701,
         311.204
@@ -589,15 +792,18 @@
         "minZ": 290.56,
         "maxZ": 329.527
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "CL",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/central-library/"
     },
     {
       "id": "bld_1150520234",
-      "name": "Academic Wing 234",
-      "style": "concrete-modern",
-      "role": "academic",
-      "height": 10.9,
-      "floors": 3,
+      "name": "NUST School of Health Sciences (NSHS)",
+      "style": "glass-pavilion",
+      "role": "health",
+      "height": 15.0,
+      "floors": 4,
       "areaM2": 5200.8,
       "centroid": [
         419.794,
@@ -687,7 +893,10 @@
         "minZ": -411.986,
         "maxZ": -330.503
       },
-      "confidence": "inferred_geometry"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "NSHS",
+      "sourceUrl": "https://nshs.nust.edu.pk/"
     },
     {
       "id": "bld_1152605115",
@@ -725,15 +934,16 @@
         "minZ": 407.372,
         "maxZ": 434.143
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1152789399",
-      "name": "Academic Wing 399",
-      "style": "brick-academic",
-      "role": "academic",
-      "height": 13.1,
-      "floors": 4,
+      "name": "Sports Complex \u2014 Swimming Pool",
+      "style": "glass-pavilion",
+      "role": "sports",
+      "height": 9.5,
+      "floors": 3,
       "areaM2": 3731.3,
       "centroid": [
         384.682,
@@ -767,11 +977,14 @@
         "minZ": 285.867,
         "maxZ": 367.733
       },
-      "confidence": "inferred_geometry"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SPX",
+      "sourceUrl": "https://nust.edu.pk/campus-life/sports/"
     },
     {
       "id": "bld_1153465311",
-      "name": "Tranquility Courtyard Pavilion",
+      "name": "Campus Masjid",
       "style": "courtyard-stone",
       "role": "civic",
       "height": 11.5,
@@ -809,7 +1022,10 @@
         "minZ": 236.382,
         "maxZ": 321.633
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "licensed_map_feature",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "MASJID",
+      "sourceUrl": "https://nust.edu.pk/campus-life/"
     },
     {
       "id": "bld_1159186153",
@@ -847,7 +1063,8 @@
         "minZ": -33.968,
         "maxZ": -11.418
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1159186154",
@@ -901,15 +1118,16 @@
         "minZ": -58.151,
         "maxZ": -29.239
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1159186156",
-      "name": "Academic Wing 156",
-      "style": "glass-pavilion",
-      "role": "academic",
-      "height": 14.5,
-      "floors": 4,
+      "name": "Sports Complex \u2014 Aquatics Annex",
+      "style": "concrete-modern",
+      "role": "sports",
+      "height": 8.5,
+      "floors": 2,
       "areaM2": 2618.1,
       "centroid": [
         315.837,
@@ -939,7 +1157,10 @@
         "minZ": 371.401,
         "maxZ": 445.801
       },
-      "confidence": "inferred_geometry"
+      "confidence": "licensed_map_feature",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SPX",
+      "sourceUrl": "https://nust.edu.pk/campus-life/sports/"
     },
     {
       "id": "bld_1213411460",
@@ -993,7 +1214,8 @@
         "minZ": -245.244,
         "maxZ": -235.597
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411463",
@@ -1047,15 +1269,16 @@
         "minZ": -164.443,
         "maxZ": -134.071
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411464",
-      "name": "Biosciences Pavilion",
-      "style": "concrete-modern",
+      "name": "ASAB Research Greenhouse",
+      "style": "glass-pavilion",
       "role": "research",
-      "height": 13.0,
-      "floors": 4,
+      "height": 5.5,
+      "floors": 2,
       "areaM2": 291.7,
       "centroid": [
         -276.843,
@@ -1101,7 +1324,10 @@
         "minZ": -208.187,
         "maxZ": -184.267
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "licensed_map_feature",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "ASAB",
+      "sourceUrl": "https://asab.nust.edu.pk/"
     },
     {
       "id": "bld_1213411469",
@@ -1139,7 +1365,8 @@
         "minZ": -396.809,
         "maxZ": -387.483
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411470",
@@ -1177,7 +1404,8 @@
         "minZ": -391.513,
         "maxZ": -382.009
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411472",
@@ -1231,7 +1459,8 @@
         "minZ": -462.676,
         "maxZ": -420.099
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411473",
@@ -1317,7 +1546,8 @@
         "minZ": -453.845,
         "maxZ": -432.372
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411478",
@@ -1355,7 +1585,8 @@
         "minZ": -441.808,
         "maxZ": -432.477
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411479",
@@ -1409,7 +1640,8 @@
         "minZ": -440.976,
         "maxZ": -412.453
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411484",
@@ -1491,7 +1723,8 @@
         "minZ": -468.444,
         "maxZ": -428.572
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213411488",
@@ -1529,7 +1762,8 @@
         "minZ": -253.342,
         "maxZ": -243.219
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213442924",
@@ -1567,7 +1801,8 @@
         "minZ": 251.379,
         "maxZ": 262.828
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213442925",
@@ -1576,7 +1811,7 @@
       "role": "pavilion",
       "height": 8.2,
       "floors": 2,
-      "areaM2": 646.4,
+      "areaM2": 649.7,
       "centroid": [
         389.556,
         221.039
@@ -1653,7 +1888,8 @@
         "minZ": 201.879,
         "maxZ": 231.721
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213442926",
@@ -1691,7 +1927,8 @@
         "minZ": 208.537,
         "maxZ": 216.436
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213442946",
@@ -1817,7 +2054,8 @@
         "minZ": 41.672,
         "maxZ": 78.481
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213442953",
@@ -1855,7 +2093,8 @@
         "minZ": -64.022,
         "maxZ": -47.993
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213450034",
@@ -1893,7 +2132,8 @@
         "minZ": 463.927,
         "maxZ": 470.496
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213450035",
@@ -1931,7 +2171,8 @@
         "minZ": 455.025,
         "maxZ": 462.009
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213450036",
@@ -1969,7 +2210,8 @@
         "minZ": 446.989,
         "maxZ": 454.92
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213453953",
@@ -2007,7 +2249,8 @@
         "minZ": -35.045,
         "maxZ": -26.794
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213729183",
@@ -2049,7 +2292,8 @@
         "minZ": 211.966,
         "maxZ": 225.19
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213729184",
@@ -2058,7 +2302,7 @@
       "role": "pavilion",
       "height": 10.9,
       "floors": 3,
-      "areaM2": 693.6,
+      "areaM2": 704.0,
       "centroid": [
         23.9,
         233.648
@@ -2123,7 +2367,8 @@
         "minZ": 220.019,
         "maxZ": 253.938
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213729185",
@@ -2132,7 +2377,7 @@
       "role": "kiosk",
       "height": 6.2,
       "floors": 2,
-      "areaM2": 299.7,
+      "areaM2": 302.0,
       "centroid": [
         -1.915,
         219.872
@@ -2197,7 +2442,8 @@
         "minZ": 206.898,
         "maxZ": 231.646
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213729205",
@@ -2235,7 +2481,8 @@
         "minZ": 132.097,
         "maxZ": 146.374
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213729206",
@@ -2273,7 +2520,8 @@
         "minZ": 127.387,
         "maxZ": 135.123
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213729207",
@@ -2311,7 +2559,8 @@
         "minZ": 169.47,
         "maxZ": 189.458
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213729217",
@@ -2349,7 +2598,8 @@
         "minZ": 446.199,
         "maxZ": 471.575
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1213729220",
@@ -2387,7 +2637,8 @@
         "minZ": 463.893,
         "maxZ": 486.344
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1214392839",
@@ -2425,7 +2676,8 @@
         "minZ": -400.017,
         "maxZ": -382.008
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1214392840",
@@ -2463,16 +2715,17 @@
         "minZ": -290.624,
         "maxZ": -281.007
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1253900709",
-      "name": "Earth Observation Institute",
+      "name": "Institute of Geographical Information Systems (IGIS)",
       "style": "concrete-modern",
       "role": "research",
       "height": 12.0,
       "floors": 3,
-      "areaM2": 784.7,
+      "areaM2": 773.8,
       "centroid": [
         -201.354,
         -21.521
@@ -2597,16 +2850,19 @@
         "minZ": -40.509,
         "maxZ": -9.038
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "IGIS",
+      "sourceUrl": "https://igis.nust.edu.pk/"
     },
     {
       "id": "bld_1256889785",
-      "name": "Academic Wing 785",
-      "style": "glass-pavilion",
-      "role": "academic",
-      "height": 15.2,
-      "floors": 4,
-      "areaM2": 1742.5,
+      "name": "Concordia 3 (South Edge Cafe)",
+      "style": "plaza-cafe",
+      "role": "hub",
+      "height": 7.5,
+      "floors": 2,
+      "areaM2": 1736.3,
       "centroid": [
         307.932,
         337.869
@@ -2671,15 +2927,18 @@
         "minZ": 300.606,
         "maxZ": 359.45
       },
-      "confidence": "inferred_geometry"
+      "confidence": "licensed_map_feature",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "C3",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/"
     },
     {
       "id": "bld_1359811158",
-      "name": "Academic Wing 158",
+      "name": "CIPS Academic Wing",
       "style": "concrete-modern",
       "role": "academic",
-      "height": 11.6,
-      "floors": 3,
+      "height": 13.0,
+      "floors": 4,
       "areaM2": 2138.2,
       "centroid": [
         -297.635,
@@ -2757,96 +3016,90 @@
         "minZ": -102.303,
         "maxZ": -44.898
       },
-      "confidence": "inferred_geometry"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "CIPS",
+      "sourceUrl": "https://cips.nust.edu.pk/"
     },
     {
-      "id": "bld_1364559421",
-      "name": "Academic Wing 421",
-      "style": "brick-academic",
+      "id": "bld_1359812880",
+      "name": "School of Natural Sciences (SNS)",
+      "style": "concrete-modern",
       "role": "academic",
-      "height": 12.5,
-      "floors": 3,
-      "areaM2": 1759.3,
+      "height": 18.0,
+      "floors": 5,
+      "areaM2": 1960.3,
       "centroid": [
-        177.099,
-        -84.045
+        355.983,
+        -418.778
       ],
       "footprint": [
         [
-          168.164,
-          -116.326
+          345.66,
+          -428.825
         ],
         [
-          190.843,
-          -104.98
+          338.79,
+          -444.413
         ],
         [
-          189.085,
-          -96.66
+          355.586,
+          -447.848
         ],
         [
-          195.28,
-          -89.784
+          366.365,
+          -428.612
         ],
         [
-          196.514,
-          -83.081
+          386.56,
+          -433.179
         ],
         [
-          199.218,
-          -81.409
+          391.622,
+          -417.228
         ],
         [
-          197.711,
-          -74.504
+          364.796,
+          -409.428
         ],
         [
-          186.969,
-          -53.157
+          372.994,
+          -391.03
         ],
         [
-          165.735,
-          -61.502
+          355.989,
+          -386.412
         ],
         [
-          167.315,
-          -65.931
+          345.098,
+          -410.398
         ],
         [
-          162.873,
-          -67.992
+          327.069,
+          -404.613
         ],
         [
-          161.582,
-          -78.423
-        ],
-        [
-          157.737,
-          -85.432
-        ],
-        [
-          155.396,
-          -93.409
-        ],
-        [
-          162.056,
-          -108.091
+          321.263,
+          -423.353
         ]
       ],
       "bbox": {
-        "minX": 155.396,
-        "maxX": 199.218,
-        "minZ": -116.326,
-        "maxZ": -53.157
+        "minX": 321.263,
+        "maxX": 391.622,
+        "minZ": -447.848,
+        "maxZ": -386.412
       },
-      "confidence": "inferred_geometry"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SNS",
+      "sourceUrl": "https://sns.nust.edu.pk/"
     },
     {
       "id": "bld_1473385368",
-      "name": "Academic Wing 368",
-      "style": "brick-academic",
+      "name": "NUST Law School (NLS)",
+      "style": "concrete-modern",
       "role": "academic",
-      "height": 12.9,
+      "height": 13.5,
       "floors": 4,
       "areaM2": 2445.1,
       "centroid": [
@@ -2877,7 +3130,10 @@
         "minZ": 96.717,
         "maxZ": 153.846
       },
-      "confidence": "inferred_geometry"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "NLS",
+      "sourceUrl": "https://nls.nust.edu.pk/"
     },
     {
       "id": "bld_1479505164",
@@ -2915,7 +3171,8 @@
         "minZ": -128.99,
         "maxZ": -110.945
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_1481032812",
@@ -2953,16 +3210,17 @@
         "minZ": 282.178,
         "maxZ": 289.827
       },
-      "confidence": "inferred_geometry"
+      "confidence": "inferred_geometry",
+      "authoringStatus": "osm_inspired_footprint"
     },
     {
       "id": "bld_208827279",
-      "name": "Biosciences Pavilion",
+      "name": "Atta-ur-Rahman School of Applied Biosciences (ASAB)",
       "style": "concrete-modern",
       "role": "research",
-      "height": 13.0,
+      "height": 13.5,
       "floors": 4,
-      "areaM2": 2489.8,
+      "areaM2": 2459.0,
       "centroid": [
         -241.096,
         -179.395
@@ -3107,16 +3365,19 @@
         "minZ": -213.951,
         "maxZ": -142.437
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "ASAB",
+      "sourceUrl": "https://asab.nust.edu.pk/"
     },
     {
       "id": "bld_208960114",
-      "name": "Tranquility Courtyard Pavilion",
+      "name": "Campus Masjid",
       "style": "courtyard-stone",
       "role": "civic",
       "height": 11.5,
       "floors": 3,
-      "areaM2": 3443.9,
+      "areaM2": 3443.1,
       "centroid": [
         -435.714,
         81.819
@@ -3193,16 +3454,19 @@
         "minZ": 45.67,
         "maxZ": 105.036
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "licensed_map_feature",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "MASJID",
+      "sourceUrl": "https://nust.edu.pk/campus-life/"
     },
     {
       "id": "bld_208966900",
-      "name": "Concordia Commons East",
+      "name": "Concordia 1",
       "style": "plaza-cafe",
       "role": "hub",
       "height": 9.0,
       "floors": 2,
-      "areaM2": 1255.6,
+      "areaM2": 1256.0,
       "centroid": [
         -21.792,
         -189.028
@@ -3391,16 +3655,19 @@
         "minZ": -216.832,
         "maxZ": -160.257
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "C1",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/"
     },
     {
       "id": "bld_208969441",
-      "name": "Applied Sciences Annex",
+      "name": "IAEC Academic Block",
       "style": "concrete-modern",
       "role": "academic",
       "height": 12.0,
       "floors": 3,
-      "areaM2": 696.7,
+      "areaM2": 695.3,
       "centroid": [
         -253.559,
         73.607
@@ -3489,16 +3756,19 @@
         "minZ": 59.332,
         "maxZ": 88.135
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "licensed_map_feature",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "IAEC",
+      "sourceUrl": "https://nust.edu.pk/"
     },
     {
       "id": "bld_209141896",
-      "name": "Sector H-12 Civic Hall",
+      "name": "NUST Main Office",
       "style": "civic-colonnade",
       "role": "admin",
       "height": 17.0,
       "floors": 5,
-      "areaM2": 1454.1,
+      "areaM2": 1464.8,
       "centroid": [
         239.26,
         251.831
@@ -3635,11 +3905,14 @@
         "minZ": 218.133,
         "maxZ": 289.738
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "NMO",
+      "sourceUrl": "https://nust.edu.pk/about-us/"
     },
     {
       "id": "bld_209189592",
-      "name": "Civil & Geo-Engineering Hall",
+      "name": "SCEE \u2014 NICE (Civil Engineering)",
       "style": "brick-academic",
       "role": "engineering",
       "height": 14.0,
@@ -3757,16 +4030,19 @@
         "minZ": 407.69,
         "maxZ": 481.506
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SCEE",
+      "sourceUrl": "https://scee.nust.edu.pk/"
     },
     {
       "id": "bld_209650351",
-      "name": "Concordia Pavilion West",
+      "name": "Concordia 2",
       "style": "plaza-cafe",
       "role": "hub",
       "height": 8.5,
       "floors": 2,
-      "areaM2": 1009.7,
+      "areaM2": 1005.5,
       "centroid": [
         -224.723,
         196.518
@@ -3879,16 +4155,19 @@
         "minZ": 172.011,
         "maxZ": 218.008
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "C2",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/"
     },
     {
       "id": "bld_209668231",
-      "name": "Microsystems Innovation Lab",
+      "name": "RIMMS",
       "style": "glass-pavilion",
       "role": "research",
       "height": 12.5,
       "floors": 3,
-      "areaM2": 740.9,
+      "areaM2": 740.3,
       "centroid": [
         -319.883,
         41.815
@@ -3973,11 +4252,14 @@
         "minZ": 25.109,
         "maxZ": 59.853
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "RIMMS",
+      "sourceUrl": "https://rimms.nust.edu.pk/"
     },
     {
       "id": "bld_209832837",
-      "name": "Campus Athletics Pavilion",
+      "name": "Sports Complex",
       "style": "concrete-modern",
       "role": "sports",
       "height": 10.5,
@@ -4011,16 +4293,19 @@
         "minZ": -34.173,
         "maxZ": 16.235
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SPX",
+      "sourceUrl": "https://nust.edu.pk/campus-life/sports/"
     },
     {
       "id": "bld_209836754",
-      "name": "Systems Research Wing",
+      "name": "SEECS \u2014 Faculty Block",
       "style": "concrete-modern",
       "role": "engineering",
       "height": 13.5,
       "floors": 4,
-      "areaM2": 1773.9,
+      "areaM2": 1771.0,
       "centroid": [
         15.408,
         205.071
@@ -4117,16 +4402,19 @@
         "minZ": 178.477,
         "maxZ": 229.438
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SEECS",
+      "sourceUrl": "https://seecs.nust.edu.pk/"
     },
     {
       "id": "bld_209836876",
-      "name": "Margalla Grand Auditorium",
+      "name": "Jinnah Auditorium",
       "style": "auditorium",
       "role": "auditorium",
       "height": 16.0,
       "floors": 4,
-      "areaM2": 2134.8,
+      "areaM2": 2122.3,
       "centroid": [
         255.283,
         174.647
@@ -4211,16 +4499,19 @@
         "minZ": 146.842,
         "maxZ": 200.557
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "JA",
+      "sourceUrl": "https://nust.edu.pk/about-us/campuses/islamabad-campus/"
     },
     {
       "id": "bld_536942055",
-      "name": "Humanities & Policy Hall",
+      "name": "School of Social Sciences and Humanities (S3H)",
       "style": "concrete-modern",
       "role": "academic",
       "height": 14.0,
       "floors": 4,
-      "areaM2": 1857.9,
+      "areaM2": 1860.7,
       "centroid": [
         226.237,
         52.861
@@ -4329,16 +4620,19 @@
         "minZ": 17.754,
         "maxZ": 89.771
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "S3H",
+      "sourceUrl": "https://s3h.nust.edu.pk/"
     },
     {
       "id": "bld_661630147",
-      "name": "Computing & Circuits Hall (North)",
+      "name": "SEECS \u2014 PG Block",
       "style": "brick-academic",
       "role": "engineering",
       "height": 14.0,
       "floors": 4,
-      "areaM2": 1033.1,
+      "areaM2": 1027.4,
       "centroid": [
         0.448,
         240.659
@@ -4427,16 +4721,19 @@
         "minZ": 223.102,
         "maxZ": 260.072
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SEECS",
+      "sourceUrl": "https://seecs.nust.edu.pk/"
     },
     {
       "id": "bld_661630148",
-      "name": "Computing & Circuits Hall (West)",
+      "name": "SEECS \u2014 UG Block",
       "style": "brick-academic",
       "role": "engineering",
       "height": 15.0,
       "floors": 4,
-      "areaM2": 2147.7,
+      "areaM2": 2146.1,
       "centroid": [
         -24.862,
         286.233
@@ -4597,11 +4894,14 @@
         "minZ": 246.216,
         "maxZ": 308.926
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SEECS",
+      "sourceUrl": "https://seecs.nust.edu.pk/"
     },
     {
       "id": "bld_670473305",
-      "name": "Commons Courtyard Cafe",
+      "name": "Central Library Cafe",
       "style": "plaza-cafe",
       "role": "cafe",
       "height": 5.5,
@@ -4635,16 +4935,19 @@
         "minZ": 319.688,
         "maxZ": 348.012
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "CLC",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/cafeterias/"
     },
     {
       "id": "bld_738027653",
-      "name": "Design & Architecture Atelier",
+      "name": "School of Art, Design and Architecture (SADA)",
       "style": "atelier-cantilever",
       "role": "arts",
-      "height": 13.0,
+      "height": 13.5,
       "floors": 4,
-      "areaM2": 2498.6,
+      "areaM2": 2498.1,
       "centroid": [
         -153.457,
         -133.596
@@ -4801,7 +5104,306 @@
         "minZ": -170.151,
         "maxZ": -95.903
       },
-      "confidence": "licensed_map_feature"
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "SADA",
+      "sourceUrl": "https://sada.nust.edu.pk/"
+    },
+    {
+      "id": "bld_authored_medical_centre",
+      "name": "NUST Medical Centre",
+      "style": "concrete-modern",
+      "role": "health",
+      "height": 9.5,
+      "floors": 3,
+      "areaM2": 1008.0,
+      "centroid": [
+        245.0,
+        405.0
+      ],
+      "footprint": [
+        [
+          227.0,
+          391.0
+        ],
+        [
+          263.0,
+          391.0
+        ],
+        [
+          263.0,
+          419.0
+        ],
+        [
+          227.0,
+          419.0
+        ]
+      ],
+      "bbox": {
+        "minX": 227.0,
+        "maxX": 263.0,
+        "minZ": 391.0,
+        "maxZ": 419.0
+      },
+      "confidence": "verified_public_reference",
+      "authoringStatus": "authored_game_placement",
+      "acronym": "NMC",
+      "sourceUrl": "https://nust.edu.pk/campus-life/campus-facilities/medical-centre/"
+    },
+    {
+      "id": "bld_authored_smme",
+      "name": "School of Mechanical and Manufacturing Engineering (SMME)",
+      "style": "brick-academic",
+      "role": "engineering",
+      "height": 14.5,
+      "floors": 4,
+      "areaM2": 1408.0,
+      "centroid": [
+        325.0,
+        -330.0
+      ],
+      "footprint": [
+        [
+          303.0,
+          -346.0
+        ],
+        [
+          347.0,
+          -346.0
+        ],
+        [
+          347.0,
+          -314.0
+        ],
+        [
+          303.0,
+          -314.0
+        ]
+      ],
+      "bbox": {
+        "minX": 303.0,
+        "maxX": 347.0,
+        "minZ": -346.0,
+        "maxZ": -314.0
+      },
+      "confidence": "verified_public_reference",
+      "authoringStatus": "authored_game_placement",
+      "acronym": "SMME",
+      "sourceUrl": "https://smme.nust.edu.pk/"
+    },
+    {
+      "id": "bld_rel_16441514",
+      "name": "NUST Business School (NBS)",
+      "style": "glass-pavilion",
+      "role": "academic",
+      "height": 14.5,
+      "floors": 4,
+      "areaM2": 5639.2,
+      "centroid": [
+        72.458,
+        82.567
+      ],
+      "footprint": [
+        [
+          88.656,
+          34.528
+        ],
+        [
+          75.625,
+          39.489
+        ],
+        [
+          72.21,
+          52.88
+        ],
+        [
+          125.24,
+          86.715
+        ],
+        [
+          122.819,
+          93.335
+        ],
+        [
+          110.271,
+          86.823
+        ],
+        [
+          96.484,
+          115.4
+        ],
+        [
+          104.071,
+          131.811
+        ],
+        [
+          95.174,
+          144.641
+        ],
+        [
+          67.839,
+          130.275
+        ],
+        [
+          51.484,
+          133.907
+        ],
+        [
+          51.86,
+          122.632
+        ],
+        [
+          26.229,
+          110.862
+        ],
+        [
+          31.12,
+          96.49
+        ],
+        [
+          49.823,
+          90.419
+        ],
+        [
+          50.587,
+          64.042
+        ],
+        [
+          63.188,
+          63.044
+        ],
+        [
+          50.395,
+          57.204
+        ],
+        [
+          56.416,
+          41.956
+        ],
+        [
+          50.286,
+          24.12
+        ],
+        [
+          81.849,
+          13.339
+        ]
+      ],
+      "bbox": {
+        "minX": 26.229,
+        "maxX": 125.24,
+        "minZ": 13.339,
+        "maxZ": 144.641
+      },
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "NBS",
+      "sourceUrl": "https://nbs.nust.edu.pk/"
+    },
+    {
+      "id": "bld_rel_16441515",
+      "name": "SCEE \u2014 IESE (Environmental Engineering)",
+      "style": "concrete-modern",
+      "role": "engineering",
+      "height": 14.0,
+      "floors": 4,
+      "areaM2": 3059.7,
+      "centroid": [
+        -59.486,
+        -342.317
+      ],
+      "footprint": [
+        [
+          -92.665,
+          -368.37
+        ],
+        [
+          -79.71,
+          -375.185
+        ],
+        [
+          -70.419,
+          -360.571
+        ],
+        [
+          -46.197,
+          -376.098
+        ],
+        [
+          -30.311,
+          -349.94
+        ],
+        [
+          -26.539,
+          -352.096
+        ],
+        [
+          -24.362,
+          -348.593
+        ],
+        [
+          -28.403,
+          -345.942
+        ],
+        [
+          -25.262,
+          -340.933
+        ],
+        [
+          -32.82,
+          -336.365
+        ],
+        [
+          -31.129,
+          -333.614
+        ],
+        [
+          -42.2,
+          -326.829
+        ],
+        [
+          -39.645,
+          -318.448
+        ],
+        [
+          -54.906,
+          -313.763
+        ],
+        [
+          -79.95,
+          -318.455
+        ],
+        [
+          -90.428,
+          -329.808
+        ],
+        [
+          -99.483,
+          -325.037
+        ],
+        [
+          -106.998,
+          -335.578
+        ],
+        [
+          -105.953,
+          -337.787
+        ],
+        [
+          -82.342,
+          -352.926
+        ]
+      ],
+      "bbox": {
+        "minX": -106.998,
+        "maxX": -24.362,
+        "minZ": -376.098,
+        "maxZ": -313.763
+      },
+      "confidence": "verified_public_reference",
+      "authoringStatus": "osm_inspired_footprint",
+      "acronym": "IESE",
+      "sourceUrl": "https://scee.nust.edu.pk/"
     }
   ],
   "roads": [
@@ -16228,71 +16830,6 @@
       "confidence": "licensed_map_feature"
     },
     {
-      "id": "pitch_1359812880",
-      "sport": "multipurpose",
-      "centroid": [
-        355.983,
-        -418.778
-      ],
-      "polygon": [
-        [
-          345.66,
-          -428.825
-        ],
-        [
-          338.79,
-          -444.413
-        ],
-        [
-          355.586,
-          -447.848
-        ],
-        [
-          366.365,
-          -428.612
-        ],
-        [
-          386.56,
-          -433.179
-        ],
-        [
-          391.622,
-          -417.228
-        ],
-        [
-          364.796,
-          -409.428
-        ],
-        [
-          372.994,
-          -391.03
-        ],
-        [
-          355.989,
-          -386.412
-        ],
-        [
-          345.098,
-          -410.398
-        ],
-        [
-          327.069,
-          -404.613
-        ],
-        [
-          321.263,
-          -423.353
-        ]
-      ],
-      "bbox": {
-        "minX": 321.263,
-        "maxX": 391.622,
-        "minZ": -447.848,
-        "maxZ": -386.412
-      },
-      "confidence": "licensed_map_feature"
-    },
-    {
       "id": "pitch_1481148852",
       "sport": "volleyball",
       "centroid": [
@@ -18554,14 +19091,6 @@
     },
     {
       "id": "tree_0237",
-      "species": "eucalyptus",
-      "x": -97.86,
-      "z": -328.68,
-      "scale": 1.28,
-      "rotationY": 2.869
-    },
-    {
-      "id": "tree_0238",
       "species": "amaltas",
       "x": -102.18,
       "z": -286.79,
@@ -18569,7 +19098,7 @@
       "rotationY": 1.846
     },
     {
-      "id": "tree_0239",
+      "id": "tree_0238",
       "species": "kachnar",
       "x": -93.68,
       "z": -262.96,
@@ -18577,7 +19106,7 @@
       "rotationY": 2.429
     },
     {
-      "id": "tree_0240",
+      "id": "tree_0239",
       "species": "kachnar",
       "x": -100.97,
       "z": -209.73,
@@ -18585,7 +19114,7 @@
       "rotationY": 1.725
     },
     {
-      "id": "tree_0241",
+      "id": "tree_0240",
       "species": "eucalyptus",
       "x": -103.18,
       "z": -153.13,
@@ -18593,7 +19122,7 @@
       "rotationY": 0.786
     },
     {
-      "id": "tree_0242",
+      "id": "tree_0241",
       "species": "chir_pine",
       "x": -105.43,
       "z": -15.44,
@@ -18601,7 +19130,7 @@
       "rotationY": 1.1
     },
     {
-      "id": "tree_0243",
+      "id": "tree_0242",
       "species": "eucalyptus",
       "x": -108.7,
       "z": 0.4,
@@ -18609,7 +19138,7 @@
       "rotationY": 2.551
     },
     {
-      "id": "tree_0244",
+      "id": "tree_0243",
       "species": "olive_shade",
       "x": -107.35,
       "z": 35.05,
@@ -18617,7 +19146,7 @@
       "rotationY": 4.792
     },
     {
-      "id": "tree_0245",
+      "id": "tree_0244",
       "species": "olive_shade",
       "x": -100.71,
       "z": 239.94,
@@ -18625,7 +19154,7 @@
       "rotationY": 4.734
     },
     {
-      "id": "tree_0246",
+      "id": "tree_0245",
       "species": "chir_pine",
       "x": -100.18,
       "z": 269.29,
@@ -18633,7 +19162,7 @@
       "rotationY": 2.671
     },
     {
-      "id": "tree_0247",
+      "id": "tree_0246",
       "species": "amaltas",
       "x": -101.44,
       "z": 318.78,
@@ -18641,7 +19170,7 @@
       "rotationY": 4.756
     },
     {
-      "id": "tree_0248",
+      "id": "tree_0247",
       "species": "olive_shade",
       "x": -100.25,
       "z": 338.56,
@@ -18649,7 +19178,7 @@
       "rotationY": 3.044
     },
     {
-      "id": "tree_0249",
+      "id": "tree_0248",
       "species": "amaltas",
       "x": -79.42,
       "z": -466.2,
@@ -18657,7 +19186,7 @@
       "rotationY": 5.229
     },
     {
-      "id": "tree_0250",
+      "id": "tree_0249",
       "species": "olive_shade",
       "x": -73.92,
       "z": -420.74,
@@ -18665,23 +19194,7 @@
       "rotationY": 5.948
     },
     {
-      "id": "tree_0251",
-      "species": "olive_shade",
-      "x": -74.58,
-      "z": -377.24,
-      "scale": 1.31,
-      "rotationY": 3.779
-    },
-    {
-      "id": "tree_0252",
-      "species": "kachnar",
-      "x": -74.29,
-      "z": -331.63,
-      "scale": 1.31,
-      "rotationY": 5.482
-    },
-    {
-      "id": "tree_0253",
+      "id": "tree_0250",
       "species": "chir_pine",
       "x": -65.68,
       "z": -256.69,
@@ -18689,7 +19202,7 @@
       "rotationY": 4.221
     },
     {
-      "id": "tree_0254",
+      "id": "tree_0251",
       "species": "kachnar",
       "x": -80.51,
       "z": -50.9,
@@ -18697,7 +19210,7 @@
       "rotationY": 1.068
     },
     {
-      "id": "tree_0255",
+      "id": "tree_0252",
       "species": "eucalyptus",
       "x": -80.4,
       "z": -28.89,
@@ -18705,7 +19218,7 @@
       "rotationY": 4.909
     },
     {
-      "id": "tree_0256",
+      "id": "tree_0253",
       "species": "chir_pine",
       "x": -69.2,
       "z": 0.09,
@@ -18713,7 +19226,7 @@
       "rotationY": 4.599
     },
     {
-      "id": "tree_0257",
+      "id": "tree_0254",
       "species": "olive_shade",
       "x": -73.58,
       "z": 34.36,
@@ -18721,7 +19234,7 @@
       "rotationY": 4.737
     },
     {
-      "id": "tree_0258",
+      "id": "tree_0255",
       "species": "eucalyptus",
       "x": -76.73,
       "z": 64.18,
@@ -18729,7 +19242,7 @@
       "rotationY": 2.97
     },
     {
-      "id": "tree_0259",
+      "id": "tree_0256",
       "species": "chir_pine",
       "x": -73.61,
       "z": 89.72,
@@ -18737,7 +19250,7 @@
       "rotationY": 3.488
     },
     {
-      "id": "tree_0260",
+      "id": "tree_0257",
       "species": "amaltas",
       "x": -76.18,
       "z": 334.97,
@@ -18745,7 +19258,7 @@
       "rotationY": 2.871
     },
     {
-      "id": "tree_0261",
+      "id": "tree_0258",
       "species": "kachnar",
       "x": -81.12,
       "z": 366.98,
@@ -18753,7 +19266,7 @@
       "rotationY": 5.042
     },
     {
-      "id": "tree_0262",
+      "id": "tree_0259",
       "species": "kachnar",
       "x": -55.84,
       "z": -485.62,
@@ -18761,7 +19274,7 @@
       "rotationY": 3.281
     },
     {
-      "id": "tree_0263",
+      "id": "tree_0260",
       "species": "chir_pine",
       "x": -42.54,
       "z": -468.97,
@@ -18769,7 +19282,7 @@
       "rotationY": 3.926
     },
     {
-      "id": "tree_0264",
+      "id": "tree_0261",
       "species": "olive_shade",
       "x": -47.17,
       "z": -439.76,
@@ -18777,15 +19290,7 @@
       "rotationY": 6.034
     },
     {
-      "id": "tree_0265",
-      "species": "eucalyptus",
-      "x": -54.18,
-      "z": -359.67,
-      "scale": 1.12,
-      "rotationY": 6.185
-    },
-    {
-      "id": "tree_0266",
+      "id": "tree_0262",
       "species": "olive_shade",
       "x": -41.4,
       "z": -307.05,
@@ -18793,7 +19298,7 @@
       "rotationY": 2.414
     },
     {
-      "id": "tree_0267",
+      "id": "tree_0263",
       "species": "olive_shade",
       "x": -53.33,
       "z": -251.92,
@@ -18801,7 +19306,7 @@
       "rotationY": 0.624
     },
     {
-      "id": "tree_0268",
+      "id": "tree_0264",
       "species": "amaltas",
       "x": -55.92,
       "z": -155.52,
@@ -18809,7 +19314,7 @@
       "rotationY": 3.282
     },
     {
-      "id": "tree_0269",
+      "id": "tree_0265",
       "species": "amaltas",
       "x": -52.18,
       "z": 28.94,
@@ -18817,7 +19322,7 @@
       "rotationY": 3.712
     },
     {
-      "id": "tree_0270",
+      "id": "tree_0266",
       "species": "olive_shade",
       "x": -49.63,
       "z": 79.1,
@@ -18825,7 +19330,7 @@
       "rotationY": 1.202
     },
     {
-      "id": "tree_0271",
+      "id": "tree_0267",
       "species": "eucalyptus",
       "x": -46.33,
       "z": 164.69,
@@ -18833,7 +19338,7 @@
       "rotationY": 1.438
     },
     {
-      "id": "tree_0272",
+      "id": "tree_0268",
       "species": "amaltas",
       "x": -53.94,
       "z": 316.93,
@@ -18841,7 +19346,7 @@
       "rotationY": 4.627
     },
     {
-      "id": "tree_0273",
+      "id": "tree_0269",
       "species": "amaltas",
       "x": -55.47,
       "z": 343.66,
@@ -18849,7 +19354,7 @@
       "rotationY": 2.198
     },
     {
-      "id": "tree_0274",
+      "id": "tree_0270",
       "species": "olive_shade",
       "x": -55.61,
       "z": 375.38,
@@ -18857,7 +19362,7 @@
       "rotationY": 5.191
     },
     {
-      "id": "tree_0275",
+      "id": "tree_0271",
       "species": "olive_shade",
       "x": -23.95,
       "z": -459.35,
@@ -18865,7 +19370,7 @@
       "rotationY": 2.228
     },
     {
-      "id": "tree_0276",
+      "id": "tree_0272",
       "species": "chir_pine",
       "x": -27.41,
       "z": -446.41,
@@ -18873,7 +19378,7 @@
       "rotationY": 5.472
     },
     {
-      "id": "tree_0277",
+      "id": "tree_0273",
       "species": "kachnar",
       "x": -22.85,
       "z": -414.69,
@@ -18881,15 +19386,7 @@
       "rotationY": 3.445
     },
     {
-      "id": "tree_0278",
-      "species": "chir_pine",
-      "x": -21.9,
-      "z": -309.73,
-      "scale": 1.28,
-      "rotationY": 3.255
-    },
-    {
-      "id": "tree_0279",
+      "id": "tree_0274",
       "species": "olive_shade",
       "x": -14.44,
       "z": -274.81,
@@ -18897,7 +19394,7 @@
       "rotationY": 1.16
     },
     {
-      "id": "tree_0280",
+      "id": "tree_0275",
       "species": "amaltas",
       "x": -14.58,
       "z": -236.12,
@@ -18905,7 +19402,7 @@
       "rotationY": 5.304
     },
     {
-      "id": "tree_0281",
+      "id": "tree_0276",
       "species": "eucalyptus",
       "x": -29.78,
       "z": -146.98,
@@ -18913,7 +19410,7 @@
       "rotationY": 3.354
     },
     {
-      "id": "tree_0282",
+      "id": "tree_0277",
       "species": "eucalyptus",
       "x": -23.27,
       "z": -122.33,
@@ -18921,7 +19418,7 @@
       "rotationY": 1.355
     },
     {
-      "id": "tree_0283",
+      "id": "tree_0278",
       "species": "kachnar",
       "x": -20.84,
       "z": 80.43,
@@ -18929,7 +19426,7 @@
       "rotationY": 3.04
     },
     {
-      "id": "tree_0284",
+      "id": "tree_0279",
       "species": "kachnar",
       "x": -21.24,
       "z": 103.42,
@@ -18937,7 +19434,7 @@
       "rotationY": 5.954
     },
     {
-      "id": "tree_0285",
+      "id": "tree_0280",
       "species": "kachnar",
       "x": -25.51,
       "z": 372.65,
@@ -18945,7 +19442,7 @@
       "rotationY": 1.7
     },
     {
-      "id": "tree_0286",
+      "id": "tree_0281",
       "species": "kachnar",
       "x": -1.29,
       "z": -496.15,
@@ -18953,7 +19450,7 @@
       "rotationY": 4.508
     },
     {
-      "id": "tree_0287",
+      "id": "tree_0282",
       "species": "chir_pine",
       "x": -1.06,
       "z": -415.67,
@@ -18961,7 +19458,7 @@
       "rotationY": 3.704
     },
     {
-      "id": "tree_0288",
+      "id": "tree_0283",
       "species": "eucalyptus",
       "x": 1.28,
       "z": -389.66,
@@ -18969,7 +19466,7 @@
       "rotationY": 1.34
     },
     {
-      "id": "tree_0289",
+      "id": "tree_0284",
       "species": "olive_shade",
       "x": -0.25,
       "z": -301.56,
@@ -18977,7 +19474,7 @@
       "rotationY": 5.668
     },
     {
-      "id": "tree_0290",
+      "id": "tree_0285",
       "species": "chir_pine",
       "x": -4.92,
       "z": -235.79,
@@ -18985,7 +19482,7 @@
       "rotationY": 2.576
     },
     {
-      "id": "tree_0291",
+      "id": "tree_0286",
       "species": "eucalyptus",
       "x": 11.09,
       "z": -132.38,
@@ -18993,7 +19490,7 @@
       "rotationY": 6.268
     },
     {
-      "id": "tree_0292",
+      "id": "tree_0287",
       "species": "eucalyptus",
       "x": 4.03,
       "z": -25.13,
@@ -19001,7 +19498,7 @@
       "rotationY": 5.463
     },
     {
-      "id": "tree_0293",
+      "id": "tree_0288",
       "species": "amaltas",
       "x": -2.05,
       "z": 108.7,
@@ -19009,7 +19506,7 @@
       "rotationY": 2.213
     },
     {
-      "id": "tree_0294",
+      "id": "tree_0289",
       "species": "chir_pine",
       "x": 1.77,
       "z": 168.22,
@@ -19017,7 +19514,7 @@
       "rotationY": 4.59
     },
     {
-      "id": "tree_0295",
+      "id": "tree_0290",
       "species": "kachnar",
       "x": 1.37,
       "z": 342.41,
@@ -19025,7 +19522,7 @@
       "rotationY": 2.444
     },
     {
-      "id": "tree_0296",
+      "id": "tree_0291",
       "species": "olive_shade",
       "x": 21.93,
       "z": -439.96,
@@ -19033,7 +19530,7 @@
       "rotationY": 1.237
     },
     {
-      "id": "tree_0297",
+      "id": "tree_0292",
       "species": "amaltas",
       "x": 29.63,
       "z": -366.39,
@@ -19041,7 +19538,7 @@
       "rotationY": 3.413
     },
     {
-      "id": "tree_0298",
+      "id": "tree_0293",
       "species": "kachnar",
       "x": 29.14,
       "z": -305.4,
@@ -19049,7 +19546,7 @@
       "rotationY": 5.978
     },
     {
-      "id": "tree_0299",
+      "id": "tree_0294",
       "species": "kachnar",
       "x": 26.09,
       "z": -257.32,
@@ -19057,7 +19554,7 @@
       "rotationY": 2.65
     },
     {
-      "id": "tree_0300",
+      "id": "tree_0295",
       "species": "olive_shade",
       "x": 23.02,
       "z": -224.47,
@@ -19065,7 +19562,7 @@
       "rotationY": 3.852
     },
     {
-      "id": "tree_0301",
+      "id": "tree_0296",
       "species": "olive_shade",
       "x": 22.67,
       "z": -205.9,
@@ -19073,7 +19570,7 @@
       "rotationY": 5.411
     },
     {
-      "id": "tree_0302",
+      "id": "tree_0297",
       "species": "olive_shade",
       "x": 37.25,
       "z": -178.35,
@@ -19081,7 +19578,7 @@
       "rotationY": 2.654
     },
     {
-      "id": "tree_0303",
+      "id": "tree_0298",
       "species": "chir_pine",
       "x": 25.64,
       "z": -150.87,
@@ -19089,7 +19586,7 @@
       "rotationY": 3.11
     },
     {
-      "id": "tree_0304",
+      "id": "tree_0299",
       "species": "chir_pine",
       "x": 34.05,
       "z": -75.87,
@@ -19097,15 +19594,7 @@
       "rotationY": 1.255
     },
     {
-      "id": "tree_0305",
-      "species": "eucalyptus",
-      "x": 32.19,
-      "z": 53.91,
-      "scale": 0.95,
-      "rotationY": 0.997
-    },
-    {
-      "id": "tree_0306",
+      "id": "tree_0300",
       "species": "eucalyptus",
       "x": 34.72,
       "z": 158.73,
@@ -19113,7 +19602,7 @@
       "rotationY": 0.165
     },
     {
-      "id": "tree_0307",
+      "id": "tree_0301",
       "species": "kachnar",
       "x": 37.92,
       "z": 263.95,
@@ -19121,7 +19610,7 @@
       "rotationY": 4.823
     },
     {
-      "id": "tree_0308",
+      "id": "tree_0302",
       "species": "olive_shade",
       "x": 27.43,
       "z": 283.99,
@@ -19129,7 +19618,7 @@
       "rotationY": 3.322
     },
     {
-      "id": "tree_0309",
+      "id": "tree_0303",
       "species": "amaltas",
       "x": 63.47,
       "z": -464.97,
@@ -19137,7 +19626,7 @@
       "rotationY": 3.374
     },
     {
-      "id": "tree_0310",
+      "id": "tree_0304",
       "species": "eucalyptus",
       "x": 47.73,
       "z": -435.59,
@@ -19145,7 +19634,7 @@
       "rotationY": 4.559
     },
     {
-      "id": "tree_0311",
+      "id": "tree_0305",
       "species": "olive_shade",
       "x": 56.88,
       "z": -315.76,
@@ -19153,7 +19642,7 @@
       "rotationY": 4.554
     },
     {
-      "id": "tree_0312",
+      "id": "tree_0306",
       "species": "olive_shade",
       "x": 64.76,
       "z": -182.16,
@@ -19161,7 +19650,7 @@
       "rotationY": 5.005
     },
     {
-      "id": "tree_0313",
+      "id": "tree_0307",
       "species": "chir_pine",
       "x": 48.37,
       "z": -149.57,
@@ -19169,7 +19658,7 @@
       "rotationY": 1.743
     },
     {
-      "id": "tree_0314",
+      "id": "tree_0308",
       "species": "kachnar",
       "x": 50.7,
       "z": -123.82,
@@ -19177,7 +19666,7 @@
       "rotationY": 0.23
     },
     {
-      "id": "tree_0315",
+      "id": "tree_0309",
       "species": "amaltas",
       "x": 47.3,
       "z": -100.11,
@@ -19185,7 +19674,7 @@
       "rotationY": 4.809
     },
     {
-      "id": "tree_0316",
+      "id": "tree_0310",
       "species": "eucalyptus",
       "x": 58.97,
       "z": -14.02,
@@ -19193,15 +19682,7 @@
       "rotationY": 1.919
     },
     {
-      "id": "tree_0317",
-      "species": "olive_shade",
-      "x": 57.57,
-      "z": 24.71,
-      "scale": 1.13,
-      "rotationY": 5.386
-    },
-    {
-      "id": "tree_0318",
+      "id": "tree_0311",
       "species": "eucalyptus",
       "x": 48.55,
       "z": 160.67,
@@ -19209,7 +19690,7 @@
       "rotationY": 4.555
     },
     {
-      "id": "tree_0319",
+      "id": "tree_0312",
       "species": "kachnar",
       "x": 53.78,
       "z": 246.87,
@@ -19217,7 +19698,7 @@
       "rotationY": 5.075
     },
     {
-      "id": "tree_0320",
+      "id": "tree_0313",
       "species": "eucalyptus",
       "x": 59.36,
       "z": 347.78,
@@ -19225,7 +19706,7 @@
       "rotationY": 5.096
     },
     {
-      "id": "tree_0321",
+      "id": "tree_0314",
       "species": "amaltas",
       "x": 76.5,
       "z": -490.47,
@@ -19233,7 +19714,7 @@
       "rotationY": 2.436
     },
     {
-      "id": "tree_0322",
+      "id": "tree_0315",
       "species": "chir_pine",
       "x": 86.01,
       "z": -471.72,
@@ -19241,7 +19722,7 @@
       "rotationY": 4.956
     },
     {
-      "id": "tree_0323",
+      "id": "tree_0316",
       "species": "amaltas",
       "x": 87.27,
       "z": -358.16,
@@ -19249,7 +19730,7 @@
       "rotationY": 5.176
     },
     {
-      "id": "tree_0324",
+      "id": "tree_0317",
       "species": "kachnar",
       "x": 79.14,
       "z": -329.76,
@@ -19257,7 +19738,7 @@
       "rotationY": 3.19
     },
     {
-      "id": "tree_0325",
+      "id": "tree_0318",
       "species": "chir_pine",
       "x": 80.04,
       "z": -280.13,
@@ -19265,7 +19746,7 @@
       "rotationY": 0.431
     },
     {
-      "id": "tree_0326",
+      "id": "tree_0319",
       "species": "amaltas",
       "x": 90.59,
       "z": -253.25,
@@ -19273,7 +19754,7 @@
       "rotationY": 2.745
     },
     {
-      "id": "tree_0327",
+      "id": "tree_0320",
       "species": "amaltas",
       "x": 87.81,
       "z": -233.18,
@@ -19281,7 +19762,7 @@
       "rotationY": 2.254
     },
     {
-      "id": "tree_0328",
+      "id": "tree_0321",
       "species": "amaltas",
       "x": 84.35,
       "z": -197.23,
@@ -19289,7 +19770,7 @@
       "rotationY": 5.827
     },
     {
-      "id": "tree_0329",
+      "id": "tree_0322",
       "species": "kachnar",
       "x": 82.88,
       "z": -160.69,
@@ -19297,7 +19778,7 @@
       "rotationY": 5.574
     },
     {
-      "id": "tree_0330",
+      "id": "tree_0323",
       "species": "chir_pine",
       "x": 86.88,
       "z": -78.88,
@@ -19305,39 +19786,7 @@
       "rotationY": 2.895
     },
     {
-      "id": "tree_0331",
-      "species": "olive_shade",
-      "x": 74.47,
-      "z": 24.16,
-      "scale": 1.08,
-      "rotationY": 2.774
-    },
-    {
-      "id": "tree_0332",
-      "species": "amaltas",
-      "x": 83.13,
-      "z": 60.78,
-      "scale": 0.92,
-      "rotationY": 5.385
-    },
-    {
-      "id": "tree_0333",
-      "species": "kachnar",
-      "x": 89.57,
-      "z": 107.08,
-      "scale": 0.93,
-      "rotationY": 0.687
-    },
-    {
-      "id": "tree_0334",
-      "species": "kachnar",
-      "x": 76.1,
-      "z": 131.92,
-      "scale": 1.08,
-      "rotationY": 1.939
-    },
-    {
-      "id": "tree_0335",
+      "id": "tree_0324",
       "species": "chir_pine",
       "x": 89.91,
       "z": 193.65,
@@ -19345,7 +19794,7 @@
       "rotationY": 3.348
     },
     {
-      "id": "tree_0336",
+      "id": "tree_0325",
       "species": "chir_pine",
       "x": 80.35,
       "z": 272.4,
@@ -19353,7 +19802,7 @@
       "rotationY": 0.43
     },
     {
-      "id": "tree_0337",
+      "id": "tree_0326",
       "species": "amaltas",
       "x": 81.8,
       "z": 281.04,
@@ -19361,7 +19810,7 @@
       "rotationY": 4.721
     },
     {
-      "id": "tree_0338",
+      "id": "tree_0327",
       "species": "amaltas",
       "x": 103.07,
       "z": -488.92,
@@ -19369,7 +19818,7 @@
       "rotationY": 2.043
     },
     {
-      "id": "tree_0339",
+      "id": "tree_0328",
       "species": "chir_pine",
       "x": 114.15,
       "z": -404.71,
@@ -19377,7 +19826,7 @@
       "rotationY": 3.161
     },
     {
-      "id": "tree_0340",
+      "id": "tree_0329",
       "species": "olive_shade",
       "x": 107.49,
       "z": -331.49,
@@ -19385,7 +19834,7 @@
       "rotationY": 0.942
     },
     {
-      "id": "tree_0341",
+      "id": "tree_0330",
       "species": "amaltas",
       "x": 115.41,
       "z": -275.99,
@@ -19393,7 +19842,7 @@
       "rotationY": 0.282
     },
     {
-      "id": "tree_0342",
+      "id": "tree_0331",
       "species": "chir_pine",
       "x": 114.8,
       "z": -263.14,
@@ -19401,7 +19850,7 @@
       "rotationY": 2.189
     },
     {
-      "id": "tree_0343",
+      "id": "tree_0332",
       "species": "eucalyptus",
       "x": 101.85,
       "z": -226.53,
@@ -19409,7 +19858,7 @@
       "rotationY": 5.416
     },
     {
-      "id": "tree_0344",
+      "id": "tree_0333",
       "species": "olive_shade",
       "x": 102.84,
       "z": -202.44,
@@ -19417,7 +19866,7 @@
       "rotationY": 4.69
     },
     {
-      "id": "tree_0345",
+      "id": "tree_0334",
       "species": "kachnar",
       "x": 106.89,
       "z": -117.37,
@@ -19425,7 +19874,7 @@
       "rotationY": 4.62
     },
     {
-      "id": "tree_0346",
+      "id": "tree_0335",
       "species": "chir_pine",
       "x": 116.97,
       "z": 5.65,
@@ -19433,39 +19882,7 @@
       "rotationY": 4.418
     },
     {
-      "id": "tree_0347",
-      "species": "chir_pine",
-      "x": 111.9,
-      "z": 32.02,
-      "scale": 1.2,
-      "rotationY": 4.036
-    },
-    {
-      "id": "tree_0348",
-      "species": "eucalyptus",
-      "x": 103.74,
-      "z": 63.67,
-      "scale": 0.87,
-      "rotationY": 1.737
-    },
-    {
-      "id": "tree_0349",
-      "species": "eucalyptus",
-      "x": 102.96,
-      "z": 78.43,
-      "scale": 1.17,
-      "rotationY": 2.461
-    },
-    {
-      "id": "tree_0350",
-      "species": "amaltas",
-      "x": 109.5,
-      "z": 100.56,
-      "scale": 1.4,
-      "rotationY": 2.163
-    },
-    {
-      "id": "tree_0351",
+      "id": "tree_0336",
       "species": "amaltas",
       "x": 115.29,
       "z": 215.28,
@@ -19473,7 +19890,7 @@
       "rotationY": 0.008
     },
     {
-      "id": "tree_0352",
+      "id": "tree_0337",
       "species": "chir_pine",
       "x": 110.27,
       "z": 370.17,
@@ -19481,7 +19898,7 @@
       "rotationY": 3.599
     },
     {
-      "id": "tree_0353",
+      "id": "tree_0338",
       "species": "eucalyptus",
       "x": 130.5,
       "z": -472.63,
@@ -19489,7 +19906,7 @@
       "rotationY": 4.099
     },
     {
-      "id": "tree_0354",
+      "id": "tree_0339",
       "species": "chir_pine",
       "x": 136.32,
       "z": -385.13,
@@ -19497,7 +19914,7 @@
       "rotationY": 4.684
     },
     {
-      "id": "tree_0355",
+      "id": "tree_0340",
       "species": "chir_pine",
       "x": 140.89,
       "z": -352.66,
@@ -19505,7 +19922,7 @@
       "rotationY": 5.646
     },
     {
-      "id": "tree_0356",
+      "id": "tree_0341",
       "species": "chir_pine",
       "x": 130.28,
       "z": -302.01,
@@ -19513,7 +19930,7 @@
       "rotationY": 2.108
     },
     {
-      "id": "tree_0357",
+      "id": "tree_0342",
       "species": "eucalyptus",
       "x": 125.89,
       "z": -263.43,
@@ -19521,7 +19938,7 @@
       "rotationY": 0.716
     },
     {
-      "id": "tree_0358",
+      "id": "tree_0343",
       "species": "olive_shade",
       "x": 139.27,
       "z": -154.41,
@@ -19529,7 +19946,7 @@
       "rotationY": 3.36
     },
     {
-      "id": "tree_0359",
+      "id": "tree_0344",
       "species": "kachnar",
       "x": 126.18,
       "z": -123.72,
@@ -19537,7 +19954,7 @@
       "rotationY": 1.798
     },
     {
-      "id": "tree_0360",
+      "id": "tree_0345",
       "species": "olive_shade",
       "x": 135.09,
       "z": -92.22,
@@ -19545,7 +19962,7 @@
       "rotationY": 2.678
     },
     {
-      "id": "tree_0361",
+      "id": "tree_0346",
       "species": "kachnar",
       "x": 141.83,
       "z": -74.27,
@@ -19553,7 +19970,7 @@
       "rotationY": 6.116
     },
     {
-      "id": "tree_0362",
+      "id": "tree_0347",
       "species": "kachnar",
       "x": 136.32,
       "z": -23.78,
@@ -19561,15 +19978,7 @@
       "rotationY": 5.115
     },
     {
-      "id": "tree_0363",
-      "species": "kachnar",
-      "x": 125.43,
-      "z": 101.03,
-      "scale": 1.09,
-      "rotationY": 5.022
-    },
-    {
-      "id": "tree_0364",
+      "id": "tree_0348",
       "species": "eucalyptus",
       "x": 130.4,
       "z": 165.57,
@@ -19577,7 +19986,7 @@
       "rotationY": 2.624
     },
     {
-      "id": "tree_0365",
+      "id": "tree_0349",
       "species": "kachnar",
       "x": 140.75,
       "z": 188.74,
@@ -19585,7 +19994,7 @@
       "rotationY": 3.965
     },
     {
-      "id": "tree_0366",
+      "id": "tree_0350",
       "species": "amaltas",
       "x": 142.47,
       "z": 210.15,
@@ -19593,7 +20002,7 @@
       "rotationY": 1.622
     },
     {
-      "id": "tree_0367",
+      "id": "tree_0351",
       "species": "eucalyptus",
       "x": 125.78,
       "z": 230.42,
@@ -19601,7 +20010,7 @@
       "rotationY": 4.817
     },
     {
-      "id": "tree_0368",
+      "id": "tree_0352",
       "species": "eucalyptus",
       "x": 130.06,
       "z": 342.63,
@@ -19609,7 +20018,7 @@
       "rotationY": 5.418
     },
     {
-      "id": "tree_0369",
+      "id": "tree_0353",
       "species": "kachnar",
       "x": 130.86,
       "z": 367.3,
@@ -19617,7 +20026,7 @@
       "rotationY": 5.828
     },
     {
-      "id": "tree_0370",
+      "id": "tree_0354",
       "species": "eucalyptus",
       "x": 156.16,
       "z": -498.42,
@@ -19625,7 +20034,7 @@
       "rotationY": 0.07
     },
     {
-      "id": "tree_0371",
+      "id": "tree_0355",
       "species": "chir_pine",
       "x": 156.82,
       "z": -328.23,
@@ -19633,7 +20042,7 @@
       "rotationY": 2.479
     },
     {
-      "id": "tree_0372",
+      "id": "tree_0356",
       "species": "chir_pine",
       "x": 157.53,
       "z": -284.32,
@@ -19641,7 +20050,7 @@
       "rotationY": 5.358
     },
     {
-      "id": "tree_0373",
+      "id": "tree_0357",
       "species": "chir_pine",
       "x": 164.42,
       "z": -256.63,
@@ -19649,7 +20058,7 @@
       "rotationY": 2.317
     },
     {
-      "id": "tree_0374",
+      "id": "tree_0358",
       "species": "kachnar",
       "x": 157.89,
       "z": -222.39,
@@ -19657,7 +20066,7 @@
       "rotationY": 6.209
     },
     {
-      "id": "tree_0375",
+      "id": "tree_0359",
       "species": "eucalyptus",
       "x": 161.48,
       "z": -211.27,
@@ -19665,7 +20074,15 @@
       "rotationY": 2.457
     },
     {
-      "id": "tree_0376",
+      "id": "tree_0360",
+      "species": "chir_pine",
+      "x": 153.06,
+      "z": -67.3,
+      "scale": 0.84,
+      "rotationY": 5.17
+    },
+    {
+      "id": "tree_0361",
       "species": "amaltas",
       "x": 160.43,
       "z": 23.32,
@@ -19673,7 +20090,7 @@
       "rotationY": 0.824
     },
     {
-      "id": "tree_0377",
+      "id": "tree_0362",
       "species": "amaltas",
       "x": 156.65,
       "z": 49.13,
@@ -19681,7 +20098,7 @@
       "rotationY": 2.734
     },
     {
-      "id": "tree_0378",
+      "id": "tree_0363",
       "species": "kachnar",
       "x": 167.63,
       "z": 87.14,
@@ -19689,7 +20106,7 @@
       "rotationY": 5.143
     },
     {
-      "id": "tree_0379",
+      "id": "tree_0364",
       "species": "olive_shade",
       "x": 164.08,
       "z": 182.06,
@@ -19697,7 +20114,7 @@
       "rotationY": 1.567
     },
     {
-      "id": "tree_0380",
+      "id": "tree_0365",
       "species": "kachnar",
       "x": 158.45,
       "z": 209.82,
@@ -19705,7 +20122,7 @@
       "rotationY": 1.842
     },
     {
-      "id": "tree_0381",
+      "id": "tree_0366",
       "species": "olive_shade",
       "x": 154.49,
       "z": 235.53,
@@ -19713,7 +20130,7 @@
       "rotationY": 0.578
     },
     {
-      "id": "tree_0382",
+      "id": "tree_0367",
       "species": "olive_shade",
       "x": 158.84,
       "z": 259.43,
@@ -19721,7 +20138,7 @@
       "rotationY": 2.954
     },
     {
-      "id": "tree_0383",
+      "id": "tree_0368",
       "species": "olive_shade",
       "x": 163.44,
       "z": 371.51,
@@ -19729,7 +20146,7 @@
       "rotationY": 3.218
     },
     {
-      "id": "tree_0384",
+      "id": "tree_0369",
       "species": "chir_pine",
       "x": 168.95,
       "z": 464.34,
@@ -19737,7 +20154,7 @@
       "rotationY": 0.531
     },
     {
-      "id": "tree_0385",
+      "id": "tree_0370",
       "species": "eucalyptus",
       "x": 183.21,
       "z": -413.09,
@@ -19745,7 +20162,7 @@
       "rotationY": 5.652
     },
     {
-      "id": "tree_0386",
+      "id": "tree_0371",
       "species": "amaltas",
       "x": 178.22,
       "z": -338.95,
@@ -19753,7 +20170,7 @@
       "rotationY": 2.562
     },
     {
-      "id": "tree_0387",
+      "id": "tree_0372",
       "species": "olive_shade",
       "x": 193.09,
       "z": -289.79,
@@ -19761,7 +20178,7 @@
       "rotationY": 3.912
     },
     {
-      "id": "tree_0388",
+      "id": "tree_0373",
       "species": "olive_shade",
       "x": 187.24,
       "z": -227.26,
@@ -19769,7 +20186,7 @@
       "rotationY": 2.339
     },
     {
-      "id": "tree_0389",
+      "id": "tree_0374",
       "species": "kachnar",
       "x": 193.15,
       "z": -122.14,
@@ -19777,7 +20194,7 @@
       "rotationY": 5.413
     },
     {
-      "id": "tree_0390",
+      "id": "tree_0375",
       "species": "eucalyptus",
       "x": 179.33,
       "z": 48.64,
@@ -19785,7 +20202,7 @@
       "rotationY": 1.718
     },
     {
-      "id": "tree_0391",
+      "id": "tree_0376",
       "species": "eucalyptus",
       "x": 189.02,
       "z": 84.92,
@@ -19793,7 +20210,7 @@
       "rotationY": 2.159
     },
     {
-      "id": "tree_0392",
+      "id": "tree_0377",
       "species": "kachnar",
       "x": 194.04,
       "z": 160.01,
@@ -19801,7 +20218,7 @@
       "rotationY": 3.306
     },
     {
-      "id": "tree_0393",
+      "id": "tree_0378",
       "species": "chir_pine",
       "x": 182.58,
       "z": 237.91,
@@ -19809,7 +20226,7 @@
       "rotationY": 2.908
     },
     {
-      "id": "tree_0394",
+      "id": "tree_0379",
       "species": "eucalyptus",
       "x": 177.29,
       "z": 338.84,
@@ -19817,7 +20234,7 @@
       "rotationY": 1.661
     },
     {
-      "id": "tree_0395",
+      "id": "tree_0380",
       "species": "amaltas",
       "x": 184.86,
       "z": 412.79,
@@ -19825,7 +20242,7 @@
       "rotationY": 6.172
     },
     {
-      "id": "tree_0396",
+      "id": "tree_0381",
       "species": "chir_pine",
       "x": 186.17,
       "z": 447.29,
@@ -19833,7 +20250,7 @@
       "rotationY": 6.143
     },
     {
-      "id": "tree_0397",
+      "id": "tree_0382",
       "species": "eucalyptus",
       "x": 183.53,
       "z": 470.25,
@@ -19841,7 +20258,7 @@
       "rotationY": 1.984
     },
     {
-      "id": "tree_0398",
+      "id": "tree_0383",
       "species": "olive_shade",
       "x": 208.23,
       "z": -392.25,
@@ -19849,7 +20266,7 @@
       "rotationY": 1.075
     },
     {
-      "id": "tree_0399",
+      "id": "tree_0384",
       "species": "chir_pine",
       "x": 220.81,
       "z": -366.84,
@@ -19857,7 +20274,7 @@
       "rotationY": 2.866
     },
     {
-      "id": "tree_0400",
+      "id": "tree_0385",
       "species": "kachnar",
       "x": 211.89,
       "z": -341.29,
@@ -19865,7 +20282,7 @@
       "rotationY": 6.04
     },
     {
-      "id": "tree_0401",
+      "id": "tree_0386",
       "species": "eucalyptus",
       "x": 212.47,
       "z": -314.82,
@@ -19873,7 +20290,7 @@
       "rotationY": 1.614
     },
     {
-      "id": "tree_0402",
+      "id": "tree_0387",
       "species": "amaltas",
       "x": 203.62,
       "z": -235.29,
@@ -19881,7 +20298,7 @@
       "rotationY": 2.989
     },
     {
-      "id": "tree_0403",
+      "id": "tree_0388",
       "species": "amaltas",
       "x": 208.18,
       "z": -198.34,
@@ -19889,7 +20306,7 @@
       "rotationY": 4.235
     },
     {
-      "id": "tree_0404",
+      "id": "tree_0389",
       "species": "kachnar",
       "x": 204.68,
       "z": -184.02,
@@ -19897,7 +20314,7 @@
       "rotationY": 2.945
     },
     {
-      "id": "tree_0405",
+      "id": "tree_0390",
       "species": "chir_pine",
       "x": 211.23,
       "z": -148.8,
@@ -19905,7 +20322,7 @@
       "rotationY": 3.114
     },
     {
-      "id": "tree_0406",
+      "id": "tree_0391",
       "species": "amaltas",
       "x": 211.15,
       "z": -0.56,
@@ -19913,7 +20330,7 @@
       "rotationY": 5.095
     },
     {
-      "id": "tree_0407",
+      "id": "tree_0392",
       "species": "kachnar",
       "x": 209.36,
       "z": 402.45,
@@ -19921,7 +20338,7 @@
       "rotationY": 2.91
     },
     {
-      "id": "tree_0408",
+      "id": "tree_0393",
       "species": "amaltas",
       "x": 217.55,
       "z": 417.93,
@@ -19929,7 +20346,7 @@
       "rotationY": 3.892
     },
     {
-      "id": "tree_0409",
+      "id": "tree_0394",
       "species": "kachnar",
       "x": 211.19,
       "z": 464.65,
@@ -19937,7 +20354,7 @@
       "rotationY": 1.615
     },
     {
-      "id": "tree_0410",
+      "id": "tree_0395",
       "species": "eucalyptus",
       "x": 240.68,
       "z": -412.21,
@@ -19945,7 +20362,7 @@
       "rotationY": 2.421
     },
     {
-      "id": "tree_0411",
+      "id": "tree_0396",
       "species": "chir_pine",
       "x": 231.7,
       "z": -362.51,
@@ -19953,7 +20370,7 @@
       "rotationY": 3.256
     },
     {
-      "id": "tree_0412",
+      "id": "tree_0397",
       "species": "olive_shade",
       "x": 245.73,
       "z": -341.7,
@@ -19961,7 +20378,7 @@
       "rotationY": 1.177
     },
     {
-      "id": "tree_0413",
+      "id": "tree_0398",
       "species": "eucalyptus",
       "x": 231.28,
       "z": -283.36,
@@ -19969,7 +20386,7 @@
       "rotationY": 0.792
     },
     {
-      "id": "tree_0414",
+      "id": "tree_0399",
       "species": "amaltas",
       "x": 238.21,
       "z": -200.17,
@@ -19977,7 +20394,7 @@
       "rotationY": 5.248
     },
     {
-      "id": "tree_0415",
+      "id": "tree_0400",
       "species": "amaltas",
       "x": 243.71,
       "z": -181.24,
@@ -19985,7 +20402,7 @@
       "rotationY": 0.385
     },
     {
-      "id": "tree_0416",
+      "id": "tree_0401",
       "species": "kachnar",
       "x": 238.58,
       "z": -145.43,
@@ -19993,7 +20410,7 @@
       "rotationY": 3.537
     },
     {
-      "id": "tree_0417",
+      "id": "tree_0402",
       "species": "amaltas",
       "x": 229.5,
       "z": -52.95,
@@ -20001,7 +20418,7 @@
       "rotationY": 5.909
     },
     {
-      "id": "tree_0418",
+      "id": "tree_0403",
       "species": "amaltas",
       "x": 232.49,
       "z": 140.64,
@@ -20009,7 +20426,7 @@
       "rotationY": 5.409
     },
     {
-      "id": "tree_0419",
+      "id": "tree_0404",
       "species": "eucalyptus",
       "x": 243.74,
       "z": 309.05,
@@ -20017,15 +20434,7 @@
       "rotationY": 2.495
     },
     {
-      "id": "tree_0420",
-      "species": "amaltas",
-      "x": 231.0,
-      "z": 402.74,
-      "scale": 1.31,
-      "rotationY": 2.853
-    },
-    {
-      "id": "tree_0421",
+      "id": "tree_0405",
       "species": "chir_pine",
       "x": 235.49,
       "z": 452.9,
@@ -20033,7 +20442,7 @@
       "rotationY": 1.289
     },
     {
-      "id": "tree_0422",
+      "id": "tree_0406",
       "species": "amaltas",
       "x": 272.48,
       "z": -419.5,
@@ -20041,7 +20450,7 @@
       "rotationY": 4.02
     },
     {
-      "id": "tree_0423",
+      "id": "tree_0407",
       "species": "kachnar",
       "x": 267.44,
       "z": -354.76,
@@ -20049,7 +20458,7 @@
       "rotationY": 1.308
     },
     {
-      "id": "tree_0424",
+      "id": "tree_0408",
       "species": "kachnar",
       "x": 260.04,
       "z": -337.05,
@@ -20057,7 +20466,7 @@
       "rotationY": 0.332
     },
     {
-      "id": "tree_0425",
+      "id": "tree_0409",
       "species": "olive_shade",
       "x": 271.18,
       "z": -302.1,
@@ -20065,7 +20474,7 @@
       "rotationY": 2.347
     },
     {
-      "id": "tree_0426",
+      "id": "tree_0410",
       "species": "kachnar",
       "x": 256.89,
       "z": -263.33,
@@ -20073,7 +20482,7 @@
       "rotationY": 3.623
     },
     {
-      "id": "tree_0427",
+      "id": "tree_0411",
       "species": "amaltas",
       "x": 264.58,
       "z": -226.04,
@@ -20081,7 +20490,7 @@
       "rotationY": 1.512
     },
     {
-      "id": "tree_0428",
+      "id": "tree_0412",
       "species": "kachnar",
       "x": 261.6,
       "z": -159.53,
@@ -20089,7 +20498,7 @@
       "rotationY": 2.794
     },
     {
-      "id": "tree_0429",
+      "id": "tree_0413",
       "species": "kachnar",
       "x": 262.73,
       "z": -126.62,
@@ -20097,7 +20506,7 @@
       "rotationY": 0.036
     },
     {
-      "id": "tree_0430",
+      "id": "tree_0414",
       "species": "olive_shade",
       "x": 256.28,
       "z": -99.28,
@@ -20105,7 +20514,7 @@
       "rotationY": 4.174
     },
     {
-      "id": "tree_0431",
+      "id": "tree_0415",
       "species": "olive_shade",
       "x": 264.46,
       "z": 209.09,
@@ -20113,7 +20522,7 @@
       "rotationY": 4.439
     },
     {
-      "id": "tree_0432",
+      "id": "tree_0416",
       "species": "chir_pine",
       "x": 260.93,
       "z": 298.66,
@@ -20121,15 +20530,7 @@
       "rotationY": 2.972
     },
     {
-      "id": "tree_0433",
-      "species": "olive_shade",
-      "x": 256.85,
-      "z": 387.64,
-      "scale": 1.37,
-      "rotationY": 2.016
-    },
-    {
-      "id": "tree_0434",
+      "id": "tree_0417",
       "species": "chir_pine",
       "x": 285.19,
       "z": -407.14,
@@ -20137,7 +20538,7 @@
       "rotationY": 5.791
     },
     {
-      "id": "tree_0435",
+      "id": "tree_0418",
       "species": "olive_shade",
       "x": 289.5,
       "z": -392.29,
@@ -20145,7 +20546,7 @@
       "rotationY": 4.281
     },
     {
-      "id": "tree_0436",
+      "id": "tree_0419",
       "species": "eucalyptus",
       "x": 288.46,
       "z": -359.88,
@@ -20153,7 +20554,7 @@
       "rotationY": 1.062
     },
     {
-      "id": "tree_0437",
+      "id": "tree_0420",
       "species": "chir_pine",
       "x": 285.51,
       "z": -336.42,
@@ -20161,7 +20562,7 @@
       "rotationY": 5.094
     },
     {
-      "id": "tree_0438",
+      "id": "tree_0421",
       "species": "olive_shade",
       "x": 283.45,
       "z": -299.82,
@@ -20169,7 +20570,7 @@
       "rotationY": 3.952
     },
     {
-      "id": "tree_0439",
+      "id": "tree_0422",
       "species": "eucalyptus",
       "x": 287.86,
       "z": -289.19,
@@ -20177,7 +20578,7 @@
       "rotationY": 1.444
     },
     {
-      "id": "tree_0440",
+      "id": "tree_0423",
       "species": "olive_shade",
       "x": 286.12,
       "z": -178.45,
@@ -20185,7 +20586,7 @@
       "rotationY": 2.609
     },
     {
-      "id": "tree_0441",
+      "id": "tree_0424",
       "species": "olive_shade",
       "x": 284.61,
       "z": -150.11,
@@ -20193,7 +20594,7 @@
       "rotationY": 5.661
     },
     {
-      "id": "tree_0442",
+      "id": "tree_0425",
       "species": "olive_shade",
       "x": 294.45,
       "z": 33.43,
@@ -20201,7 +20602,7 @@
       "rotationY": 2.321
     },
     {
-      "id": "tree_0443",
+      "id": "tree_0426",
       "species": "chir_pine",
       "x": 287.1,
       "z": 157.43,
@@ -20209,7 +20610,7 @@
       "rotationY": 3.37
     },
     {
-      "id": "tree_0444",
+      "id": "tree_0427",
       "species": "amaltas",
       "x": 281.5,
       "z": 246.4,
@@ -20217,7 +20618,7 @@
       "rotationY": 2.056
     },
     {
-      "id": "tree_0445",
+      "id": "tree_0428",
       "species": "chir_pine",
       "x": 283.05,
       "z": 261.3,
@@ -20225,7 +20626,7 @@
       "rotationY": 3.021
     },
     {
-      "id": "tree_0446",
+      "id": "tree_0429",
       "species": "eucalyptus",
       "x": 298.59,
       "z": 281.95,
@@ -20233,7 +20634,7 @@
       "rotationY": 5.354
     },
     {
-      "id": "tree_0447",
+      "id": "tree_0430",
       "species": "chir_pine",
       "x": 309.94,
       "z": -496.64,
@@ -20241,7 +20642,7 @@
       "rotationY": 2.291
     },
     {
-      "id": "tree_0448",
+      "id": "tree_0431",
       "species": "kachnar",
       "x": 322.33,
       "z": -462.62,
@@ -20249,7 +20650,7 @@
       "rotationY": 4.975
     },
     {
-      "id": "tree_0449",
+      "id": "tree_0432",
       "species": "olive_shade",
       "x": 312.4,
       "z": -438.61,
@@ -20257,7 +20658,7 @@
       "rotationY": 2.785
     },
     {
-      "id": "tree_0450",
+      "id": "tree_0433",
       "species": "kachnar",
       "x": 308.5,
       "z": -354.51,
@@ -20265,15 +20666,7 @@
       "rotationY": 0.825
     },
     {
-      "id": "tree_0451",
-      "species": "kachnar",
-      "x": 318.56,
-      "z": -328.59,
-      "scale": 1.29,
-      "rotationY": 3.065
-    },
-    {
-      "id": "tree_0452",
+      "id": "tree_0434",
       "species": "eucalyptus",
       "x": 321.55,
       "z": -286.92,
@@ -20281,7 +20674,7 @@
       "rotationY": 5.198
     },
     {
-      "id": "tree_0453",
+      "id": "tree_0435",
       "species": "kachnar",
       "x": 324.41,
       "z": -263.93,
@@ -20289,7 +20682,7 @@
       "rotationY": 0.846
     },
     {
-      "id": "tree_0454",
+      "id": "tree_0436",
       "species": "kachnar",
       "x": 317.62,
       "z": -196.53,
@@ -20297,7 +20690,7 @@
       "rotationY": 3.115
     },
     {
-      "id": "tree_0455",
+      "id": "tree_0437",
       "species": "kachnar",
       "x": 314.36,
       "z": -158.5,
@@ -20305,7 +20698,7 @@
       "rotationY": 1.657
     },
     {
-      "id": "tree_0456",
+      "id": "tree_0438",
       "species": "kachnar",
       "x": 317.16,
       "z": -122.48,
@@ -20313,7 +20706,7 @@
       "rotationY": 4.9
     },
     {
-      "id": "tree_0457",
+      "id": "tree_0439",
       "species": "kachnar",
       "x": 324.48,
       "z": -108.42,
@@ -20321,7 +20714,7 @@
       "rotationY": 0.346
     },
     {
-      "id": "tree_0458",
+      "id": "tree_0440",
       "species": "chir_pine",
       "x": 308.47,
       "z": -15.49,
@@ -20329,7 +20722,7 @@
       "rotationY": 2.492
     },
     {
-      "id": "tree_0459",
+      "id": "tree_0441",
       "species": "amaltas",
       "x": 316.33,
       "z": -4.44,
@@ -20337,7 +20730,7 @@
       "rotationY": 5.545
     },
     {
-      "id": "tree_0460",
+      "id": "tree_0442",
       "species": "eucalyptus",
       "x": 324.98,
       "z": 104.75,
@@ -20345,7 +20738,7 @@
       "rotationY": 6.101
     },
     {
-      "id": "tree_0461",
+      "id": "tree_0443",
       "species": "kachnar",
       "x": 335.82,
       "z": -482.55,
@@ -20353,7 +20746,7 @@
       "rotationY": 4.357
     },
     {
-      "id": "tree_0462",
+      "id": "tree_0444",
       "species": "eucalyptus",
       "x": 347.82,
       "z": -461.62,
@@ -20361,7 +20754,7 @@
       "rotationY": 4.185
     },
     {
-      "id": "tree_0463",
+      "id": "tree_0445",
       "species": "chir_pine",
       "x": 338.88,
       "z": -352.14,
@@ -20369,15 +20762,7 @@
       "rotationY": 5.753
     },
     {
-      "id": "tree_0464",
-      "species": "olive_shade",
-      "x": 340.47,
-      "z": -326.27,
-      "scale": 1.38,
-      "rotationY": 5.999
-    },
-    {
-      "id": "tree_0465",
+      "id": "tree_0446",
       "species": "chir_pine",
       "x": 342.6,
       "z": -306.09,
@@ -20385,7 +20770,7 @@
       "rotationY": 6.195
     },
     {
-      "id": "tree_0466",
+      "id": "tree_0447",
       "species": "eucalyptus",
       "x": 340.52,
       "z": -280.67,
@@ -20393,7 +20778,7 @@
       "rotationY": 0.494
     },
     {
-      "id": "tree_0467",
+      "id": "tree_0448",
       "species": "amaltas",
       "x": 350.22,
       "z": -225.65,
@@ -20401,7 +20786,7 @@
       "rotationY": 5.525
     },
     {
-      "id": "tree_0468",
+      "id": "tree_0449",
       "species": "eucalyptus",
       "x": 348.25,
       "z": -210.96,
@@ -20409,7 +20794,7 @@
       "rotationY": 3.415
     },
     {
-      "id": "tree_0469",
+      "id": "tree_0450",
       "species": "kachnar",
       "x": 342.7,
       "z": -54.24,
@@ -20417,7 +20802,7 @@
       "rotationY": 2.403
     },
     {
-      "id": "tree_0470",
+      "id": "tree_0451",
       "species": "amaltas",
       "x": 350.07,
       "z": -28.1,
@@ -20425,7 +20810,7 @@
       "rotationY": 6.281
     },
     {
-      "id": "tree_0471",
+      "id": "tree_0452",
       "species": "olive_shade",
       "x": 343.88,
       "z": 26.28,
@@ -20433,7 +20818,7 @@
       "rotationY": 0.759
     },
     {
-      "id": "tree_0472",
+      "id": "tree_0453",
       "species": "olive_shade",
       "x": 350.2,
       "z": 63.61,
@@ -20441,7 +20826,7 @@
       "rotationY": 2.406
     },
     {
-      "id": "tree_0473",
+      "id": "tree_0454",
       "species": "kachnar",
       "x": 349.81,
       "z": 218.81,
@@ -20449,7 +20834,7 @@
       "rotationY": 0.451
     },
     {
-      "id": "tree_0474",
+      "id": "tree_0455",
       "species": "amaltas",
       "x": 349.48,
       "z": 266.53,
@@ -20457,7 +20842,7 @@
       "rotationY": 0.275
     },
     {
-      "id": "tree_0475",
+      "id": "tree_0456",
       "species": "amaltas",
       "x": 333.36,
       "z": 291.57,
@@ -20465,7 +20850,7 @@
       "rotationY": 2.676
     },
     {
-      "id": "tree_0476",
+      "id": "tree_0457",
       "species": "amaltas",
       "x": 333.61,
       "z": 365.14,
@@ -20473,7 +20858,7 @@
       "rotationY": 2.108
     },
     {
-      "id": "tree_0477",
+      "id": "tree_0458",
       "species": "kachnar",
       "x": 376.2,
       "z": -471.18,
@@ -20481,7 +20866,7 @@
       "rotationY": 1.875
     },
     {
-      "id": "tree_0478",
+      "id": "tree_0459",
       "species": "amaltas",
       "x": 361.3,
       "z": -366.73,
@@ -20489,7 +20874,7 @@
       "rotationY": 3.94
     },
     {
-      "id": "tree_0479",
+      "id": "tree_0460",
       "species": "eucalyptus",
       "x": 361.33,
       "z": -275.27,
@@ -20497,7 +20882,7 @@
       "rotationY": 2.657
     },
     {
-      "id": "tree_0480",
+      "id": "tree_0461",
       "species": "eucalyptus",
       "x": 367.25,
       "z": -177.76,
@@ -20505,7 +20890,7 @@
       "rotationY": 0.757
     },
     {
-      "id": "tree_0481",
+      "id": "tree_0462",
       "species": "olive_shade",
       "x": 364.89,
       "z": -96.1,
@@ -20513,7 +20898,7 @@
       "rotationY": 1.627
     },
     {
-      "id": "tree_0482",
+      "id": "tree_0463",
       "species": "eucalyptus",
       "x": 367.93,
       "z": -72.94,
@@ -20521,7 +20906,7 @@
       "rotationY": 0.293
     },
     {
-      "id": "tree_0483",
+      "id": "tree_0464",
       "species": "eucalyptus",
       "x": 375.91,
       "z": -24.76,
@@ -20529,7 +20914,7 @@
       "rotationY": 3.651
     },
     {
-      "id": "tree_0484",
+      "id": "tree_0465",
       "species": "olive_shade",
       "x": 363.0,
       "z": 23.6,
@@ -20537,7 +20922,7 @@
       "rotationY": 2.643
     },
     {
-      "id": "tree_0485",
+      "id": "tree_0466",
       "species": "eucalyptus",
       "x": 368.37,
       "z": 76.45,
@@ -20545,7 +20930,7 @@
       "rotationY": 3.955
     },
     {
-      "id": "tree_0486",
+      "id": "tree_0467",
       "species": "kachnar",
       "x": 376.83,
       "z": 114.27,
@@ -20553,7 +20938,7 @@
       "rotationY": 3.28
     },
     {
-      "id": "tree_0487",
+      "id": "tree_0468",
       "species": "eucalyptus",
       "x": 363.36,
       "z": 374.87,
@@ -20561,7 +20946,7 @@
       "rotationY": 3.49
     },
     {
-      "id": "tree_0488",
+      "id": "tree_0469",
       "species": "chir_pine",
       "x": 360.09,
       "z": 388.95,
@@ -20569,7 +20954,7 @@
       "rotationY": 1.555
     },
     {
-      "id": "tree_0489",
+      "id": "tree_0470",
       "species": "eucalyptus",
       "x": 372.36,
       "z": 478.21,
@@ -20577,7 +20962,7 @@
       "rotationY": 4.119
     },
     {
-      "id": "tree_0490",
+      "id": "tree_0471",
       "species": "olive_shade",
       "x": 385.81,
       "z": -491.78,
@@ -20585,7 +20970,7 @@
       "rotationY": 5.864
     },
     {
-      "id": "tree_0491",
+      "id": "tree_0472",
       "species": "kachnar",
       "x": 392.78,
       "z": -465.01,
@@ -20593,7 +20978,7 @@
       "rotationY": 2.718
     },
     {
-      "id": "tree_0492",
+      "id": "tree_0473",
       "species": "eucalyptus",
       "x": 402.4,
       "z": -432.23,
@@ -20601,7 +20986,7 @@
       "rotationY": 5.421
     },
     {
-      "id": "tree_0493",
+      "id": "tree_0474",
       "species": "amaltas",
       "x": 399.11,
       "z": -316.38,
@@ -20609,7 +20994,7 @@
       "rotationY": 4.006
     },
     {
-      "id": "tree_0494",
+      "id": "tree_0475",
       "species": "eucalyptus",
       "x": 392.42,
       "z": -277.26,
@@ -20617,7 +21002,7 @@
       "rotationY": 4.614
     },
     {
-      "id": "tree_0495",
+      "id": "tree_0476",
       "species": "chir_pine",
       "x": 394.23,
       "z": -263.91,
@@ -20625,7 +21010,7 @@
       "rotationY": 4.038
     },
     {
-      "id": "tree_0496",
+      "id": "tree_0477",
       "species": "chir_pine",
       "x": 385.62,
       "z": -223.32,
@@ -20633,7 +21018,7 @@
       "rotationY": 1.704
     },
     {
-      "id": "tree_0497",
+      "id": "tree_0478",
       "species": "chir_pine",
       "x": 391.27,
       "z": -210.93,
@@ -20641,7 +21026,7 @@
       "rotationY": 1.597
     },
     {
-      "id": "tree_0498",
+      "id": "tree_0479",
       "species": "eucalyptus",
       "x": 391.24,
       "z": -177.61,
@@ -20649,7 +21034,7 @@
       "rotationY": 4.26
     },
     {
-      "id": "tree_0499",
+      "id": "tree_0480",
       "species": "eucalyptus",
       "x": 398.32,
       "z": -158.17,
@@ -20657,7 +21042,7 @@
       "rotationY": 2.328
     },
     {
-      "id": "tree_0500",
+      "id": "tree_0481",
       "species": "chir_pine",
       "x": 389.24,
       "z": -126.9,
@@ -20665,7 +21050,7 @@
       "rotationY": 5.2
     },
     {
-      "id": "tree_0501",
+      "id": "tree_0482",
       "species": "kachnar",
       "x": 392.34,
       "z": 0.75,
@@ -20673,7 +21058,7 @@
       "rotationY": 0.873
     },
     {
-      "id": "tree_0502",
+      "id": "tree_0483",
       "species": "chir_pine",
       "x": 393.52,
       "z": 33.67,
@@ -20681,7 +21066,7 @@
       "rotationY": 1.973
     },
     {
-      "id": "tree_0503",
+      "id": "tree_0484",
       "species": "amaltas",
       "x": 399.43,
       "z": 54.66,
@@ -20689,7 +21074,7 @@
       "rotationY": 3.05
     },
     {
-      "id": "tree_0504",
+      "id": "tree_0485",
       "species": "chir_pine",
       "x": 402.57,
       "z": 140.16,
@@ -20697,7 +21082,7 @@
       "rotationY": 3.814
     },
     {
-      "id": "tree_0505",
+      "id": "tree_0486",
       "species": "amaltas",
       "x": 391.65,
       "z": 163.49,
@@ -20705,7 +21090,7 @@
       "rotationY": 6.231
     },
     {
-      "id": "tree_0506",
+      "id": "tree_0487",
       "species": "eucalyptus",
       "x": 394.17,
       "z": 257.3,
@@ -20713,7 +21098,7 @@
       "rotationY": 3.773
     },
     {
-      "id": "tree_0507",
+      "id": "tree_0488",
       "species": "kachnar",
       "x": 387.86,
       "z": 386.37,
@@ -20721,7 +21106,7 @@
       "rotationY": 5.5
     },
     {
-      "id": "tree_0508",
+      "id": "tree_0489",
       "species": "chir_pine",
       "x": 393.18,
       "z": 450.88,
@@ -20729,7 +21114,7 @@
       "rotationY": 5.171
     },
     {
-      "id": "tree_0509",
+      "id": "tree_0490",
       "species": "chir_pine",
       "x": 417.62,
       "z": -496.91,
@@ -20737,7 +21122,7 @@
       "rotationY": 0.477
     },
     {
-      "id": "tree_0510",
+      "id": "tree_0491",
       "species": "eucalyptus",
       "x": 414.55,
       "z": -436.13,
@@ -20745,7 +21130,7 @@
       "rotationY": 4.151
     },
     {
-      "id": "tree_0511",
+      "id": "tree_0492",
       "species": "kachnar",
       "x": 418.39,
       "z": -314.32,
@@ -20753,7 +21138,7 @@
       "rotationY": 3.083
     },
     {
-      "id": "tree_0512",
+      "id": "tree_0493",
       "species": "eucalyptus",
       "x": 427.53,
       "z": -281.12,
@@ -20761,7 +21146,7 @@
       "rotationY": 3.129
     },
     {
-      "id": "tree_0513",
+      "id": "tree_0494",
       "species": "kachnar",
       "x": 424.56,
       "z": -254.41,
@@ -20769,7 +21154,7 @@
       "rotationY": 1.344
     },
     {
-      "id": "tree_0514",
+      "id": "tree_0495",
       "species": "amaltas",
       "x": 419.13,
       "z": -202.08,
@@ -20777,7 +21162,7 @@
       "rotationY": 0.621
     },
     {
-      "id": "tree_0515",
+      "id": "tree_0496",
       "species": "chir_pine",
       "x": 421.06,
       "z": -177.39,
@@ -20785,7 +21170,7 @@
       "rotationY": 5.688
     },
     {
-      "id": "tree_0516",
+      "id": "tree_0497",
       "species": "olive_shade",
       "x": 422.29,
       "z": -144.67,
@@ -20793,7 +21178,7 @@
       "rotationY": 2.458
     },
     {
-      "id": "tree_0517",
+      "id": "tree_0498",
       "species": "kachnar",
       "x": 414.63,
       "z": -126.87,
@@ -20801,7 +21186,7 @@
       "rotationY": 4.07
     },
     {
-      "id": "tree_0518",
+      "id": "tree_0499",
       "species": "amaltas",
       "x": 419.41,
       "z": -91.62,
@@ -20809,7 +21194,7 @@
       "rotationY": 1.17
     },
     {
-      "id": "tree_0519",
+      "id": "tree_0500",
       "species": "eucalyptus",
       "x": 418.48,
       "z": -78.48,
@@ -20817,7 +21202,7 @@
       "rotationY": 1.168
     },
     {
-      "id": "tree_0520",
+      "id": "tree_0501",
       "species": "eucalyptus",
       "x": 427.55,
       "z": 38.55,
@@ -20825,7 +21210,7 @@
       "rotationY": 5.07
     },
     {
-      "id": "tree_0521",
+      "id": "tree_0502",
       "species": "eucalyptus",
       "x": 414.0,
       "z": 89.67,
@@ -20833,7 +21218,7 @@
       "rotationY": 2.921
     },
     {
-      "id": "tree_0522",
+      "id": "tree_0503",
       "species": "amaltas",
       "x": 420.2,
       "z": 137.7,
@@ -20841,7 +21226,7 @@
       "rotationY": 5.011
     },
     {
-      "id": "tree_0523",
+      "id": "tree_0504",
       "species": "chir_pine",
       "x": 428.39,
       "z": 207.44,
@@ -20849,7 +21234,7 @@
       "rotationY": 2.713
     },
     {
-      "id": "tree_0524",
+      "id": "tree_0505",
       "species": "eucalyptus",
       "x": 418.86,
       "z": 267.77,
@@ -20857,7 +21242,7 @@
       "rotationY": 4.847
     },
     {
-      "id": "tree_0525",
+      "id": "tree_0506",
       "species": "amaltas",
       "x": 426.16,
       "z": 388.85,
@@ -20865,7 +21250,7 @@
       "rotationY": 1.172
     },
     {
-      "id": "tree_0526",
+      "id": "tree_0507",
       "species": "eucalyptus",
       "x": 422.81,
       "z": 417.19,
@@ -20873,7 +21258,7 @@
       "rotationY": 3.955
     },
     {
-      "id": "tree_0527",
+      "id": "tree_0508",
       "species": "kachnar",
       "x": 423.73,
       "z": 437.14,
@@ -20881,7 +21266,7 @@
       "rotationY": 0.521
     },
     {
-      "id": "tree_0528",
+      "id": "tree_0509",
       "species": "amaltas",
       "x": 415.17,
       "z": 470.6,
@@ -20889,7 +21274,7 @@
       "rotationY": 5.984
     },
     {
-      "id": "tree_0529",
+      "id": "tree_0510",
       "species": "olive_shade",
       "x": 450.83,
       "z": -498.85,
@@ -20897,7 +21282,7 @@
       "rotationY": 0.128
     },
     {
-      "id": "tree_0530",
+      "id": "tree_0511",
       "species": "olive_shade",
       "x": 446.42,
       "z": -437.72,
@@ -20905,7 +21290,7 @@
       "rotationY": 5.52
     },
     {
-      "id": "tree_0531",
+      "id": "tree_0512",
       "species": "chir_pine",
       "x": 454.44,
       "z": -284.36,
@@ -20913,7 +21298,7 @@
       "rotationY": 5.314
     },
     {
-      "id": "tree_0532",
+      "id": "tree_0513",
       "species": "eucalyptus",
       "x": 453.48,
       "z": -229.97,
@@ -20921,7 +21306,7 @@
       "rotationY": 2.071
     },
     {
-      "id": "tree_0533",
+      "id": "tree_0514",
       "species": "kachnar",
       "x": 446.29,
       "z": -195.2,
@@ -20929,7 +21314,7 @@
       "rotationY": 3.825
     },
     {
-      "id": "tree_0534",
+      "id": "tree_0515",
       "species": "kachnar",
       "x": 452.38,
       "z": -175.53,
@@ -20937,7 +21322,7 @@
       "rotationY": 1.878
     },
     {
-      "id": "tree_0535",
+      "id": "tree_0516",
       "species": "eucalyptus",
       "x": 449.5,
       "z": -127.31,
@@ -20945,7 +21330,7 @@
       "rotationY": 0.539
     },
     {
-      "id": "tree_0536",
+      "id": "tree_0517",
       "species": "eucalyptus",
       "x": 450.08,
       "z": -108.16,
@@ -20953,7 +21338,7 @@
       "rotationY": 5.031
     },
     {
-      "id": "tree_0537",
+      "id": "tree_0518",
       "species": "kachnar",
       "x": 439.05,
       "z": -74.62,
@@ -20961,7 +21346,7 @@
       "rotationY": 2.868
     },
     {
-      "id": "tree_0538",
+      "id": "tree_0519",
       "species": "eucalyptus",
       "x": 443.68,
       "z": 58.36,
@@ -20969,7 +21354,7 @@
       "rotationY": 2.192
     },
     {
-      "id": "tree_0539",
+      "id": "tree_0520",
       "species": "amaltas",
       "x": 445.34,
       "z": 85.2,
@@ -20977,7 +21362,7 @@
       "rotationY": 3.392
     },
     {
-      "id": "tree_0540",
+      "id": "tree_0521",
       "species": "olive_shade",
       "x": 443.44,
       "z": 111.36,
@@ -20985,7 +21370,7 @@
       "rotationY": 5.76
     },
     {
-      "id": "tree_0541",
+      "id": "tree_0522",
       "species": "olive_shade",
       "x": 450.69,
       "z": 374.23,
@@ -20993,7 +21378,7 @@
       "rotationY": 2.351
     },
     {
-      "id": "tree_0542",
+      "id": "tree_0523",
       "species": "amaltas",
       "x": 447.6,
       "z": 397.45,
@@ -21001,7 +21386,7 @@
       "rotationY": 2.614
     },
     {
-      "id": "tree_0543",
+      "id": "tree_0524",
       "species": "chir_pine",
       "x": 454.07,
       "z": 411.33,
@@ -21009,7 +21394,7 @@
       "rotationY": 4.968
     },
     {
-      "id": "tree_0544",
+      "id": "tree_0525",
       "species": "eucalyptus",
       "x": 450.18,
       "z": 446.22,
@@ -21017,7 +21402,7 @@
       "rotationY": 3.298
     },
     {
-      "id": "tree_0545",
+      "id": "tree_0526",
       "species": "amaltas",
       "x": 464.86,
       "z": -460.9,
@@ -21025,7 +21410,7 @@
       "rotationY": 3.186
     },
     {
-      "id": "tree_0546",
+      "id": "tree_0527",
       "species": "amaltas",
       "x": 475.42,
       "z": -392.82,
@@ -21033,7 +21418,7 @@
       "rotationY": 5.553
     },
     {
-      "id": "tree_0547",
+      "id": "tree_0528",
       "species": "eucalyptus",
       "x": 476.24,
       "z": -337.82,
@@ -21041,7 +21426,7 @@
       "rotationY": 5.322
     },
     {
-      "id": "tree_0548",
+      "id": "tree_0529",
       "species": "amaltas",
       "x": 465.16,
       "z": -300.63,
@@ -21049,7 +21434,7 @@
       "rotationY": 0.844
     },
     {
-      "id": "tree_0549",
+      "id": "tree_0530",
       "species": "eucalyptus",
       "x": 472.7,
       "z": -290.11,
@@ -21057,7 +21442,7 @@
       "rotationY": 0.306
     },
     {
-      "id": "tree_0550",
+      "id": "tree_0531",
       "species": "amaltas",
       "x": 478.06,
       "z": -255.8,
@@ -21065,7 +21450,7 @@
       "rotationY": 3.42
     },
     {
-      "id": "tree_0551",
+      "id": "tree_0532",
       "species": "amaltas",
       "x": 473.2,
       "z": -176.96,
@@ -21073,7 +21458,7 @@
       "rotationY": 3.706
     },
     {
-      "id": "tree_0552",
+      "id": "tree_0533",
       "species": "amaltas",
       "x": 477.78,
       "z": -132.5,
@@ -21081,7 +21466,7 @@
       "rotationY": 2.362
     },
     {
-      "id": "tree_0553",
+      "id": "tree_0534",
       "species": "amaltas",
       "x": 477.63,
       "z": -104.76,
@@ -21089,7 +21474,7 @@
       "rotationY": 0.842
     },
     {
-      "id": "tree_0554",
+      "id": "tree_0535",
       "species": "kachnar",
       "x": 465.78,
       "z": -66.42,
@@ -21097,7 +21482,7 @@
       "rotationY": 2.202
     },
     {
-      "id": "tree_0555",
+      "id": "tree_0536",
       "species": "chir_pine",
       "x": 468.8,
       "z": -30.98,
@@ -21105,7 +21490,7 @@
       "rotationY": 5.412
     },
     {
-      "id": "tree_0556",
+      "id": "tree_0537",
       "species": "olive_shade",
       "x": 469.58,
       "z": 10.69,
@@ -21113,7 +21498,7 @@
       "rotationY": 5.705
     },
     {
-      "id": "tree_0557",
+      "id": "tree_0538",
       "species": "eucalyptus",
       "x": 467.92,
       "z": 58.9,
@@ -21121,7 +21506,7 @@
       "rotationY": 3.486
     },
     {
-      "id": "tree_0558",
+      "id": "tree_0539",
       "species": "kachnar",
       "x": 471.48,
       "z": 77.75,
@@ -21129,7 +21514,7 @@
       "rotationY": 1.994
     },
     {
-      "id": "tree_0559",
+      "id": "tree_0540",
       "species": "amaltas",
       "x": 471.68,
       "z": 99.6,
@@ -21137,7 +21522,7 @@
       "rotationY": 4.437
     },
     {
-      "id": "tree_0560",
+      "id": "tree_0541",
       "species": "chir_pine",
       "x": 468.53,
       "z": 159.37,
@@ -21145,7 +21530,7 @@
       "rotationY": 1.062
     },
     {
-      "id": "tree_0561",
+      "id": "tree_0542",
       "species": "amaltas",
       "x": 470.72,
       "z": 219.74,
@@ -21153,7 +21538,7 @@
       "rotationY": 2.959
     },
     {
-      "id": "tree_0562",
+      "id": "tree_0543",
       "species": "eucalyptus",
       "x": 464.75,
       "z": 333.56,
@@ -21161,7 +21546,7 @@
       "rotationY": 0.642
     },
     {
-      "id": "tree_0563",
+      "id": "tree_0544",
       "species": "olive_shade",
       "x": 474.91,
       "z": 372.2,
@@ -21169,7 +21554,7 @@
       "rotationY": 1.212
     },
     {
-      "id": "tree_0564",
+      "id": "tree_0545",
       "species": "eucalyptus",
       "x": 477.53,
       "z": 385.31,
@@ -21177,7 +21562,7 @@
       "rotationY": 4.553
     },
     {
-      "id": "tree_0565",
+      "id": "tree_0546",
       "species": "olive_shade",
       "x": 468.44,
       "z": 438.04,
@@ -21639,12 +22024,14 @@
         "minZ": -384.0,
         "maxZ": -256.0
       },
-      "buildingIds": [],
+      "buildingIds": [
+        "bld_rel_16441515"
+      ],
       "roadIds": [
         "road_1213411466",
         "road_209844121"
       ],
-      "treeCount": 12
+      "treeCount": 7
     },
     {
       "tileId": "tile_-1_-2",
@@ -21824,14 +22211,15 @@
         "maxZ": 128.0
       },
       "buildingIds": [
-        "bld_1213442946"
+        "bld_1213442946",
+        "bld_rel_16441514"
       ],
       "roadIds": [
         "road_1213411448",
         "road_1213411449",
         "road_1213411450"
       ],
-      "treeCount": 11
+      "treeCount": 1
     },
     {
       "tileId": "tile_0_1",
@@ -21849,7 +22237,7 @@
         "bld_661630147"
       ],
       "roadIds": [],
-      "treeCount": 8
+      "treeCount": 7
     },
     {
       "tileId": "tile_0_2",
@@ -21932,7 +22320,6 @@
         "maxZ": 0.0
       },
       "buildingIds": [
-        "bld_1364559421",
         "bld_209832837"
       ],
       "roadIds": [
@@ -21942,7 +22329,7 @@
         "road_760452108",
         "road_760452109"
       ],
-      "treeCount": 6
+      "treeCount": 7
     },
     {
       "tileId": "tile_1_0",
@@ -22009,11 +22396,13 @@
         "minZ": 384.0,
         "maxZ": 512.0
       },
-      "buildingIds": [],
+      "buildingIds": [
+        "bld_authored_medical_centre"
+      ],
       "roadIds": [
         "road_1213450033"
       ],
-      "treeCount": 9
+      "treeCount": 8
     },
     {
       "tileId": "tile_2_-4",
@@ -22025,7 +22414,9 @@
         "minZ": -512.0,
         "maxZ": -384.0
       },
-      "buildingIds": [],
+      "buildingIds": [
+        "bld_1359812880"
+      ],
       "roadIds": [
         "road_1213411480"
       ],
@@ -22041,9 +22432,11 @@
         "minZ": -384.0,
         "maxZ": -256.0
       },
-      "buildingIds": [],
+      "buildingIds": [
+        "bld_authored_smme"
+      ],
       "roadIds": [],
-      "treeCount": 18
+      "treeCount": 16
     },
     {
       "tileId": "tile_2_-2",
@@ -22165,7 +22558,7 @@
         "road_1180531485",
         "road_1180531486"
       ],
-      "treeCount": 3
+      "treeCount": 2
     },
     {
       "tileId": "tile_3_-4",
@@ -22356,5 +22749,5 @@
       "treeCount": 0
     }
   ],
-  "contentHash": "e416a62261878ba80516f7b21fd9ffab879eea61d2f17c5c07cd9e58f410cf80"
+  "contentHash": "77eb0c75af157c31084317ce809c79aea522990fabe7e7ce41e16b9e3ba25947"
 }

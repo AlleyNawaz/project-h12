@@ -3,13 +3,16 @@ import { OUTFIT_PRESETS } from "@h12/content";
 import {
   CHARACTER_MODEL_URLS,
   RiggedCharacter,
+  type BodyProportions,
+  type CampusRoleStyle,
   type CharacterAccessoryKind,
   type CharacterActionState,
   type CharacterModelKey,
+  type CharacterMountedSeatTargets,
   type RigLoadTelemetry,
   type RigRenderabilityReport,
 } from "./RiggedCharacter";
-import type { MountedSeatTargets, RiderDiagnosticSnapshot } from "./rider/RiderSeatContract";
+import type { RiderDiagnosticSnapshot } from "./rider/RiderSeatContract";
 
 export type PlayerTriggeredAction = "punch" | "dodge" | "wave";
 export type PlayerCarryProp = "none" | "sketchbook" | "backpack";
@@ -94,7 +97,7 @@ export class PlayerAvatar {
   private activeAction: PlayerTriggeredAction | null = null;
   private actionRemainingSec = 0;
   private mounted = false;
-  private lastMountedTargets: MountedSeatTargets | null = null;
+  private lastMountedTargets: CharacterMountedSeatTargets | null = null;
   private outfitAccessories: CharacterAccessoryKind[] = [];
   private outfitAccentHex = "#d99b43";
   private carryProp: PlayerCarryProp = "none";
@@ -132,6 +135,22 @@ export class PlayerAvatar {
 
   public swapModel(modelUrl: string): void {
     this.character.swapModel(modelUrl);
+  }
+
+  public setBodyProportions(heightScale: number, shoulderScale: number): void {
+    this.character.setBodyProportions(heightScale, shoulderScale);
+  }
+
+  public getBodyProportions(): BodyProportions {
+    return this.character.getBodyProportions();
+  }
+
+  public applyCampusRoleStyling(role: CampusRoleStyle): void {
+    this.character.applyCampusRoleStyling(role);
+  }
+
+  public getCampusRole(): CampusRoleStyle | null {
+    return this.character.getCampusRole();
   }
 
   public isRigReady(): boolean {
@@ -212,7 +231,9 @@ export class PlayerAvatar {
       // Keep internal state synced out of mounted pose even if dismounted in first-person
       if (
         this.character.getActionState() === "ride_motorcycle" ||
-        this.character.getActionState() === "seated_driver"
+        this.character.getActionState() === "seated_driver" ||
+        this.character.getActionState() === "ride_bicycle" ||
+        this.character.getActionState() === "sit_shuttle"
       ) {
         this.character.update(safeDt, speedMs, grounded, crouching, actionOverride);
       }
@@ -229,7 +250,7 @@ export class PlayerAvatar {
    * vehicle transform), keeps rider visible across all third-person/chase/orbit views, and hides ONLY
    * the head when riding in first-person open-cabin mode so hands on handlebars stay visible.
    */
-  public updateMounted(dt: number, targets: MountedSeatTargets): void {
+  public updateMounted(dt: number, targets: CharacterMountedSeatTargets): void {
     const safeDt = Math.max(0, dt);
 
     this.activeAction = null;
@@ -237,7 +258,7 @@ export class PlayerAvatar {
     this.mounted = true;
     this.lastMountedTargets = targets;
 
-    const shouldWearHelmet = targets.openCabin === true;
+    const shouldWearHelmet = targets.openCabin === true && targets.pose !== "sit_shuttle";
     if (shouldWearHelmet !== this.autoHelmetActive) {
       this.autoHelmetActive = shouldWearHelmet;
       this.syncCharacterAccessories();

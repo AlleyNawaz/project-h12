@@ -1,13 +1,15 @@
 import * as THREE from "three";
 import {
+  ALL_NAMED_CAMPUS_NPCS,
   sampleTerrainHeight,
-  STORY_NPCS,
   type H12WorldData,
   type StoryNpc,
 } from "@h12/content";
 import {
+  ACTION_ARENA_CENTER,
   CampusScheduleSystem,
   createDefaultH12TrafficNetwork,
+  isInActionArena,
   TrafficSimulation,
   type CampusSpineSummary,
   type CampusStudentAgent,
@@ -72,6 +74,7 @@ export interface LivingStreetsSummary {
 export interface NpcTrafficUpdateOptions {
   readonly timeOfDayHours?: number;
   readonly rainIntensity?: number;
+  readonly externalBlockedZones?: ReadonlyArray<{ x: number; z: number; radiusM: number }>;
 }
 
 export interface NpcAndTrafficInitOptions {
@@ -187,11 +190,14 @@ const ROAD_SURFACE_OFFSET_M = 0.09;
 const STORY_NPC_WAVE_RANGE_M = 9.0;
 const STORY_NPC_RING_RANGE_M = 20.0;
 const DEFAULT_INITIAL_TIME_OF_DAY_HOURS = 17.1;
+const DEFAULT_FOCAL_STORY_NPC_COUNT = 4;
 const FOCAL_STORY_NPC_IDS: readonly string[] = [
   "npc_bilal",
   "npc_tariq",
-  "npc_naveed",
+  "staff_ustad_rashid",
+  "staff_prof_mehreen",
   "npc_amina",
+  "npc_naveed",
 ];
 
 const STORY_NPC_MODELS: Readonly<
@@ -260,6 +266,48 @@ const STORY_NPC_MODELS: Readonly<
     heightM: 1.79,
     accessories: ["waistcoat"],
     accentHex: "#4b4338",
+    idleAction: null,
+  },
+  staff_dr_kamran: {
+    key: "man_suit",
+    heightM: 1.81,
+    accessories: [],
+    accentHex: "#334155",
+    idleAction: "converse",
+  },
+  staff_prof_mehreen: {
+    key: "woman_suit",
+    heightM: 1.71,
+    accessories: ["dupatta", "sketchbook"],
+    accentHex: "#4b5563",
+    idleAction: "carry_sketchbook",
+  },
+  staff_nurse_ayesha: {
+    key: "woman_formal",
+    heightM: 1.7,
+    accessories: ["dupatta"],
+    accentHex: "#e2e8f0",
+    idleAction: null,
+  },
+  staff_coach_salman: {
+    key: "man_adventurer",
+    heightM: 1.82,
+    accessories: [],
+    accentHex: "#1e40af",
+    idleAction: null,
+  },
+  staff_ustad_rashid: {
+    key: "man_worker",
+    heightM: 1.78,
+    accessories: ["waistcoat"],
+    accentHex: "#3f6212",
+    idleAction: null,
+  },
+  staff_rashida_bibi: {
+    key: "woman_casual",
+    heightM: 1.69,
+    accessories: ["dupatta"],
+    accentHex: "#9a3412",
     idleAction: null,
   },
 };
@@ -702,7 +750,7 @@ function collectAndTuneVehicleMaterials(
  * parking bay (`X:[210..226], Z:[298..315]`) so autonomous traffic never encroaches
  * on the parked Potohar Touring Sedan or player spawn (`GAME-01`).
  */
-function createArrivalClearedTrafficNetwork(): TrafficNetwork {
+export function createArrivalClearedTrafficNetwork(): TrafficNetwork {
   const network = createDefaultH12TrafficNetwork();
   const clearedPoints: Array<[number, number]> = [
     [215, 228],
@@ -833,7 +881,7 @@ export class NpcAndTrafficSystem {
   }
 
   private initStoryNpcs(ringGeo: THREE.RingGeometry): void {
-    for (const npc of STORY_NPCS) {
+    for (const npc of ALL_NAMED_CAMPUS_NPCS) {
       const mapping = STORY_NPC_MODELS[npc.id] ?? {
         key: (npc.modelKey ?? "man_suit") as CharacterModelKey,
         heightM: 1.78,
@@ -842,6 +890,9 @@ export class NpcAndTrafficSystem {
         idleAction: null,
       };
       const character = new RiggedCharacter(CHARACTER_MODEL_URLS[mapping.key], mapping.heightM);
+      if (npc.staffRole) {
+        character.applyCampusRoleStyling(npc.staffRole);
+      }
       if (mapping.accessories.length > 0) {
         character.setAccessories(mapping.accessories, mapping.accentHex);
       }
@@ -854,7 +905,10 @@ export class NpcAndTrafficSystem {
       ring.visible = false;
 
       g.add(character.root, ring);
-      const y = sampleTerrainHeight(npc.position[0], npc.position[2]) + FOOTWAY_SURFACE_OFFSET_M;
+      const groundY = isInActionArena(npc.position[0], npc.position[2])
+        ? sampleTerrainHeight(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2])
+        : sampleTerrainHeight(npc.position[0], npc.position[2]);
+      const y = groundY + FOOTWAY_SURFACE_OFFSET_M;
       g.position.set(npc.position[0], y, npc.position[2]);
       g.rotation.y = npc.yawRad;
       this.root.add(g);
@@ -991,10 +1045,14 @@ export class NpcAndTrafficSystem {
     for (let i = 0; i < scheduledAgents.length && i < MAX_PEDESTRIANS; i++) {
       const scheduledAgent = scheduledAgents[i]!;
       const modelKey = scheduledAgent.modelKey as CharacterModelKey;
-      const baseHeightM = modelKey.startsWith("woman_") ? 1.71 : 1.79;
-      const heightJitter = (seededFraction(i * 17 + 3) - 0.5) * 0.06;
-      const heightM = clamp(baseHeightM + heightJitter, 1.7, 1.83);
-      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], heightM);
+      const baseHeightM = modelKey.startsWith("woman_") ? 1.7 : 1.78;
+      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], baseHeightM);
+      const shoulderScale = clamp(
+        0.95 + seededFraction(i * 29 + 13) * 0.12 + (scheduledAgent.heightScale - 1.0) * 0.25,
+        0.94,
+        1.08
+      );
+      character.setBodyProportions(scheduledAgent.heightScale, shoulderScale);
       const acc = accessoriesForScheduledStudent(scheduledAgent);
       character.setAccessories(acc.accessories, acc.accentHex);
 
@@ -1051,10 +1109,11 @@ export class NpcAndTrafficSystem {
       const route = ambientRoutes[a]!;
       const preset = PEDESTRIAN_ROSTER[slotIndex % PEDESTRIAN_ROSTER.length]!;
       const modelKey = preset.key;
-      const baseHeightM = modelKey.startsWith("woman_") ? 1.71 : 1.79;
-      const heightJitter = (seededFraction(slotIndex * 17 + 3) - 0.5) * 0.06;
-      const heightM = clamp(baseHeightM + heightJitter, 1.7, 1.83);
-      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], heightM);
+      const baseHeightM = modelKey.startsWith("woman_") ? 1.7 : 1.78;
+      const character = new RiggedCharacter(CHARACTER_MODEL_URLS[modelKey], baseHeightM);
+      const heightScale = clamp(0.95 + seededFraction(slotIndex * 17 + 3) * 0.11, 0.93, 1.08);
+      const shoulderScale = clamp(0.95 + seededFraction(slotIndex * 37 + 19) * 0.11, 0.94, 1.08);
+      character.setBodyProportions(heightScale, shoulderScale);
       character.setAccessories(
         modelKey.startsWith("woman_") ? ["dupatta"] : ["backpack"],
         modelKey.startsWith("woman_") ? "#7b5241" : "#3f4b44"
@@ -1466,7 +1525,7 @@ export class NpcAndTrafficSystem {
     cloneNormalizedGlb(agent.archetype.url, {
       targetLengthM: agent.archetype.targetLengthM,
       anchorBottom: true,
-      castShadow: true,
+      castShadow: false,
       receiveShadow: true,
     })
       .then((modelWrapper) => {
@@ -1722,26 +1781,36 @@ export class NpcAndTrafficSystem {
       };
     }
 
-    const minStoryNpcs = Math.max(0, options?.minStoryNpcs ?? FOCAL_STORY_NPC_IDS.length);
+    const minStoryNpcs = Math.max(0, options?.minStoryNpcs ?? DEFAULT_FOCAL_STORY_NPC_COUNT);
+    const targetStoryCount =
+      minStoryNpcs === 0 ? 0 : Math.max(minStoryNpcs, DEFAULT_FOCAL_STORY_NPC_COUNT);
     const minPedestrians = Math.max(
       0,
       options?.minPedestrians ?? Math.min(4, this.activePedCount)
     );
     const timeoutMs = Math.max(50, options?.timeoutMs ?? 12000);
+    const playerInArcade = isInActionArena(this.lastPlayerPos.x, this.lastPlayerPos.z);
 
-    // 1. Focal Story NPCs (canonical nearby plaza cast first, then nearest remaining if minStoryNpcs > 4)
+    // 1. Focal named cast (nearby Central Library / Scholars Avenue cast on campus; never gate campus readiness on disconnected arcade NPCs)
     const focalStories: StoryNpcAgent[] = [];
     const seenStoryIds = new Set<string>();
-    for (const id of FOCAL_STORY_NPC_IDS) {
-      const story = this.storyNpcGroups.get(id);
-      if (story) {
+    if (!playerInArcade) {
+      for (const id of FOCAL_STORY_NPC_IDS) {
+        if (focalStories.length >= targetStoryCount) break;
+        const story = this.storyNpcGroups.get(id);
+        if (!story) continue;
+        if (isInActionArena(story.group.position.x, story.group.position.z)) continue;
         focalStories.push(story);
         seenStoryIds.add(id);
       }
     }
-    if (focalStories.length < minStoryNpcs) {
+    if (focalStories.length < targetStoryCount) {
       const remaining = [...this.storyNpcGroups.values()]
-        .filter((s) => !seenStoryIds.has(s.npc.id))
+        .filter(
+          (s) =>
+            !seenStoryIds.has(s.npc.id) &&
+            (playerInArcade || !isInActionArena(s.group.position.x, s.group.position.z))
+        )
         .sort(
           (a, b) =>
             Math.hypot(
@@ -1754,8 +1823,9 @@ export class NpcAndTrafficSystem {
             )
         );
       for (const s of remaining) {
-        if (focalStories.length >= minStoryNpcs) break;
+        if (focalStories.length >= targetStoryCount) break;
         focalStories.push(s);
+        seenStoryIds.add(s.npc.id);
       }
     }
 
@@ -1939,8 +2009,26 @@ export class NpcAndTrafficSystem {
     this.lastPlayerPos.copy(playerPos);
 
     this.updateStoryNpcs(clampedDt, playerPos);
-    this.updateTraffic(clampedDt, playerPos, daylightFactor);
+    this.updateTraffic(clampedDt, playerPos, daylightFactor, options?.externalBlockedZones);
     this.updatePedestrians(clampedDt, playerPos, daylightFactor, options);
+  }
+
+  /** Returns active autonomous traffic vehicle obstacle footprints for reciprocal shuttle coordination. */
+  public getTrafficVehicleObstacles(): Array<{ id: string; x: number; z: number; radiusM: number }> {
+    const out: Array<{ id: string; x: number; z: number; radiusM: number }> = [];
+    const simVehicles = this.trafficSim.getVehicles();
+    const activeCount = Math.min(this.activeTrafficCount, simVehicles.length);
+    for (let i = 0; i < activeCount; i++) {
+      const sv = simVehicles[i]!;
+      if (sv.offscreen || sv.parkingPhase === "parked") continue;
+      out.push({
+        id: `traffic_${sv.id}`,
+        x: sv.position[0],
+        z: sv.position[1],
+        radiusM: 2.35,
+      });
+    }
+    return out;
   }
 
   private updateStoryNpcs(dt: number, playerPos: THREE.Vector3): void {
@@ -1948,14 +2036,21 @@ export class NpcAndTrafficSystem {
     this.ringMat.opacity = 0.56 + Math.sin(this.elapsedSec * 2.8) * 0.16;
 
     let storyIndex = 0;
+    const playerInArena = isInActionArena(playerPos.x, playerPos.z);
     for (const story of this.storyNpcGroups.values()) {
       const dx = playerPos.x - story.group.position.x;
       const dz = playerPos.z - story.group.position.z;
       const dist = Math.hypot(dx, dz);
+      const storyInArena = isInActionArena(story.group.position.x, story.group.position.z);
+      story.group.visible = storyInArena === playerInArena && dist < 110;
       story.lodTier = classifyPopulationLodTier(dist, story.lodTier);
+      story.character.setCastShadow(story.group.visible && dist < 18);
 
-      const isRenderable = this.isActorVisuallyRenderable(story.character);
-      story.ring.visible = isRenderable && dist < STORY_NPC_RING_RANGE_M;
+      const isRenderable =
+        story.group.visible &&
+        dist < STORY_NPC_RING_RANGE_M &&
+        this.isActorVisuallyRenderable(story.character);
+      story.ring.visible = isRenderable;
       if (story.ring.visible) {
         story.ring.scale.set(pulseScale, 1, pulseScale);
       }
@@ -2060,6 +2155,7 @@ export class NpcAndTrafficSystem {
         playerPos.z - ped.pos.z
       );
       ped.lodTier = classifyPopulationLodTier(distToPlayer, ped.lodTier);
+      ped.character.setCastShadow(distToPlayer < 16);
 
       if (ped.scheduledAgentIndex !== null) {
         const agent = scheduleStep.agents[ped.scheduledAgentIndex];
@@ -2269,12 +2365,17 @@ export class NpcAndTrafficSystem {
     }
   }
 
-  private updateTraffic(dt: number, playerPos: THREE.Vector3, daylightFactor: number): void {
+  private updateTraffic(
+    dt: number,
+    playerPos: THREE.Vector3,
+    daylightFactor: number,
+    externalBlockedZones?: ReadonlyArray<{ x: number; z: number; radiusM: number }>
+  ): void {
     const visibleCount = Math.min(this.activeTrafficCount, this.traffic.length);
     const lowLightFactor = clamp((0.6 - daylightFactor) / 0.45, 0, 1);
 
     // Step authoritative left-hand lane-graph TrafficSimulation (pedestrian crossing yield,
-    // junction reservations, blocked-exit checks, queue draining, deadlock recovery & parking)
+    // junction reservations, blocked-exit checks, queue draining, deadlock recovery & shuttle yielding)
     const activePedObstacles: Array<{ x: number; z: number }> = [];
     for (let p = 0; p < this.pedestrians.length; p++) {
       const ped = this.pedestrians[p]!;
@@ -2285,15 +2386,18 @@ export class NpcAndTrafficSystem {
     this.trafficSim.step(dt, {
       pedestrians: activePedObstacles,
       playerPosition: [playerPos.x, playerPos.z],
+      blockedZones: externalBlockedZones,
       streetLightsOn: lowLightFactor > 0.15,
     });
     const simVehicles = this.trafficSim.getVehicles();
     const simDrivenCount = Math.min(simVehicles.length, visibleCount);
 
+    const playerInArenaTraffic = isInActionArena(playerPos.x, playerPos.z);
     for (let i = 0; i < simDrivenCount; i++) {
       const car = this.traffic[i]!;
       const sv = simVehicles[i]!;
-      car.group.visible = true;
+      const distToCar = Math.hypot(sv.position[0] - playerPos.x, sv.position[1] - playerPos.z);
+      car.group.visible = !playerInArenaTraffic && distToCar < 185;
       car.speed = sv.speedMs;
       car.braking = sv.braking || sv.stopReason !== "none";
       car.yaw = sv.yawRad;
@@ -2352,7 +2456,7 @@ export class NpcAndTrafficSystem {
 
     for (let i = simDrivenCount; i < this.traffic.length; i++) {
       const car = this.traffic[i]!;
-      const visible = i < visibleCount;
+      const visible = !playerInArenaTraffic && i < visibleCount;
       car.group.visible = visible;
       if (!visible) continue;
 

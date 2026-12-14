@@ -84,7 +84,7 @@ export const FICTIONAL_DISTRICTS: readonly FictionalDistrict[] = [
     actionAllowed: false,
     speedLimitKmh: 40,
     summary:
-      "Fictional neighborhood delivery, street chai, and student maker-workshop hub west of Knowledge Commons.",
+      "Fictional neighborhood delivery, street chai, and student maker-workshop hub west of NUST Central Library.",
   },
   {
     id: "darya_works",
@@ -121,6 +121,16 @@ const DISTRICT_LOOKUP_ORDER: readonly DistrictId[] = [
 
 function isPointInBounds(x: number, z: number, bounds: DistrictBounds): boolean {
   return x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ;
+}
+
+function isPointInPlayableEnvelope(x: number, z: number): boolean {
+  if (isPointInBounds(x, z, WORLD_PLAYABLE_BOUNDS)) return true;
+  return (
+    x >= ACTION_ARENA_BOUNDS.minX - 16 &&
+    x <= ACTION_ARENA_BOUNDS.maxX + 16 &&
+    z >= ACTION_ARENA_BOUNDS.minZ - 16 &&
+    z <= ACTION_ARENA_BOUNDS.maxZ + 16
+  );
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -398,7 +408,7 @@ export class DistrictStreamingGuard {
       const dist = (preloadLookaheadM * s) / preloadSamples;
       const sx = x + dirX * dist;
       const sz = z + dirZ * dist;
-      if (!isPointInBounds(sx, sz, WORLD_PLAYABLE_BOUNDS)) continue;
+      if (!isPointInPlayableEnvelope(sx, sz)) continue;
 
       const sampleDistrict = resolveDistrictAt(sx, sz);
       if (!this.readyDistricts.has(sampleDistrict.id)) {
@@ -435,7 +445,7 @@ export class DistrictStreamingGuard {
       const sx = x + dirX * dist;
       const sz = z + dirZ * dist;
 
-      if (!isPointInBounds(sx, sz, WORLD_PLAYABLE_BOUNDS)) {
+      if (!isPointInPlayableEnvelope(sx, sz)) {
         return {
           canProceed: false,
           holdBoundary: true,

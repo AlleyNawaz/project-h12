@@ -167,10 +167,18 @@ async function main() {
     );
 
     // First-five-minutes loop (T004): Walk forward toward Bilal Qureshi cleanly (no bush!)
+    // Use real KeyW input until reaching Bilal's prompt range (bounded at 9s wall-clock for CPU load resilience)
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(3000);
+    const bilalWalkStart = Date.now();
+    while (Date.now() - bilalWalkStart < 9000) {
+      await page.waitForTimeout(350);
+      const stepDiag = await readNormalDiagnostics(page);
+      if ((stepDiag.hud?.interactionPrompt ?? "").includes("Bilal")) {
+        break;
+      }
+    }
     await page.keyboard.up("KeyW");
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(350);
     await page.screenshot({ path: path.join(OUT_DIR, "recovery-bilal-approach.png") });
     const nearBilal = await readNormalDiagnostics(page);
 
@@ -190,7 +198,14 @@ async function main() {
 
     // Mandatory T004 Motorcycle Mount, Sustained Drive & Clean Dismount Check
     await page.keyboard.down("KeyD");
-    await page.waitForTimeout(1400);
+    const bikeWalkStart = Date.now();
+    while (Date.now() - bikeWalkStart < 6000) {
+      await page.waitForTimeout(300);
+      const stepDiag = await readNormalDiagnostics(page);
+      if ((stepDiag.hud?.interactionPrompt ?? "").includes("Press F")) {
+        break;
+      }
+    }
     await page.keyboard.up("KeyD");
     await page.waitForTimeout(300);
     const nearBike = await readNormalDiagnostics(page);
@@ -210,7 +225,15 @@ async function main() {
     const mountStartPos = mountStart.hud?.playerPosition ?? [0, 0, 0];
 
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(1800);
+    const rideStart = Date.now();
+    while (Date.now() - rideStart < 6000) {
+      await page.waitForTimeout(350);
+      const cur = await readNormalDiagnostics(page);
+      const curPos = cur.hud?.playerPosition ?? mountStartPos;
+      if (Math.hypot(curPos[0] - mountStartPos[0], curPos[2] - mountStartPos[2]) >= 10) {
+        break;
+      }
+    }
     await page.keyboard.up("KeyW");
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(OUT_DIR, "recovery-normal-vehicle-ride.png") });
@@ -274,6 +297,20 @@ async function main() {
     // =========================================================================
     // 2. T003: Route Leave/Reentry + Continue Saved Session
     // =========================================================================
+    const contConsoleErrors = [];
+    const contPageErrors = [];
+    const contHttpErrors = [];
+    const onContConsole = (msg) => {
+      if (msg.type() === "error") contConsoleErrors.push(msg.text());
+    };
+    const onContPageError = (err) => contPageErrors.push(err.message);
+    const onContResp = (res) => {
+      if (res.status() >= 400) contHttpErrors.push(`${res.status()} ${res.url()}`);
+    };
+    page.on("console", onContConsole);
+    page.on("pageerror", onContPageError);
+    page.on("response", onContResp);
+
     await page.goto(`${BASE_URL}/`, { waitUntil: "networkidle" });
     await page.goto(`${BASE_URL}/play`, { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "Continue Saved Session" }).waitFor({ state: "visible", timeout: 15000 });
@@ -282,6 +319,9 @@ async function main() {
     await page.waitForTimeout(3000);
     await page.screenshot({ path: path.join(OUT_DIR, "recovery-normal-continue.png") });
     const cont = await readNormalDiagnostics(page);
+    assert(contConsoleErrors.length === 0, `Continue scenario console errors: ${contConsoleErrors.join(" | ")}`);
+    assert(contPageErrors.length === 0, `Continue scenario page errors: ${contPageErrors.join(" | ")}`);
+    assert(contHttpErrors.length === 0, `Continue scenario HTTP errors: ${contHttpErrors.join(" | ")}`);
     assert(cont.player?.rigReady && cont.player.skinnedMeshCount > 0, "Continue player rig must be ready with SkinnedMesh");
     assert(cont.pipeline.loadedNearby60m >= 8, `Continue must keep >= 8 loaded nearby adults, got ${cont.pipeline.loadedNearby60m}`);
     assert((cont.input?.activeListenerCount ?? 99) <= 12, `Route reentry must not leak input listeners, got ${cont.input?.activeListenerCount}`);
@@ -294,7 +334,13 @@ async function main() {
       restoreDeltaM < 5.0,
       `Continue must restore near saved position (${JSON.stringify(savedPosBeforeContinue)}), got ${JSON.stringify(contPos)} (delta=${restoreDeltaM.toFixed(2)}m)`
     );
-    summary.scenarios.normalContinue = { ...cont, restoreDeltaM: Number(restoreDeltaM.toFixed(2)) };
+    summary.scenarios.normalContinue = {
+      ...cont,
+      restoreDeltaM: Number(restoreDeltaM.toFixed(2)),
+      consoleErrors: contConsoleErrors.length,
+      pageErrors: contPageErrors.length,
+      httpErrors: contHttpErrors.length,
+    };
     await ctxHigh.close();
 
     // =========================================================================
@@ -302,6 +348,16 @@ async function main() {
     // =========================================================================
     const ctxMed = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const pageMed = await ctxMed.newPage();
+    const medConsoleErrors = [];
+    const medPageErrors = [];
+    const medHttpErrors = [];
+    pageMed.on("console", (msg) => {
+      if (msg.type() === "error") medConsoleErrors.push(msg.text());
+    });
+    pageMed.on("pageerror", (err) => medPageErrors.push(err.message));
+    pageMed.on("response", (res) => {
+      if (res.status() >= 400) medHttpErrors.push(`${res.status()} ${res.url()}`);
+    });
     await pageMed.goto(`${BASE_URL}/play`, { waitUntil: "networkidle" });
     await pageMed.getByRole("button", { name: /^medium/i }).click();
     await pageMed.getByRole("button", { name: "New Exploration" }).click();
@@ -309,10 +365,18 @@ async function main() {
     await pageMed.waitForTimeout(5000);
     await pageMed.screenshot({ path: path.join(OUT_DIR, "recovery-normal-medium-t5.png") });
     const med = await readNormalDiagnostics(pageMed);
+    assert(medConsoleErrors.length === 0, `Medium scenario console errors: ${medConsoleErrors.join(" | ")}`);
+    assert(medPageErrors.length === 0, `Medium scenario page errors: ${medPageErrors.join(" | ")}`);
+    assert(medHttpErrors.length === 0, `Medium scenario HTTP errors: ${medHttpErrors.join(" | ")}`);
     assert(med.hud?.preset === "medium", `Expected medium preset, got ${med.hud?.preset}`);
     assert(med.pipeline.loadedNearby60m >= 8, `Medium preset must have >= 8 loaded nearby adults, got ${med.pipeline.loadedNearby60m}`);
     assert(med.pipeline.inCameraFrustum >= 3, `Medium preset must have >= 3 visible in opening frustum, got ${med.pipeline.inCameraFrustum}`);
-    summary.scenarios.normalMedium = med;
+    summary.scenarios.normalMedium = {
+      ...med,
+      consoleErrors: medConsoleErrors.length,
+      pageErrors: medPageErrors.length,
+      httpErrors: medHttpErrors.length,
+    };
     await ctxMed.close();
 
     // =========================================================================
@@ -320,6 +384,16 @@ async function main() {
     // =========================================================================
     const ctxLow = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const pageLow = await ctxLow.newPage();
+    const lowConsoleErrors = [];
+    const lowPageErrors = [];
+    const lowHttpErrors = [];
+    pageLow.on("console", (msg) => {
+      if (msg.type() === "error") lowConsoleErrors.push(msg.text());
+    });
+    pageLow.on("pageerror", (err) => lowPageErrors.push(err.message));
+    pageLow.on("response", (res) => {
+      if (res.status() >= 400) lowHttpErrors.push(`${res.status()} ${res.url()}`);
+    });
     await pageLow.goto(`${BASE_URL}/play`, { waitUntil: "networkidle" });
     await pageLow.getByRole("button", { name: /^low/i }).click();
     const launchBtn = pageLow.getByRole("button", { name: "New Exploration" });
@@ -328,11 +402,19 @@ async function main() {
     await pageLow.waitForTimeout(5000);
     await pageLow.screenshot({ path: path.join(OUT_DIR, "recovery-normal-low-720p-t5.png") });
     const low = await readNormalDiagnostics(pageLow);
+    assert(lowConsoleErrors.length === 0, `Low 720p scenario console errors: ${lowConsoleErrors.join(" | ")}`);
+    assert(lowPageErrors.length === 0, `Low 720p scenario page errors: ${lowPageErrors.join(" | ")}`);
+    assert(lowHttpErrors.length === 0, `Low 720p scenario HTTP errors: ${lowHttpErrors.join(" | ")}`);
     assert(low.hud?.preset === "low", `Expected low preset, got ${low.hud?.preset}`);
     assert(low.pipeline.loadedNearby60m >= 4, `Low preset must have >= 4 loaded nearby adults, got ${low.pipeline.loadedNearby60m}`);
     assert(low.pipeline.inCameraFrustum >= 2, `Low preset must have >= 2 visible in opening frustum, got ${low.pipeline.inCameraFrustum}`);
     assert((low.input?.activeListenerCount ?? 99) <= 12, `Double-click launch must keep single listener set, got ${low.input?.activeListenerCount}`);
-    summary.scenarios.normalLow720p = low;
+    summary.scenarios.normalLow720p = {
+      ...low,
+      consoleErrors: lowConsoleErrors.length,
+      pageErrors: lowPageErrors.length,
+      httpErrors: lowHttpErrors.length,
+    };
     await ctxLow.close();
 
     // =========================================================================
@@ -340,7 +422,19 @@ async function main() {
     // =========================================================================
     const ctxFail = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const pageFail = await ctxFail.newPage();
+    const retryConsoleErrors = [];
+    const retryPageErrors = [];
+    const retryHttpErrors = [];
     let interceptHtml = true;
+    pageFail.on("console", (msg) => {
+      if (!interceptHtml && msg.type() === "error") retryConsoleErrors.push(msg.text());
+    });
+    pageFail.on("pageerror", (err) => {
+      if (!interceptHtml) retryPageErrors.push(err.message);
+    });
+    pageFail.on("response", (res) => {
+      if (!interceptHtml && res.status() >= 400) retryHttpErrors.push(`${res.status()} ${res.url()}`);
+    });
     await pageFail.route("**/assets/models/characters/**", (route) => {
       if (interceptHtml) {
         return route.fulfill({
@@ -374,6 +468,9 @@ async function main() {
     await pageFail.waitForTimeout(2500);
     await pageFail.screenshot({ path: path.join(OUT_DIR, "recovery-after-retry.png") });
     const afterRetry = await readNormalDiagnostics(pageFail);
+    assert(retryConsoleErrors.length === 0, `Retry recovery console errors: ${retryConsoleErrors.join(" | ")}`);
+    assert(retryPageErrors.length === 0, `Retry recovery page errors: ${retryPageErrors.join(" | ")}`);
+    assert(retryHttpErrors.length === 0, `Retry recovery HTTP errors: ${retryHttpErrors.join(" | ")}`);
     assert(afterRetry.player?.rigReady && afterRetry.player.meshCount > 0, "Retry recovery must mount valid player rig");
     assert(afterRetry.pipeline.loadedNearby60m >= 10, `Retry recovery must load >= 10 nearby adults, got ${afterRetry.pipeline.loadedNearby60m}`);
     assert(afterRetry.pipeline.failedCount === 0, `Retry recovery must have 0 failed character loads, got ${afterRetry.pipeline.failedCount}`);
@@ -382,6 +479,9 @@ async function main() {
       errorBadgeDetected: true,
       hudBlockedOnFailure: !hudVisibleOnFailure,
       afterRetry,
+      postRetryConsoleErrors: retryConsoleErrors.length,
+      postRetryPageErrors: retryPageErrors.length,
+      postRetryHttpErrors: retryHttpErrors.length,
     };
     await ctxFail.close();
   } finally {

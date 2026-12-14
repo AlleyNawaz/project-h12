@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALL_NAMED_CAMPUS_NPCS,
+  CampusStaffRoleSchema,
+  FACULTY_AND_STAFF_NPCS,
   getH12World,
   MISSION_CATALOG,
   NpcModelKeySchema,
@@ -72,13 +75,36 @@ function isInsideBuildingCollider(x: number, z: number, building: WorldBuilding)
   return false;
 }
 
-const REAL_PUBLIC_ANCHORS = [
-  "Knowledge Commons Plaza",
+const ARRIVAL_DRIVEWAY_BOX = {
+  minX: 210,
+  maxX: 227,
+  minZ: 297,
+  maxZ: 316,
+} as const;
+
+function isInsideArrivalDriveway(x: number, z: number): boolean {
+  return (
+    x >= ARRIVAL_DRIVEWAY_BOX.minX &&
+    x <= ARRIVAL_DRIVEWAY_BOX.maxX &&
+    z >= ARRIVAL_DRIVEWAY_BOX.minZ &&
+    z <= ARRIVAL_DRIVEWAY_BOX.maxZ
+  );
+}
+
+const VERIFIED_NUST_PUBLIC_ANCHORS = [
+  "NUST Central Library",
+  "NUST Main Office",
+  "Jinnah Auditorium",
+  "SEECS",
+  "SADA",
+  "S3H",
+  "Concordia 1",
+  "Concordia 2",
+  "Sports Complex",
+  "NUST Medical Centre",
+  "Scholars Avenue",
   "Naveed's Chai & Courtyard Canteen",
-  "Civic Hall",
-  "Athletics Sports Lawn",
   "Mehr Bazaar Connector",
-  "Concordia West Pavilion",
   "South Ring Quarry Arena",
 ] as const;
 
@@ -105,20 +131,8 @@ describe("Reachable 8-character adult cast, facing, directions, and language hon
       expect(Number.isFinite(z)).toBe(true);
       expect(Number.isFinite(npc.yawRad)).toBe(true);
 
-      expect(x).toBeGreaterThanOrEqual(world.boundsLocalMeters.minX);
-      expect(x).toBeLessThanOrEqual(world.boundsLocalMeters.maxX);
-      expect(z).toBeGreaterThanOrEqual(world.boundsLocalMeters.minZ);
-      expect(z).toBeLessThanOrEqual(world.boundsLocalMeters.maxZ);
-
-      // Must NOT spawn inside any building footprint or Rapier building collider
-      for (const building of world.buildings) {
-        expect(
-          isInsideBuildingCollider(x, z, building),
-          `${npc.id} at [${x}, ${z}] must not overlap building "${building.name || building.id}"`
-        ).toBe(false);
-      }
-
-      // Action District Isolation: only South Ring Quarry characters stand inside the arena bounds
+      // Action District Isolation: disconnected arcade NPCs stand inside ACTION_ARENA_BOUNDS,
+      // while all campus NPCs stand inside finite campus world bounds and outside the arena.
       const inArena =
         x >= ACTION_ARENA_BOUNDS.minX &&
         x <= ACTION_ARENA_BOUNDS.maxX &&
@@ -127,7 +141,19 @@ describe("Reachable 8-character adult cast, facing, directions, and language hon
       if (npc.district === "south_ring_quarry") {
         expect(inArena).toBe(true);
       } else {
+        expect(x).toBeGreaterThanOrEqual(world.boundsLocalMeters.minX);
+        expect(x).toBeLessThanOrEqual(world.boundsLocalMeters.maxX);
+        expect(z).toBeGreaterThanOrEqual(world.boundsLocalMeters.minZ);
+        expect(z).toBeLessThanOrEqual(world.boundsLocalMeters.maxZ);
         expect(inArena).toBe(false);
+      }
+
+      // Must NOT spawn inside any building footprint or Rapier building collider
+      for (const building of world.buildings) {
+        expect(
+          isInsideBuildingCollider(x, z, building),
+          `${npc.id} at [${x}, ${z}] must not overlap building "${building.name || building.id}"`
+        ).toBe(false);
       }
     }
 
@@ -254,12 +280,12 @@ describe("Reachable 8-character adult cast, facing, directions, and language hon
       expect(npc.directionsHint!).not.toContain("\u2014");
       hints.add(npc.directionsHint!);
 
-      const matchedAnchors = REAL_PUBLIC_ANCHORS.filter((anchor) =>
+      const matchedAnchors = VERIFIED_NUST_PUBLIC_ANCHORS.filter((anchor) =>
         npc.directionsHint!.includes(anchor)
       );
       expect(
         matchedAnchors.length,
-        `${npc.id} directionsHint must reference at least one real public H-12 anchor`
+        `${npc.id} directionsHint must reference at least one verified public NUST H-12 anchor`
       ).toBeGreaterThanOrEqual(1);
     }
 
@@ -270,5 +296,116 @@ describe("Reachable 8-character adult cast, facing, directions, and language hon
     delete withoutHint.directionsHint;
     const parsedWithoutHint = StoryNpcSchema.safeParse(withoutHint);
     expect(parsedWithoutHint.success).toBe(true);
+  });
+
+  it("M23: validates all 6 FACULTY_AND_STAFF_NPCS and all 14 ALL_NAMED_CAMPUS_NPCS have clear non-overlapping exterior spawns", () => {
+    const world = getH12World();
+    expect(FACULTY_AND_STAFF_NPCS).toHaveLength(6);
+    expect(ALL_NAMED_CAMPUS_NPCS).toHaveLength(14);
+
+    const staffRoles = new Set(FACULTY_AND_STAFF_NPCS.map((staff) => staff.staffRole));
+    expect(staffRoles).toEqual(
+      new Set(["lecturer", "professor", "nurse", "coach", "shuttle_driver", "cafeteria_staff"])
+    );
+
+    const staffGreetings = new Set<string>();
+    const staffHints = new Set<string>();
+
+    for (const staff of FACULTY_AND_STAFF_NPCS) {
+      expect(CampusStaffRoleSchema.safeParse(staff.staffRole).success).toBe(true);
+      expect(staff.age).toBeGreaterThanOrEqual(18);
+      expect(staff.age).toBeGreaterThanOrEqual(24);
+      expect(NpcModelKeySchema.safeParse(staff.modelKey).success).toBe(true);
+      expect(staff.languageReviewStatus).toBe("draft_pending_reviewer");
+      expect(staff.directionsHint).toBeDefined();
+      staffGreetings.add(staff.greeting);
+      staffHints.add(staff.directionsHint!);
+
+      const matchedAnchors = VERIFIED_NUST_PUBLIC_ANCHORS.filter((anchor) =>
+        staff.directionsHint!.includes(anchor)
+      );
+      expect(
+        matchedAnchors.length,
+        `${staff.id} directionsHint must reference verified public NUST H-12 anchors`
+      ).toBeGreaterThanOrEqual(1);
+
+      const copy = [
+        staff.name,
+        staff.role,
+        staff.greeting,
+        staff.directionsHint ?? "",
+        ...staff.dialogueLines,
+        staff.relationshipGreetings?.warm ?? "",
+        staff.relationshipGreetings?.neutral ?? "",
+        staff.relationshipGreetings?.cool ?? "",
+      ];
+      for (const text of copy) {
+        expect(text).not.toContain("\u2014");
+      }
+      for (const node of staff.dialogueNodes ?? []) {
+        expect(node.text).not.toContain("\u2014");
+        if (node.urduDraftText) expect(node.urduDraftText).not.toContain("\u2014");
+        for (const choice of node.choices ?? []) {
+          expect(choice.label).not.toContain("\u2014");
+          expect(choice.replyText).not.toContain("\u2014");
+        }
+      }
+    }
+    expect(staffGreetings.size).toBe(6);
+    expect(staffHints.size).toBe(6);
+
+    // Every named NPC across STORY_NPCS + FACULTY_AND_STAFF_NPCS must clear buildings, driveway (except Bilal), and peers
+    for (const npc of ALL_NAMED_CAMPUS_NPCS) {
+      const [x, y, z] = npc.position;
+      expect(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)).toBe(true);
+      if (npc.district !== "south_ring_quarry") {
+        expect(x).toBeGreaterThanOrEqual(world.boundsLocalMeters.minX);
+        expect(x).toBeLessThanOrEqual(world.boundsLocalMeters.maxX);
+        expect(z).toBeGreaterThanOrEqual(world.boundsLocalMeters.minZ);
+        expect(z).toBeLessThanOrEqual(world.boundsLocalMeters.maxZ);
+      }
+
+      for (const building of world.buildings) {
+        expect(
+          isInsideBuildingCollider(x, z, building),
+          `${npc.id} at [${x}, ${z}] must not overlap building "${building.name || building.id}"`
+        ).toBe(false);
+      }
+
+      if (npc.id === "npc_bilal") {
+        expect(npc.position).toEqual([221.5, 0.0, 297.0]);
+      } else {
+        expect(
+          isInsideArrivalDriveway(x, z),
+          `${npc.id} at [${x}, ${z}] must stay outside arrival driveway [210..227, 297..316]`
+        ).toBe(false);
+      }
+
+      const inArena =
+        x >= ACTION_ARENA_BOUNDS.minX &&
+        x <= ACTION_ARENA_BOUNDS.maxX &&
+        z >= ACTION_ARENA_BOUNDS.minZ &&
+        z <= ACTION_ARENA_BOUNDS.maxZ;
+      if (npc.district === "south_ring_quarry") {
+        expect(inArena).toBe(true);
+      } else {
+        expect(inArena).toBe(false);
+      }
+    }
+
+    for (let i = 0; i < ALL_NAMED_CAMPUS_NPCS.length; i += 1) {
+      for (let j = i + 1; j < ALL_NAMED_CAMPUS_NPCS.length; j += 1) {
+        const a = ALL_NAMED_CAMPUS_NPCS[i]!;
+        const b = ALL_NAMED_CAMPUS_NPCS[j]!;
+        const spacing = Math.hypot(
+          a.position[0] - b.position[0],
+          a.position[2] - b.position[2]
+        );
+        expect(
+          spacing,
+          `${a.id} and ${b.id} must have clear non-overlapping spawns (got ${spacing.toFixed(2)} m)`
+        ).toBeGreaterThanOrEqual(3.0);
+      }
+    }
   });
 });

@@ -11,6 +11,7 @@ import {
   PLAYER_GAZE_RANGE_M,
   PLAYER_PERSONAL_SPACING_M,
   RAIN_SHELTER_THRESHOLD,
+  STUDENT_HEIGHT_SCALE_RANGE,
   STUCK_RECOVERY_THRESHOLD_SEC,
   classifyStudentLodTier,
   resolveScheduleWindow,
@@ -100,6 +101,75 @@ describe("CampusScheduleSystem", () => {
     );
     expect(CAFETERIA_SEAT_SPOTS).toHaveLength(6);
     expect(CAMPUS_SPINE_BOUNDS).toEqual({ minX: 160, maxX: 270, minZ: -170, maxZ: 340 });
+  });
+
+  it("uses verified public NUST venue labels and includes diverse Pakistani & international exchange students without nearby clones (M22, M25)", () => {
+    const anchorLabels = CAMPUS_ACTIVITY_ANCHORS.map((a) => a.label);
+    const joinedLabels = anchorLabels.join("\n");
+
+    for (const legacy of [
+      "Knowledge Commons",
+      "Civic Hall",
+      "Concordia Commons",
+      "Concordia Pavilion",
+      "Concordia West",
+      "Athletics Sports Lawn",
+    ]) {
+      expect(joinedLabels).not.toContain(legacy);
+    }
+    for (const label of anchorLabels) {
+      expect(label).not.toContain("\u2014");
+    }
+
+    for (const verifiedLandmark of [
+      "NUST Central Library",
+      "NUST Main Office",
+      "Jinnah Auditorium",
+      "Concordia 1",
+      "Concordia 2",
+      "SEECS",
+      "SADA",
+      "Sports Complex",
+      "NUST Medical Centre",
+    ]) {
+      expect(joinedLabels).toContain(verifiedLandmark);
+    }
+
+    const system = new CampusScheduleSystem({ initialTimeOfDayHours: 17.1 });
+    const agents = system.getAgents();
+
+    const names = new Set(agents.map((a) => a.name));
+    const hometowns = new Set(agents.map((a) => a.hometown));
+    const outfits = new Set(agents.map((a) => a.outfitStyle));
+    const heightScales = new Set(agents.map((a) => a.heightScale));
+    const exchangeStudents = agents.filter((a) => a.isExchangeStudent);
+    const pakistaniStudents = agents.filter((a) => !a.isExchangeStudent);
+
+    expect(names.size).toBe(24);
+    expect(outfits.size).toBe(24);
+    expect(heightScales.size).toBeGreaterThanOrEqual(10);
+    expect(exchangeStudents.length).toBeGreaterThanOrEqual(4);
+    expect(pakistaniStudents.length).toBeGreaterThanOrEqual(16);
+
+    for (const city of ["Lahore", "Karachi", "Quetta", "Gilgit", "Peshawar", "Multan", "Islamabad"]) {
+      expect(hometowns.has(city)).toBe(true);
+    }
+    for (const intlCity of ["Kuala Lumpur", "Nairobi", "Ankara"]) {
+      expect(hometowns.has(intlCity)).toBe(true);
+    }
+
+    for (const agent of agents) {
+      expect(agent.heightScale).toBeGreaterThanOrEqual(STUDENT_HEIGHT_SCALE_RANGE.min);
+      expect(agent.heightScale).toBeLessThanOrEqual(STUDENT_HEIGHT_SCALE_RANGE.max);
+      expect(agent.academicSchool.length).toBeGreaterThanOrEqual(3);
+    }
+
+    // Focal 8 opening-plaza students have completely distinct modelKeys, outfits, and non-identical heights (M22-T04)
+    const focalEight = agents.slice(0, 8);
+    expect(new Set(focalEight.map((a) => a.modelKey)).size).toBe(8);
+    expect(new Set(focalEight.map((a) => a.outfitStyle)).size).toBe(8);
+    expect(new Set(focalEight.map((a) => a.heightScale)).size).toBe(8);
+    expect(focalEight.some((a) => a.isExchangeStudent)).toBe(true);
   });
 
   it("populates the 08:00-09:00 class-change window with >= 12 visible students across >= 4 distinct activities on the focal spine (NP-13)", () => {
@@ -973,12 +1043,12 @@ describe("DistrictPolicy, WeatherGrip & DistrictStreamingGuard", () => {
     expect(resolveDistrictAt(224, 311).policy).toBe("campus_peaceful");
     expect(isActionAllowedAt(224, 311)).toBe(false);
 
-    // Isolated fictional South Ring Quarry Arena (X: [-390..-250], Z: [350..470])
-    expect(resolveDistrictAt(-320, 410).id).toBe("south_ring_quarry");
-    expect(resolveDistrictAt(-320, 410).policy).toBe("action_arena");
-    expect(isActionAllowedAt(-320, 410)).toBe(true);
-    expect(isActionAllowedAt(-250, 350)).toBe(true);
-    expect(isActionAllowedAt(-249.5, 350)).toBe(false);
+    // Disconnected fictional arcade district (X: [4860..5040], Z: [4860..5040])
+    expect(resolveDistrictAt(4950, 4950).id).toBe("south_ring_quarry");
+    expect(resolveDistrictAt(4950, 4950).policy).toBe("action_arena");
+    expect(isActionAllowedAt(4950, 4950)).toBe(true);
+    expect(isActionAllowedAt(5040, 4860)).toBe(true);
+    expect(isActionAllowedAt(5040.5, 4860)).toBe(false);
 
     // Fictional Mehr Bazaar hub (X: [-120..40], Z: [220..320])
     expect(resolveDistrictAt(-16, 268).id).toBe("mehr_bazaar");
@@ -1040,9 +1110,9 @@ describe("DistrictPolicy, WeatherGrip & DistrictStreamingGuard", () => {
     expect(insideCampus.holdBoundary).toBe(false);
     expect(insideCampus.feedbackMessage).toBeNull();
 
-    // Fast motorcycle (24 m/s) approaching unloaded South Ring Quarry Arena from east boundary (-242, 400 -> west)
+    // Fast motorcycle (24 m/s) approaching unloaded disconnected arcade district from east boundary (5048, 4950 -> west)
     const approachingUnloaded = guard.evaluateApproach({
-      position: [-242, 400],
+      position: [5048, 4950],
       velocity: [-24, 0],
     });
     expect(approachingUnloaded.canProceed).toBe(false);
@@ -1057,7 +1127,7 @@ describe("DistrictPolicy, WeatherGrip & DistrictStreamingGuard", () => {
     // Once streaming loader marks district ready, bike proceeds smoothly
     guard.markDistrictReady("south_ring_quarry");
     const afterReady = guard.evaluateApproach({
-      position: [-242, 400],
+      position: [5048, 4950],
       velocity: [-24, 0],
     });
     expect(afterReady.canProceed).toBe(true);

@@ -1,14 +1,26 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ALL_NAMED_CAMPUS_NPCS,
+  CAMPUS_BICYCLE_SPEC,
   COMMUTER_MOTORCYCLE_SPEC,
+  ELECTRIC_SHUTTLE_SPEC,
+  FACULTY_AND_STAFF_NPCS,
   getH12World,
   sampleTerrainHeight,
   VEHICLE_FIXTURE_SPECS,
   VEHICLE_SPECS,
+  type AnyVehicleSpec,
   type H12WorldData,
   type VehicleSpec,
 } from "@h12/content";
-import { FixedStepClock } from "@h12/gameplay";
+import {
+  ACTION_ARENA_CENTER,
+  ACTION_ARENA_ENTRY,
+  CampusShuttleSystem,
+  FixedStepClock,
+} from "@h12/gameplay";
 import { PhysicsWorld } from "../packages/engine/src/physics/PhysicsWorld";
 import {
   DEFAULT_TELEMETRY_RING_CAPACITY,
@@ -16,6 +28,14 @@ import {
   VehicleTelemetryRing,
   type VehicleTelemetrySample,
 } from "../packages/engine/src/physics/VehicleTelemetry";
+import { NpcAndTrafficSystem } from "../packages/engine/src/entities/NpcAndTrafficSystem";
+import {
+  clearCharacterTemplateCache,
+  parseCharacterGlbBuffer,
+  setCharacterTemplateLoader,
+} from "../packages/engine/src/entities/RiggedCharacter";
+import { ShuttleVisualSystem } from "../packages/engine/src/entities/ShuttleVisualSystem";
+import { THREE } from "../packages/engine/src/entities/VehicleFactory";
 
 const FIXED_DT = 1 / 60;
 
@@ -55,14 +75,14 @@ function makeClearWorldData(): H12WorldData {
  * Spawns a clean flat testing pad elevated above the terrain heightfield so curb heights,
  * ramp angles, straight-line drift, and braking distances can be measured with exact level geometry.
  */
-async function createFlatPadVehicleWorld(
-  baseSpec: VehicleSpec,
+async function createFlatPadVehicleWorld<T extends AnyVehicleSpec>(
+  baseSpec: T,
   startX = 0,
   startZ = 0,
   yawRad = 0
-): Promise<{ physics: PhysicsWorld; deckY: number; spec: VehicleSpec }> {
+): Promise<{ physics: PhysicsWorld; deckY: number; spec: T }> {
   const worldData = makeClearWorldData();
-  const spec: VehicleSpec = {
+  const spec: T = {
     ...baseSpec,
     spawnPosition: [startX, 0, startZ],
     spawnYawRad: yawRad,
@@ -1193,4 +1213,333 @@ describe("Motorcycle Physics & Diagnostics (A08..A15, A19, A65, PH-04..PH-17)", 
       }
     }
   });
+});
+
+describe("Campus Bicycle Physics, Disconnected Arcade Floor & ShuttleVisualSystem (M07, M08, M27, M28, M34)", () => {
+  it("M07 & M08: CAMPUS_BICYCLE_SPEC spawns, accelerates cleanly, steers smoothly, brakes to zero, and has zero floor guards", async () => {
+    const { physics, spec } = await createFlatPadVehicleWorld(CAMPUS_BICYCLE_SPEC, 0, 50, 0);
+    try {
+      const initialVeh = physics.getVehicleState(spec.id);
+      expect(initialVeh).toBeDefined();
+      expect(initialVeh!.spec.vehicleClass).toBe("bicycle");
+
+      // 1. Agile low-mass pedaling acceleration without flipping or stalling
+      let reached20KmhSec: number | null = null;
+      let maxSpeedMs = 0;
+      let minUpY = 1;
+
+      for (let i = 1; i <= 240; i++) {
+        physics.stepVehicles(FIXED_DT, spec.id, 1.0, 0, false);
+        physics.stepSimulation(FIXED_DT);
+        const veh = physics.getVehicleState(spec.id)!;
+        maxSpeedMs = Math.max(maxSpeedMs, veh.speedMs);
+        minUpY = Math.min(minUpY, quatUpY(veh.quaternion));
+        if (reached20KmhSec === null && veh.speedMs * 3.6 >= 20) {
+          reached20KmhSec = i * FIXED_DT;
+        }
+      }
+
+      expect(reached20KmhSec).not.toBeNull();
+      expect(reached20KmhSec!).toBeLessThanOrEqual(4.0);
+      expect(maxSpeedMs).toBeGreaterThanOrEqual(6.5);
+      expect(maxSpeedMs).toBeLessThanOrEqual(CAMPUS_BICYCLE_SPEC.maxSpeedMs + 1.0);
+      expect(minUpY).toBeGreaterThan(0.88);
+
+      // Verify 2-wheel centerline contact model invariants
+      const accelVeh = physics.getVehicleState(spec.id)!;
+      const accelTel = physics.getVehicleTelemetry(spec.id);
+      const accelLatest = accelTel.ring[accelTel.ring.length - 1]!;
+      expect(accelLatest.groundedWheels).toBe(2);
+      expect(accelLatest.wheelContactFraction).toBe(1);
+      expect(accelVeh.wheelCompressions[0]).toBeCloseTo(accelVeh.wheelCompressions[1], 6);
+      expect(accelVeh.wheelCompressions[2]).toBeCloseTo(accelVeh.wheelCompressions[3], 6);
+
+      // 2. Smooth right then left steering stays upright without wobbling or tipping
+      const yawBeforeRight = quatForwardYaw(accelVeh.quaternion);
+      for (let i = 0; i < 50; i++) {
+        physics.stepVehicles(FIXED_DT, spec.id, 0.7, 0.85, false);
+        physics.stepSimulation(FIXED_DT);
+        minUpY = Math.min(minUpY, quatUpY(physics.getVehicleState(spec.id)!.quaternion));
+      }
+      const yawAfterRight = quatForwardYaw(physics.getVehicleState(spec.id)!.quaternion);
+      const rightTurnDelta = Math.abs(
+        Math.atan2(
+          Math.sin(yawAfterRight - yawBeforeRight),
+          Math.cos(yawAfterRight - yawBeforeRight)
+        )
+      );
+      expect(rightTurnDelta).toBeGreaterThan(0.3);
+
+      for (let i = 0; i < 50; i++) {
+        physics.stepVehicles(FIXED_DT, spec.id, 0.7, -0.85, false);
+        physics.stepSimulation(FIXED_DT);
+        minUpY = Math.min(minUpY, quatUpY(physics.getVehicleState(spec.id)!.quaternion));
+      }
+      expect(minUpY).toBeGreaterThan(0.86);
+
+      // 3. Gentle brake curve brings bicycle smoothly to zero without instant reverse snap
+      let sawBraking = false;
+      let sawInstantReverse = false;
+      let stopped = false;
+      for (let i = 0; i < 240; i++) {
+        physics.stepVehicles(FIXED_DT, spec.id, -1.0, 0, false);
+        physics.stepSimulation(FIXED_DT);
+        const veh = physics.getVehicleState(spec.id)!;
+        if (veh.braking) sawBraking = true;
+        if (veh.speedMs < -0.1) sawInstantReverse = true;
+        if (veh.speedMs <= 0.12) {
+          stopped = true;
+          break;
+        }
+      }
+      expect(sawBraking).toBe(true);
+      expect(sawInstantReverse).toBe(false);
+      expect(stopped).toBe(true);
+
+      const finalTel = physics.getVehicleTelemetry(spec.id);
+      expect(finalTel.floorGuardCount).toBe(0);
+      expect(finalTel.terrainFallbackCount).toBe(0);
+      expect(finalTel.boundaryCorrectionCount).toBe(0);
+      expect(finalTel.freeze.suspectedFreeze).toBe(false);
+    } finally {
+      physics.dispose();
+    }
+  });
+
+  it("M34-T01: PhysicsWorld registers disconnected Fictional Arcade [4840..5060] floor collider with seamless raycastGround, on-foot & vehicle support", async () => {
+    const worldData = getH12World();
+    const specs: readonly AnyVehicleSpec[] = [
+      ...VEHICLE_FIXTURE_SPECS,
+      CAMPUS_BICYCLE_SPEC,
+      ELECTRIC_SHUTTLE_SPEC,
+    ];
+    const physics = await PhysicsWorld.create(worldData, specs);
+    try {
+      // Both bicycle and electric_shuttle specs spawned cleanly via AnyVehicleSpec[]
+      expect(physics.getVehicleState(CAMPUS_BICYCLE_SPEC.id)).toBeDefined();
+      expect(physics.getVehicleState(ELECTRIC_SHUTTLE_SPEC.id)).toBeDefined();
+
+      // 1. Campus raycastGround hits heightfield matching sampleTerrainHeight
+      const campusHit = physics.raycastGround(224.43, 311.2);
+      expect(campusHit.hit).toBe(true);
+      expect(Math.abs(campusHit.y - sampleTerrainHeight(224.43, 311.2))).toBeLessThan(0.15);
+      expect(campusHit.normal.y).toBeGreaterThan(0.85);
+
+      // 2. Disconnected arcade raycastGround hits static floor box across [4840..5060]
+      const expectedArcadeY = sampleTerrainHeight(ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2]);
+      expect(physics.getArcadeFloorY()).toBeCloseTo(expectedArcadeY, 5);
+
+      const arcadeProbeCoords: ReadonlyArray<readonly [number, number]> = [
+        [ACTION_ARENA_CENTER[0], ACTION_ARENA_CENTER[2]],
+        [ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2]],
+        [4850, 4850],
+        [5050, 5050],
+      ];
+      for (const [ax, az] of arcadeProbeCoords) {
+        const hit = physics.raycastGround(ax, az);
+        expect(hit.hit).toBe(true);
+        expect(Math.abs(hit.y - expectedArcadeY)).toBeLessThan(0.05);
+        expect(hit.normal.y).toBeGreaterThan(0.99);
+      }
+
+      // 3. Player teleported into disconnected arcade stays grounded & inside [4840..5060] when walking
+      const safeArcade = physics.validateSafeOnFootPosition(
+        ACTION_ARENA_ENTRY[0],
+        ACTION_ARENA_ENTRY[2]
+      );
+      expect(safeArcade.ok).toBe(true);
+      expect(Math.abs(safeArcade.position.y - expectedArcadeY)).toBeLessThan(0.1);
+
+      physics.teleportPlayer(ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2], 0);
+      physics.stepVehicles(FIXED_DT, null, 0, 0, false);
+      physics.stepSimulation(FIXED_DT);
+      // Settle player capsule onto the static arcade floor box after teleport (stepping parked vehicles like H12Engine)
+      for (let i = 0; i < 15; i++) {
+        physics.stepPlayerOnFoot(FIXED_DT, 0, 0, Math.PI, false, false, false);
+        physics.stepVehicles(FIXED_DT, null, 0, 0, false);
+        physics.stepSimulation(FIXED_DT);
+      }
+      for (let i = 0; i < 45; i++) {
+        const out = physics.stepPlayerOnFoot(FIXED_DT, 1, 0, Math.PI, false, false, false);
+        physics.stepVehicles(FIXED_DT, null, 0, 0, false);
+        physics.stepSimulation(FIXED_DT);
+        expect(out.grounded).toBe(true);
+        expect(out.position.x).toBeGreaterThanOrEqual(4844);
+        expect(out.position.x).toBeLessThanOrEqual(5056);
+        expect(out.position.z).toBeGreaterThanOrEqual(4844);
+        expect(out.position.z).toBeLessThanOrEqual(5056);
+        expect(Math.abs(out.position.y - expectedArcadeY)).toBeLessThan(0.35);
+      }
+
+      // 4. Driving a vehicle inside the disconnected arcade runs on static floor collider with zero guards
+      const bikeSpec = CAMPUS_BICYCLE_SPEC;
+      const eqComp = Math.min(0.95, 9.81 / (1.12 * bikeSpec.suspensionStiffness));
+      const restHeight =
+        bikeSpec.heightM * 0.25 +
+        (1 - eqComp) * bikeSpec.suspensionRestM +
+        bikeSpec.wheelRadiusM +
+        0.14;
+      physics.resetVehicleControlState(bikeSpec.id, {
+        x: ACTION_ARENA_CENTER[0],
+        y: expectedArcadeY + restHeight,
+        z: ACTION_ARENA_CENTER[2],
+        yawRad: 0,
+      });
+
+      for (let i = 0; i < 90; i++) {
+        physics.stepVehicles(FIXED_DT, bikeSpec.id, 1.0, 0.1, false);
+        physics.stepSimulation(FIXED_DT);
+      }
+      const arcadeBike = physics.getVehicleState(bikeSpec.id)!;
+      const arcadeTel = physics.getVehicleTelemetry(bikeSpec.id);
+      expect(arcadeBike.position.x).toBeGreaterThanOrEqual(4845);
+      expect(arcadeBike.position.z).toBeGreaterThanOrEqual(4845);
+      expect(arcadeBike.speedMs).toBeGreaterThan(3.0);
+      expect(arcadeTel.floorGuardCount).toBe(0);
+      expect(arcadeTel.terrainFallbackCount).toBe(0);
+      expect(arcadeTel.boundaryCorrectionCount).toBe(0);
+
+      const exitRes = physics.findSafeExitPosition(bikeSpec.id);
+      expect(exitRes.ok).toBe(true);
+      if (exitRes.ok) {
+        expect(Math.abs(exitRes.position.y - expectedArcadeY)).toBeLessThan(0.25);
+      }
+    } finally {
+      physics.dispose();
+    }
+  });
+
+  it("M27 & M28: ShuttleVisualSystem syncs shuttles, wheels, live LED signboard, passenger pool, player seat transform & obstacles", () => {
+    const scene = new THREE.Scene();
+    const shuttleSim = new CampusShuttleSystem();
+    const visuals = new ShuttleVisualSystem(scene);
+
+    try {
+      const snap1 = shuttleSim.step(1 / 60, { timeOfDayHours: 17.1 });
+      visuals.sync(snap1.shuttles, 1 / 60);
+
+      expect(visuals.getShuttleIds()).toEqual(["shuttle_green_1", "shuttle_green_2"]);
+      const obstacles = visuals.getShuttleObstacles();
+      expect(obstacles).toHaveLength(2);
+      expect(obstacles[0]!.radiusM).toBeGreaterThan(1.5);
+
+      const firstShuttle = snap1.shuttles[0]!;
+      const shuttleVisual = visuals.getShuttleVisual(firstShuttle.id)!;
+      expect(shuttleVisual).toBeTruthy();
+
+      // Grounded near sampleTerrainHeight
+      const expectedY = sampleTerrainHeight(firstShuttle.position[0], firstShuttle.position[1]);
+      expect(Math.abs(shuttleVisual.group.position.y - expectedY)).toBeLessThan(0.4);
+
+      // Advance simulation & verify wheel rotation + player seat transform alignment
+      const wheelRotBefore = shuttleVisual.wheels[0]!.rotation.x;
+      const snap2 = shuttleSim.step(0.5, { timeOfDayHours: 17.1 });
+      visuals.sync(snap2.shuttles, 0.5);
+      expect(shuttleVisual.wheels[0]!.rotation.x).not.toBeCloseTo(wheelRotBefore, 3);
+
+      // LED signboard reflects shuttle next stop & available seats
+      const signState = shuttleVisual.getLastDestinationSignText();
+      expect(signState.openSeats).toBe(snap2.shuttles[0]!.availableSeats);
+      expect(signState.stopName.length).toBeGreaterThan(0);
+
+      // Player seat transform returns exact world position, quaternion & forward yaw aligned with shuttle
+      const seatTransform = visuals.getPlayerSeatTransform("shuttle_green_1", 2);
+      expect(seatTransform).not.toBeNull();
+      expect(Number.isFinite(seatTransform!.position.x)).toBe(true);
+      expect(Number.isFinite(seatTransform!.position.y)).toBe(true);
+      expect(Number.isFinite(seatTransform!.position.z)).toBe(true);
+      expect(seatTransform!.position.y).toBeGreaterThan(expectedY + 0.5);
+      expect(Number.isFinite(seatTransform!.yawRad)).toBe(true);
+      expect(visuals.getPlayerSeatTransform("shuttle_green_1", 99)).toBeNull();
+      expect(visuals.getPlayerSeatTransform("missing_shuttle", 0)).toBeNull();
+
+      // Player occupied seat hides NPC avatar while keeping other occupied NPC seats visible
+      const mockPlayerBoardedShuttle = {
+        ...snap2.shuttles[0]!,
+        seats: ["npc_a", "player", null, "npc_b", null, null] as readonly (string | null)[],
+        playerBoarded: true,
+        playerSeatIndex: 1,
+        availableSeats: 3,
+      };
+      visuals.sync([mockPlayerBoardedShuttle, snap2.shuttles[1]!], 1 / 60);
+      expect(shuttleVisual.passengerSeatAnchors[0]!.children[0]!.visible).toBe(true);
+      expect(shuttleVisual.passengerSeatAnchors[1]!.children[0]!.visible).toBe(false);
+      expect(shuttleVisual.passengerSeatAnchors[2]!.children[0]!.visible).toBe(false);
+      expect(shuttleVisual.passengerSeatAnchors[3]!.children[0]!.visible).toBe(true);
+      expect(shuttleVisual.getLastDestinationSignText().openSeats).toBe(3);
+    } finally {
+      visuals.dispose(scene);
+    }
+
+    expect(visuals.getShuttleObstacles()).toEqual([]);
+    expect(scene.getObjectByName("H12_ElectricShuttles")).toBeUndefined();
+  });
+
+  it("M22 & M23: NpcAndTrafficSystem spawns all 14 named campus NPCs (8 story + 6 faculty/staff), keeps npc_faraz in arcade, and applies varied student body proportions", async () => {
+    const publicRoot = path.resolve(import.meta.dirname, "../apps/web/public");
+    setCharacterTemplateLoader(async (modelUrl: string) => {
+      const relPath = modelUrl.replace(/^\/+/, "");
+      const fileBuffer = await fs.readFile(path.join(publicRoot, relPath));
+      const arrayBuffer = fileBuffer.buffer.slice(
+        fileBuffer.byteOffset,
+        fileBuffer.byteOffset + fileBuffer.byteLength
+      );
+      return parseCharacterGlbBuffer(arrayBuffer);
+    });
+
+    const worldData = getH12World();
+    const scene = new THREE.Scene();
+    const spawnPos = new THREE.Vector3(
+      worldData.spawnPoint[0],
+      sampleTerrainHeight(worldData.spawnPoint[0], worldData.spawnPoint[2]),
+      worldData.spawnPoint[2]
+    );
+    const system = new NpcAndTrafficSystem(scene, worldData, 24, 0);
+
+    try {
+      const readiness = await system.waitForFocalPopulationReady({
+        minStoryNpcs: 4,
+        minPedestrians: 8,
+        timeoutMs: 10_000,
+      });
+      expect(readiness.ok).toBe(true);
+      expect(readiness.storyReady).toBe(4);
+      expect(readiness.storyFailed).toBe(0);
+
+      system.update(FIXED_DT, spawnPos, 0.85, { timeOfDayHours: 17.1, rainIntensity: 0 });
+      const report = system.getPopulationPipelineReport(undefined, spawnPos);
+      expect(report.loadedStoryNpcs).toBe(ALL_NAMED_CAMPUS_NPCS.length);
+      expect(report.loadedStoryNpcs).toBe(14);
+
+      // Every one of the 6 faculty/staff NPCs is mounted in the scene
+      for (const staff of FACULTY_AND_STAFF_NPCS) {
+        const grp = scene.getObjectByName(`StoryNpc_${staff.id}`);
+        expect(grp).toBeDefined();
+      }
+
+      // Faraz remains inside the disconnected arcade district [4950, _, 4892]
+      const farazGroup = scene.getObjectByName("StoryNpc_npc_faraz");
+      expect(farazGroup).toBeDefined();
+      expect(farazGroup!.position.x).toBeCloseTo(4950, 1);
+      expect(farazGroup!.position.z).toBeCloseTo(4892, 1);
+
+      // Scheduled students exhibit authentic height & shoulder proportion variation
+      const heightScales = new Set<string>();
+      const shoulderScales = new Set<string>();
+      scene.traverse((obj) => {
+        if (!obj.name.startsWith("Pedestrian_stu_")) return;
+        const charRoot = obj.getObjectByName("RiggedCharacterRoot");
+        const wrapper = charRoot?.children[0];
+        if (!wrapper) return;
+        heightScales.add(wrapper.scale.y.toFixed(3));
+        shoulderScales.add(wrapper.scale.x.toFixed(3));
+      });
+      expect(heightScales.size).toBeGreaterThanOrEqual(6);
+      expect(shoulderScales.size).toBeGreaterThanOrEqual(6);
+    } finally {
+      system.dispose(scene);
+      setCharacterTemplateLoader(null);
+      clearCharacterTemplateCache();
+    }
+  }, 30_000);
 });

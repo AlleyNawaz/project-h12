@@ -222,9 +222,11 @@ async function main() {
     assert(httpErrors.length === 0, `HTTP errors: ${httpErrors.join(" | ")}`);
     assert(pageErrors.length === 0, `Page errors: ${pageErrors.join(" | ")}`);
 
+    const buildIdentity = await page.evaluate(() => window.__H12_BUILD_IDENTITY__ ?? null);
     const report = {
       status: "PASS",
       browser: executablePath ?? "bundled-chromium",
+      buildIdentity,
       results,
       consoleErrors,
       httpErrors,

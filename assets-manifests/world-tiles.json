@@ -2,19 +2,19 @@
   "schemaVersion": "1.0.0",
   "worldVersion": "h12-central-v1",
   "tileSizeMeters": 128.0,
-  "contentHash": "e416a62261878ba80516f7b21fd9ffab879eea61d2f17c5c07cd9e58f410cf80",
+  "contentHash": "77eb0c75af157c31084317ce809c79aea522990fabe7e7ce41e16b9e3ba25947",
   "sourceRef": "SRC-OSM-H12",
   "attribution": "\u00a9 OpenStreetMap contributors (ODbL 1.0)",
   "stats": {
-    "buildings": 62,
+    "buildings": 66,
     "roads": 115,
     "footways": 150,
     "greenZones": 25,
-    "sportsPitches": 8,
+    "sportsPitches": 7,
     "waterBodies": 1,
-    "trees": 566,
+    "trees": 547,
     "tiles": 65,
-    "filteredPrivateWays": 32
+    "filteredPrivateWays": 35
   },
   "tiles": [
     {
@@ -470,12 +470,14 @@
         "minZ": -384.0,
         "maxZ": -256.0
       },
-      "buildingIds": [],
+      "buildingIds": [
+        "bld_rel_16441515"
+      ],
       "roadIds": [
         "road_1213411466",
         "road_209844121"
       ],
-      "treeCount": 12
+      "treeCount": 7
     },
     {
       "tileId": "tile_-1_-2",
@@ -655,14 +657,15 @@
         "maxZ": 128.0
       },
       "buildingIds": [
-        "bld_1213442946"
+        "bld_1213442946",
+        "bld_rel_16441514"
       ],
       "roadIds": [
         "road_1213411448",
         "road_1213411449",
         "road_1213411450"
       ],
-      "treeCount": 11
+      "treeCount": 1
     },
     {
       "tileId": "tile_0_1",
@@ -680,7 +683,7 @@
         "bld_661630147"
       ],
       "roadIds": [],
-      "treeCount": 8
+      "treeCount": 7
     },
     {
       "tileId": "tile_0_2",
@@ -763,7 +766,6 @@
         "maxZ": 0.0
       },
       "buildingIds": [
-        "bld_1364559421",
         "bld_209832837"
       ],
       "roadIds": [
@@ -773,7 +775,7 @@
         "road_760452108",
         "road_760452109"
       ],
-      "treeCount": 6
+      "treeCount": 7
     },
     {
       "tileId": "tile_1_0",
@@ -840,11 +842,13 @@
         "minZ": 384.0,
         "maxZ": 512.0
       },
-      "buildingIds": [],
+      "buildingIds": [
+        "bld_authored_medical_centre"
+      ],
       "roadIds": [
         "road_1213450033"
       ],
-      "treeCount": 9
+      "treeCount": 8
     },
     {
       "tileId": "tile_2_-4",
@@ -856,7 +860,9 @@
         "minZ": -512.0,
         "maxZ": -384.0
       },
-      "buildingIds": [],
+      "buildingIds": [
+        "bld_1359812880"
+      ],
       "roadIds": [
         "road_1213411480"
       ],
@@ -872,9 +878,11 @@
         "minZ": -384.0,
         "maxZ": -256.0
       },
-      "buildingIds": [],
+      "buildingIds": [
+        "bld_authored_smme"
+      ],
       "roadIds": [],
-      "treeCount": 18
+      "treeCount": 16
     },
     {
       "tileId": "tile_2_-2",
@@ -996,7 +1004,7 @@
         "road_1180531485",
         "road_1180531486"
       ],
-      "treeCount": 3
+      "treeCount": 2
     },
     {
       "tileId": "tile_3_-4",

@@ -1,13 +1,21 @@
 import * as THREE from "three";
 import {
+  ALL_PLAYABLE_VEHICLE_SPECS,
+  ChunkStreamer,
+  evaluateCampusBoundary,
+  findNearestVerifiedLandmark,
   getH12World,
+  getVerifiedLandmarkById,
   GRAPHICS_PRESETS,
   sampleTerrainHeight,
   sanitizeGraphicsSettings,
   STORY_NPCS,
-  VEHICLE_FIXTURE_SPECS,
+  VEHICLE_SPECS,
   type AccessibilitySettings,
+  type AnyVehicleSpec,
   type AudioSettings,
+  type CampusBoundaryResult,
+  type ChunkStreamerStats,
   type DialogueNode,
   type GraphicsPresetId,
   type GraphicsSettings,
@@ -18,8 +26,13 @@ import {
   type StoryNpc,
 } from "@h12/content";
 import {
+  ACTION_ARENA_BOUNDS,
   ACTION_ARENA_ENTRY,
   ActionArenaManager,
+  CAMPUS_ACTIVITIES_SAVE_SCHEMA_VERSION,
+  CAMPUS_RETURN_POINT,
+  CampusActivitiesManager,
+  CampusShuttleSystem,
   createDefaultSettings,
   createSaveEnvelope,
   DEFAULT_ACTOR_ID,
@@ -44,6 +57,7 @@ import {
   saveToSlot,
   type ArenaSnapshot,
   type AtmosphereState,
+  type CampusActivitiesSnapshot,
   type EconomyStateSnapshot,
   type FoodStallId,
   type MissionStatus,
@@ -52,6 +66,10 @@ import {
   type PlayerVitalsSnapshot,
   type RelationshipTier,
   type SavePayload,
+  type ShuttleObstacle,
+  type ShuttleServiceHudSnapshot,
+  type ShuttleState,
+  type ShuttleStopState,
   type TimedNotification,
   type WeatherPreset,
   type ZoneKind,
@@ -80,9 +98,14 @@ import {
   type FocalReadinessResult,
   type PopulationPipelineReport,
 } from "./entities/NpcAndTrafficSystem";
+import { ShuttleVisualSystem } from "./entities/ShuttleVisualSystem";
 import { ActionArenaSystem } from "./arena/ActionArenaSystem";
 import { CameraController, type CameraMode } from "./camera/CameraController";
-import { InputManager, type InputLifecycleDiagnostics } from "./input/InputManager";
+import {
+  formatKeyCodeLabel,
+  InputManager,
+  type InputLifecycleDiagnostics,
+} from "./input/InputManager";
 import { SpatialAudioEngine } from "./audio/SpatialAudioEngine";
 import {
   PerformanceMonitor,
@@ -154,6 +177,50 @@ export interface EnginePopulationHudStatus {
   degradedWarning: string | null;
 }
 
+export interface EngineRouteGuidanceView {
+  landmarkId: string;
+  landmarkName: string;
+  destinationName: string;
+  targetPosition: [number, number];
+  targetX: number;
+  targetZ: number;
+  distanceM: number;
+}
+
+export interface EngineCampusActivityView {
+  activeTitle: string | null;
+  progressFraction: number;
+  statusMessage: string | null;
+  nearbyPrompt: string | null;
+  pendingPrompt: {
+    question: string;
+    options: Array<{ id: string; label: string }>;
+  } | null;
+}
+
+export interface EngineShuttlePositionView {
+  id: string;
+  name: string;
+  position: [number, number];
+  x: number;
+  z: number;
+  yawRad: number;
+  phase: string;
+  availableSeats: number;
+  capacity: number;
+  nextStopName: string;
+}
+
+export interface EngineShuttleStopView {
+  id: string;
+  name: string;
+  position: [number, number];
+  x: number;
+  z: number;
+  queueLength: number;
+  nextArrivalEtaSec: number;
+}
+
 export interface EngineDebugInspector {
   getOccupancy: () => OccupancySnapshot;
   getRiderDiagnostics: () => RiderDiagnosticSnapshot;
@@ -177,6 +244,14 @@ export interface EngineDebugInspector {
   getTrafficDiagnostics: () => ReturnType<NpcAndTrafficSystem["getTrafficDiagnostics"]>;
   getAudioDiagnostics: () => ReturnType<SpatialAudioEngine["getDiagnostics"]>;
   getWorldFlags: () => string[];
+  getShuttleSnapshot: () => {
+    shuttles: ShuttleState[];
+    stops: ShuttleStopState[];
+    service: ShuttleServiceHudSnapshot;
+  };
+  getCampusActivitySnapshot: () => CampusActivitiesSnapshot;
+  getBoundaryStatus: () => CampusBoundaryResult;
+  getChunkStreamerStats: () => ChunkStreamerStats;
   setCameraOrbit?: (yaw: number, pitch: number) => void;
   cycleCamera?: () => CameraMode;
   teleportPlayerForQa?: (x: number, z: number, yaw?: number) => void;
@@ -216,6 +291,12 @@ export interface EngineHudSnapshot {
   notifications: TimedNotification[];
   vehiclesMinimap: Array<{ id: string; name: string; x: number; z: number }>;
   trafficMinimap: Array<[number, number]>;
+  shuttleService: ShuttleServiceHudSnapshot;
+  shuttlePositions: EngineShuttlePositionView[];
+  shuttleStops: EngineShuttleStopView[];
+  boundaryWarning: string | null;
+  campusActivity: EngineCampusActivityView | null;
+  routeGuidance: EngineRouteGuidanceView | null;
   settings: SavePayload["settings"];
   performance: PerformanceSnapshot;
   populationStatus: EnginePopulationHudStatus;
@@ -290,9 +371,28 @@ function createCategorizedStartupError(
   return err;
 }
 
+function buildRuntimePlayableVehicles(): readonly AnyVehicleSpec[] {
+  const sedanTemplate = VEHICLE_SPECS[0];
+  if (!sedanTemplate) return ALL_PLAYABLE_VEHICLE_SPECS;
+  const arcadeProvingCar: AnyVehicleSpec = {
+    ...sedanTemplate,
+    id: "arcade-proving-gt",
+    name: "Proving Grounds Sport Sedan",
+    description:
+      "Dedicated off-campus proving-ground sports sedan stationed inside the disconnected Fictional Arcade District.",
+    modelUrl: "/assets/models/vehicles/sedan_sports.glb",
+    bodyColorHex: "#c94c2f",
+    accentColorHex: "#1d2229",
+    spawnPosition: [4958.0, 0.0, 4912.0],
+    spawnYawRad: 0.0,
+  };
+  return [...ALL_PLAYABLE_VEHICLE_SPECS, arcadeProvingCar];
+}
+
 export class H12Engine {
   private state: EngineLifecycleState = "uninitialized";
   private readonly worldData: H12WorldData = getH12World();
+  private readonly runtimeVehicleSpecs: readonly AnyVehicleSpec[] = buildRuntimePlayableVehicles();
   private readonly clock = new FixedStepClock(60, 0.05, 4);
   private readonly ecs = new EcsWorld();
   private readonly env = new EnvironmentSimulation(17.1, "golden_hour", 0.08);
@@ -302,6 +402,9 @@ export class H12Engine {
   private readonly occupancy = new OccupancyController(DEFAULT_ACTOR_ID);
   private readonly notifications = new NotificationQueue(4, 4.2);
   private readonly arenaManager = new ActionArenaManager();
+  private readonly shuttleSim = new CampusShuttleSystem();
+  private readonly campusActivities = new CampusActivitiesManager();
+  private readonly chunkStreamer = new ChunkStreamer(this.worldData.tiles);
   private readonly perf = new PerformanceMonitor(180);
 
   private settings: SavePayload["settings"] = createDefaultSettings();
@@ -314,6 +417,7 @@ export class H12Engine {
   private avatar!: PlayerAvatar;
   private vehicleRigs = new Map<string, VehicleVisualRig>();
   private npcTraffic!: NpcAndTrafficSystem;
+  private shuttleVisuals!: ShuttleVisualSystem;
   private arenaVisuals!: ActionArenaSystem;
   private cameraCtrl!: CameraController;
   private input!: InputManager;
@@ -328,8 +432,18 @@ export class H12Engine {
   private dodgeInvulnSec = 0;
   private prevFocusPos: [number, number, number] | null = null;
   private lastThrottleLoad = 0;
+  private lastShuttlePhases = new Map<string, string>();
+  private lastShuttleStopId: string | null = null;
+  private activeRouteLandmarkId: string | null = null;
+  private lastPinnedMissionNpcId: string | null = null;
+  private lastBoundaryStatus: CampusBoundaryResult = evaluateCampusBoundary(
+    this.worldData.spawnPoint[0],
+    this.worldData.spawnPoint[2]
+  );
+  private boundaryClampCooldownSec = 0;
   private unsubscribeMissions: (() => void) | null = null;
   private unsubscribeArena: (() => void) | null = null;
+  private unsubscribeActivities: (() => void) | null = null;
   private unsubscribeOccupancy: (() => void) | null = null;
   private unsubscribeFocusLoss: (() => void) | null = null;
   private unsubscribeDeviceLoss: (() => void) | null = null;
@@ -345,7 +459,7 @@ export class H12Engine {
   private lastGrounded = true;
   private lastPlayerSpeedMs = 0;
   private lastCrouching = false;
-  private nearestLandmarkName = "H-12 Knowledge Commons";
+  private nearestLandmarkName = "NUST Central Library";
 
   public getLifecycleState(): EngineLifecycleState {
     return this.state;
@@ -408,14 +522,14 @@ export class H12Engine {
     this.pbr = createProceduralPbrBundle(this.renderer.capabilities.maxAnisotropy);
 
     report("Booting Rapier3D WebAssembly physics world", 0.52);
-    const createdPhysics = await PhysicsWorld.create(this.worldData, VEHICLE_FIXTURE_SPECS);
+    const createdPhysics = await PhysicsWorld.create(this.worldData, this.runtimeVehicleSpecs);
     if (this.getLifecycleState() === "disposed") {
       createdPhysics.dispose();
       return;
     }
     this.physics = createdPhysics;
 
-    report("Constructing H-12 campus district, foliage, and South Ring Arena", 0.72);
+    report("Constructing NUST Sector H-12 campus, foliage, and Electric Shuttle shelters", 0.72);
     this.atmosphere = new AtmosphereSystem(this.scene, this.settings.graphics);
     this.world = buildH12World(this.scene, this.worldData, this.pbr);
     this.world.setVegetationDensity(this.settings.graphics.vegetationDensity);
@@ -423,12 +537,12 @@ export class H12Engine {
     this.avatar = new PlayerAvatar(this.scene);
     this.avatar.applyOutfit(this.progression.getActiveOutfitId());
 
-    for (const spec of VEHICLE_FIXTURE_SPECS) {
+    for (const spec of this.runtimeVehicleSpecs) {
       const rig = createVehicleVisualRig(this.scene, spec);
       this.vehicleRigs.set(spec.id, rig);
     }
 
-    report("Spawning rigged pedestrians, active traffic, rivals, and audio", 0.84);
+    report("Spawning rigged cast, electric shuttles, traffic, and spatial audio", 0.84);
     const initialAtm = this.env.getState();
     this.npcTraffic = new NpcAndTrafficSystem(
       this.scene,
@@ -440,6 +554,11 @@ export class H12Engine {
         initialRainIntensity: initialAtm.rainIntensity,
       }
     );
+    this.shuttleVisuals = new ShuttleVisualSystem(this.scene);
+    this.shuttleVisuals.sync(this.shuttleSim.getShuttles(), 0, initialAtm.daylightFactor);
+    for (const s of this.shuttleSim.getShuttles()) {
+      this.lastShuttlePhases.set(s.id, s.phase);
+    }
     this.arenaVisuals = new ActionArenaSystem(this.scene);
 
     // Register solid triangular-prism stunt ramp wedges matching ActionArenaSystem geometry exactly
@@ -456,7 +575,10 @@ export class H12Engine {
     }
 
     this.cameraCtrl = new CameraController(width / height);
-    this.input = new InputManager(this.settings.keyBindings as unknown as KeyBindings);
+    this.input = new InputManager({
+      ...(this.settings.keyBindings as unknown as KeyBindings),
+      ...(this.settings.accessibility.keyBindings ?? {}),
+    });
     this.input.setSensitivity(
       this.settings.accessibility.mouseSensitivity,
       this.settings.accessibility.invertY
@@ -481,10 +603,12 @@ export class H12Engine {
 
     this.wireEvents();
     this.missions.startMission("m01_first_ride");
+    this.chunkStreamer.update(pPos.x, pPos.z);
+    this.chunkStreamer.flushLoadingQueue();
     this.pushNotification(
       "system",
       "Welcome to PROJECT H-12",
-      "Explore Sector H-12 on foot, press F near parked vehicles to drive, or visit South Ring Arena.",
+      "Explore NUST Sector H-12 on foot, press B to ride the Electric Shuttle, F for vehicles, or M to search landmarks.",
       "info",
       5.5
     );
@@ -582,7 +706,32 @@ export class H12Engine {
 
   private getActiveVehicleId(): string | null {
     const occ = this.occupancy.getSnapshot();
+    if (occ.phase !== "Seated" && occ.phase !== "Entering") return null;
+    if (this.occupancy.isShuttlePassenger()) return null;
+    return occ.vehicleId;
+  }
+
+  private getRidingShuttleId(): string | null {
+    if (!this.occupancy.isShuttlePassenger()) return null;
+    const occ = this.occupancy.getSnapshot();
     return occ.phase === "Seated" || occ.phase === "Entering" ? occ.vehicleId : null;
+  }
+
+  private getCurrentFocusPosition(): THREE.Vector3 {
+    const ridingShuttleId = this.getRidingShuttleId();
+    if (ridingShuttleId) {
+      const shuttle = this.shuttleSim.getShuttle(ridingShuttleId);
+      if (shuttle) {
+        const y = sampleTerrainHeight(shuttle.position[0], shuttle.position[1]);
+        return new THREE.Vector3(shuttle.position[0], y, shuttle.position[1]);
+      }
+    }
+    const activeVehId = this.getActiveVehicleId();
+    if (activeVehId) {
+      const veh = this.physics.getVehicleState(activeVehId);
+      if (veh) return veh.position.clone();
+    }
+    return this.physics.getPlayerPosition();
   }
 
   private installDebugInspector(): void {
@@ -625,6 +774,17 @@ export class H12Engine {
       getTrafficDiagnostics: () => this.npcTraffic.getTrafficDiagnostics(),
       getAudioDiagnostics: () => this.audio.getDiagnostics(),
       getWorldFlags: () => this.missions.getWorldFlags(),
+      getShuttleSnapshot: () => {
+        const pos = this.getCurrentFocusPosition();
+        return {
+          shuttles: this.shuttleSim.getShuttles(),
+          stops: this.shuttleSim.getStops(),
+          service: this.shuttleSim.getServiceHudSnapshot(pos.x, pos.z),
+        };
+      },
+      getCampusActivitySnapshot: () => this.campusActivities.getSnapshot(),
+      getBoundaryStatus: () => ({ ...this.lastBoundaryStatus }),
+      getChunkStreamerStats: () => this.chunkStreamer.getStats(),
       getVehicleYaw: (vehicleId: string) => {
         const v = this.physics.getVehicleState(vehicleId);
         if (!v) return null;
@@ -721,6 +881,23 @@ export class H12Engine {
       this.emitHudSnapshot();
     });
 
+    this.unsubscribeActivities = this.campusActivities.subscribe((ev) => {
+      if (ev.type === "activity_completed") {
+        if (ev.creditsAwarded && ev.creditsAwarded > 0) {
+          this.progression.awardCredits(ev.creditsAwarded);
+        }
+        this.audio.playCue("mission_complete");
+        this.pushNotification("mission", "Campus Activity Complete", ev.message, "success", 4.8);
+      } else if (ev.type === "activity_checkpoint_cleared") {
+        this.audio.playCue("interact");
+        this.pushNotification("mission", "Checkpoint Cleared", ev.message, "success", 2.8);
+      } else if (ev.type === "activity_failed") {
+        this.audio.playCue("warning");
+        this.pushNotification("mission", "Activity Ended", ev.message, "warning", 4.0);
+      }
+      this.emitHudSnapshot();
+    });
+
     this.unsubscribeOccupancy = this.occupancy.subscribe((snap, prev) => {
       const seatedOrEntering = snap.phase === "Seated" || snap.phase === "Entering";
       this.vitals.setOccupancy(seatedOrEntering ? "driving" : "on_foot", snap.vehicleId);
@@ -732,12 +909,31 @@ export class H12Engine {
         snap.lastRejectionReason === "transition_timeout" &&
         prev.vehicleId
       ) {
-        const safeExit = this.physics.findSafeExitPosition(prev.vehicleId);
-        if (safeExit.ok) {
-          this.physics.teleportPlayer(safeExit.position.x, safeExit.position.z, undefined, safeExit.position.y);
+        if (prev.passengerSeatKind === "shuttle_passenger") {
+          const alightRes = this.shuttleSim.alightPlayer(prev.vehicleId, true);
+          if (alightRes.alightPose) {
+            this.physics.teleportPlayer(
+              alightRes.alightPose[0],
+              alightRes.alightPose[1],
+              alightRes.alightPose[2]
+            );
+          } else {
+            const [sx, , sz] = this.worldData.spawnPoint;
+            this.physics.teleportPlayer(sx, sz);
+          }
         } else {
-          const [sx, , sz] = this.worldData.spawnPoint;
-          this.physics.teleportPlayer(sx, sz);
+          const safeExit = this.physics.findSafeExitPosition(prev.vehicleId);
+          if (safeExit.ok) {
+            this.physics.teleportPlayer(
+              safeExit.position.x,
+              safeExit.position.z,
+              undefined,
+              safeExit.position.y
+            );
+          } else {
+            const [sx, , sz] = this.worldData.spawnPoint;
+            this.physics.teleportPlayer(sx, sz);
+          }
         }
       }
 
@@ -745,7 +941,8 @@ export class H12Engine {
 
       if (snap.phase === "OnFoot" && prev.phase !== "OnFoot") {
         this.notifications.clearCategory("vehicle");
-        if (!this.photoMode && this.cameraCtrl.getMode() === "vehicle_chase") {
+        const curCam = this.cameraCtrl.getMode();
+        if (!this.photoMode && (curCam === "vehicle_chase" || curCam === "shuttle_passenger")) {
           this.cameraCtrl.setMode("third_person");
         }
         if (snap.lastRejectionReason === "transition_timeout") {
@@ -784,6 +981,10 @@ export class H12Engine {
       if (this.state !== "running") return;
       this.handleVehicleToggle();
     });
+    this.input.onAction("shuttle", () => {
+      if (this.state !== "running") return;
+      this.handleShuttleToggle();
+    });
     this.input.onAction("strike", () => {
       if (this.state !== "running") return;
       this.triggerArenaStrike();
@@ -793,7 +994,22 @@ export class H12Engine {
       this.triggerArenaDodge();
     });
     this.input.onAction("camera", () => {
-      if (this.state !== "running" || this.photoMode) return;
+      if (this.state !== "running" || this.photoMode || this.hasPendingActivityPrompt()) return;
+      const ridingShuttleId = this.getRidingShuttleId();
+      if (ridingShuttleId) {
+        const nextMode: CameraMode =
+          this.cameraCtrl.getMode() === "first_person" ? "shuttle_passenger" : "first_person";
+        this.cameraCtrl.setMode(nextMode);
+        this.pushNotification(
+          "system",
+          "Camera View",
+          nextMode === "first_person" ? "Shuttle Window View" : "Shuttle Passenger View",
+          "info",
+          2.5
+        );
+        this.emitHudSnapshot();
+        return;
+      }
       const activeId = this.getActiveVehicleId();
       const isDriving = Boolean(activeId);
       const mode = this.cameraCtrl.cycleCameraMode(isDriving);
@@ -820,17 +1036,17 @@ export class H12Engine {
       this.emitHudSnapshot();
     });
     this.input.onAction("map", () => {
-      if (this.state !== "running") return;
+      if (this.state !== "running" || this.hasPendingActivityPrompt()) return;
       this.mapOpen = !this.mapOpen;
       if (this.mapOpen) this.input.exitPointerLock();
       this.emitHudSnapshot();
     });
     this.input.onAction("photo", () => {
-      if (this.state !== "running") return;
+      if (this.state !== "running" || this.hasPendingActivityPrompt()) return;
       this.togglePhotoMode();
     });
     this.input.onAction("recover", () => {
-      if (this.state !== "running") return;
+      if (this.state !== "running" || this.hasPendingActivityPrompt()) return;
       this.recoverPlayer();
     });
     this.input.onAction("pause", () => {
@@ -843,6 +1059,10 @@ export class H12Engine {
         this.activeDialogue = null;
         this.npcTraffic?.setProtectedConversationActor(null);
         this.emitHudSnapshot();
+        return;
+      }
+      if (this.hasPendingActivityPrompt()) {
+        this.cancelCampusActivity();
         return;
       }
       if (this.mapOpen) {
@@ -906,9 +1126,19 @@ export class H12Engine {
     this.audio.unlock();
   }
 
+  private hasPendingActivityPrompt(): boolean {
+    return this.campusActivities.getSnapshot().pendingPrompt !== null;
+  }
+
   public requestPointerLock(): void {
     this.audio.unlock();
-    if (this.state === "running" && !this.mapOpen && !this.activeDialogue && !this.activeFoodMenu) {
+    if (
+      this.state === "running" &&
+      !this.mapOpen &&
+      !this.activeDialogue &&
+      !this.activeFoodMenu &&
+      !this.hasPendingActivityPrompt()
+    ) {
       this.input.requestPointerLock();
     }
   }
@@ -935,15 +1165,23 @@ export class H12Engine {
     if (this.dodgeInvulnSec > 0) {
       this.dodgeInvulnSec = Math.max(0, this.dodgeInvulnSec - rawDt);
     }
+    if (this.boundaryClampCooldownSec > 0) {
+      this.boundaryClampCooldownSec = Math.max(0, this.boundaryClampCooldownSec - rawDt);
+    }
 
+    const pendingActivityPrompt = this.hasPendingActivityPrompt();
     const inputState = this.input.sampleAndConsumeLook();
-    if (!this.mapOpen && !this.activeDialogue && !this.activeFoodMenu) {
+    if (!this.mapOpen && !this.activeDialogue && !this.activeFoodMenu && !pendingActivityPrompt) {
       this.cameraCtrl.applyLookDelta(inputState.lookDeltaX, inputState.lookDeltaY);
     }
 
     const physStart = performance.now();
     const simPausedByModal =
-      this.photoMode || this.activeDialogue !== null || this.activeFoodMenu !== null || this.mapOpen;
+      this.photoMode ||
+      this.activeDialogue !== null ||
+      this.activeFoodMenu !== null ||
+      this.mapOpen ||
+      pendingActivityPrompt;
 
     if (!simPausedByModal) {
       this.clock.advance(rawDt, (dt) => {
@@ -951,7 +1189,8 @@ export class H12Engine {
         this.occupancy.tick(dt, simSec);
 
         const occ = this.occupancy.getSnapshot();
-        const drivenVehicleId = occ.phase === "Seated" ? occ.vehicleId : null;
+        const isShuttlePassenger = this.occupancy.isShuttlePassenger();
+        const drivenVehicleId = occ.phase === "Seated" && !isShuttlePassenger ? occ.vehicleId : null;
         const allowSprint = inputState.sprint && this.vitals.canSprint();
         const isMovingInput =
           Math.abs(inputState.moveForward) > 0.05 || Math.abs(inputState.moveRight) > 0.05;
@@ -984,7 +1223,8 @@ export class H12Engine {
           this.lastPlayerSpeedMs = out.speedMs;
           this.lastCrouching = out.crouching;
         } else {
-          // Entering / Exiting / Recovering transitional phase: hold vehicles steady with zero driver input
+          // Entering / Exiting / Recovering / Shuttle Passenger: hold physics vehicles neutrally
+          this.lastThrottleLoad = 0;
           this.physics.stepVehicles(dt, null, 0, 0, false);
           this.lastGrounded = true;
           this.lastPlayerSpeedMs = 0;
@@ -995,14 +1235,76 @@ export class H12Engine {
         this.physics.stepSimulation(dt);
         this.ecs.step(dt);
 
-        const activeVehIdNow = this.getActiveVehicleId();
-        const posNow = activeVehIdNow
-          ? this.physics.getVehicleState(activeVehIdNow)?.position ??
-            this.physics.getPlayerPosition()
-          : this.physics.getPlayerPosition();
-        const inArena = isInActionArena(posNow.x, posNow.z);
-        this.vitals.step(dt, allowSprint, isMovingInput, inArena);
+        // Step the autonomous Electric Campus Shuttle Loop (M27, M28) with reciprocal traffic awareness
+        const shuttleObstacles: ShuttleObstacle[] = [];
+        for (const [vid, vstate] of this.physics.getVehicleStates()) {
+          if (!isInActionArena(vstate.position.x, vstate.position.z)) {
+            shuttleObstacles.push({
+              id: vid,
+              x: vstate.position.x,
+              z: vstate.position.z,
+              radiusM: vstate.spec.vehicleClass === "bicycle" ? 0.9 : 1.7,
+            });
+          }
+        }
+        for (const tObs of this.npcTraffic.getTrafficVehicleObstacles()) {
+          shuttleObstacles.push(tObs);
+        }
+        const playerBodyPos = this.physics.getPlayerPosition();
+        if (occ.phase === "OnFoot" && !isInActionArena(playerBodyPos.x, playerBodyPos.z)) {
+          shuttleObstacles.push({
+            id: "player_on_foot",
+            x: playerBodyPos.x,
+            z: playerBodyPos.z,
+            radiusM: 0.85,
+          });
+        }
+        const shuttleStep = this.shuttleSim.step(dt, {
+          timeOfDayHours: this.env.getTimeOfDay(),
+          obstaclePositions: shuttleObstacles,
+          playerPosition: [playerBodyPos.x, playerBodyPos.z],
+        });
+        for (const sh of shuttleStep.shuttles) {
+          const prevPhase = this.lastShuttlePhases.get(sh.id);
+          if (prevPhase !== "boarding" && sh.phase === "boarding") {
+            const distToShuttle = Math.hypot(
+              sh.position[0] - playerBodyPos.x,
+              sh.position[1] - playerBodyPos.z
+            );
+            if (sh.playerBoarded || distToShuttle <= 32) {
+              this.audio.playShuttleStopChime();
+            }
+            if (sh.playerBoarded && sh.stopRequestedByPlayer) {
+              const dockedStop =
+                sh.dockedStopIndex !== null ? shuttleStep.stops[sh.dockedStopIndex] : null;
+              const shuttleKey = formatKeyCodeLabel(this.input.getKeyBindings().shuttleToggle) || "B";
+              this.pushNotification(
+                "vehicle",
+                "Doors Open",
+                `Stopped at ${dockedStop?.name ?? "campus stop"}. Press ${shuttleKey} to alight safely.`,
+                "info",
+                4.2
+              );
+            }
+          }
+          this.lastShuttlePhases.set(sh.id, sh.phase);
+        }
 
+        const posNow = this.getCurrentFocusPosition();
+        const inArena = isInActionArena(posNow.x, posNow.z);
+        this.vitals.step(
+          dt,
+          allowSprint && occ.phase === "OnFoot",
+          isMovingInput && occ.phase === "OnFoot",
+          inArena
+        );
+
+        // Step peaceful Sector H-12 campus activities when on campus
+        if (!inArena) {
+          this.campusActivities.advanceActivity(dt, posNow.x, posNow.z);
+        }
+
+        const activeVehIdNow = this.getActiveVehicleId();
         const arenaStep = this.arenaManager.tick(
           dt,
           [posNow.x, posNow.y, posNow.z],
@@ -1068,30 +1370,62 @@ export class H12Engine {
     grounded = true
   ): void {
     const occ = this.occupancy.getSnapshot();
+    const ridingShuttleId = this.getRidingShuttleId();
+    const ridingShuttle = ridingShuttleId ? this.shuttleSim.getShuttle(ridingShuttleId) ?? null : null;
     const activeVehicleId = this.getActiveVehicleId();
     const activeVeh = activeVehicleId ? this.physics.getVehicleState(activeVehicleId) ?? null : null;
 
-    // 1. Sync all vehicle visual rigs FIRST so seatAnchor, grips, and footpegs have fresh world matrices
+    // 1. Sync all vehicle visual rigs & live Electric Campus Shuttles FIRST so seat anchors have fresh world matrices
+    const focusNowForCull = this.getCurrentFocusPosition();
+    const viewerInArena = isInActionArena(focusNowForCull.x, focusNowForCull.z);
     for (const [id, phys] of this.physics.getVehicleStates()) {
       const rig = this.vehicleRigs.get(id);
       if (rig) {
-        syncVehicleRig(rig, phys, atm.streetLightsOn, id === activeVehicleId, dt);
+        const vehInArena = isInActionArena(phys.position.x, phys.position.z);
+        rig.group.visible = vehInArena === viewerInArena;
+        if (rig.group.visible) {
+          syncVehicleRig(rig, phys, atm.streetLightsOn, id === activeVehicleId, dt);
+        }
       }
     }
+    this.shuttleVisuals.sync(
+      viewerInArena ? [] : this.shuttleSim.getShuttles(),
+      dt,
+      atm.daylightFactor,
+      focusNowForCull
+    );
 
-    const focusPos = activeVeh ? activeVeh.position.clone() : this.physics.getPlayerPosition();
+    let focusPos: THREE.Vector3;
     let focusYaw = this.physics.getPlayerYaw();
     let vehSpeedMs = 0;
     let isElectric = false;
 
-    if (activeVeh) {
+    const ridingSeatTransform =
+      ridingShuttle && ridingShuttle.playerSeatIndex !== null
+        ? this.shuttleVisuals.getPlayerSeatTransform(ridingShuttle.id, ridingShuttle.playerSeatIndex)
+        : null;
+
+    if (ridingShuttle) {
+      const groundY = sampleTerrainHeight(ridingShuttle.position[0], ridingShuttle.position[1]);
+      focusPos = ridingSeatTransform
+        ? new THREE.Vector3(ridingSeatTransform.position.x, groundY, ridingSeatTransform.position.z)
+        : new THREE.Vector3(ridingShuttle.position[0], groundY, ridingShuttle.position[1]);
+      focusYaw = ridingShuttle.yawRad;
+      vehSpeedMs = ridingShuttle.speedMs;
+      isElectric = true;
+      this.lastSpeedKmh = Math.round(Math.abs(vehSpeedMs) * 3.6);
+    } else if (activeVeh) {
+      focusPos = activeVeh.position.clone();
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(activeVeh.quaternion);
       focusYaw = Math.atan2(fwd.x, fwd.z);
       vehSpeedMs = activeVeh.speedMs;
       isElectric =
-        activeVeh.spec.vehicleClass === "shuttle" || activeVeh.spec.vehicleClass === "scooter";
+        activeVeh.spec.vehicleClass === "shuttle" ||
+        activeVeh.spec.vehicleClass === "electric_shuttle" ||
+        activeVeh.spec.vehicleClass === "scooter";
       this.lastSpeedKmh = Math.round(Math.abs(vehSpeedMs) * 3.6);
     } else {
+      focusPos = this.physics.getPlayerPosition();
       this.lastSpeedKmh = Math.round(playerSpeedMs * 3.6);
     }
 
@@ -1099,15 +1433,42 @@ export class H12Engine {
     const effectiveCamView =
       rawCamMode === "photo_orbit"
         ? "photo_orbit"
-        : activeVeh
+        : ridingShuttle
           ? rawCamMode === "first_person"
             ? "first_person"
-            : "vehicle_chase"
-          : rawCamMode;
+            : "shuttle_passenger"
+          : activeVeh
+            ? rawCamMode === "first_person"
+              ? "first_person"
+              : "vehicle_chase"
+            : rawCamMode;
 
-    // 2. Render visible calibrated seated rider when Seated/Entering, or grounded locomotion on foot (RI-01..RI-10)
+    // 2. Render visible calibrated seated rider or shuttle passenger, or grounded locomotion on foot (RI-01..RI-10)
     const activeRig = activeVehicleId ? this.vehicleRigs.get(activeVehicleId) ?? null : null;
-    if (
+    const shuttleSeatSocket =
+      ridingShuttle && ridingShuttle.playerSeatIndex !== null
+        ? this.shuttleVisuals.getPlayerSeatSocket(ridingShuttle.id, ridingShuttle.playerSeatIndex)
+        : null;
+
+    if (ridingShuttle && shuttleSeatSocket) {
+      this.avatar.updateMounted(dt, {
+        seatId: "passenger_front",
+        pose: "sit_shuttle",
+        seatAnchor: shuttleSeatSocket.seatAnchor,
+        leftGripTarget: shuttleSeatSocket.leftGripTarget,
+        rightGripTarget: shuttleSeatSocket.rightGripTarget,
+        leftFootpegTarget: shuttleSeatSocket.leftFootpegTarget,
+        rightFootpegTarget: shuttleSeatSocket.rightFootpegTarget,
+        steerAngleRad: 0,
+        speedMs: ridingShuttle.speedMs,
+        braking: ridingShuttle.phase === "approaching_stop",
+        throttle: ridingShuttle.phase === "departing" ? 0.6 : 0.25,
+        leanRad: 0,
+        torsoForwardLeanRad: 0.04,
+        openCabin: true,
+        cameraView: effectiveCamView,
+      });
+    } else if (
       (occ.phase === "Seated" || occ.phase === "Entering") &&
       activeVeh &&
       activeRig &&
@@ -1115,9 +1476,11 @@ export class H12Engine {
     ) {
       const sock = activeRig.seatSocket;
       const leanRad = sock.seatAnchor.parent?.rotation.z ?? 0;
+      const mountedPose =
+        activeVeh.spec.vehicleClass === "bicycle" ? "ride_bicycle" : sock.spec.riderPose;
       this.avatar.updateMounted(dt, {
         seatId: sock.seatId,
-        pose: sock.spec.riderPose,
+        pose: mountedPose,
         seatAnchor: sock.seatAnchor,
         leftGripTarget: sock.leftGripTarget,
         rightGripTarget: sock.rightGripTarget,
@@ -1125,6 +1488,7 @@ export class H12Engine {
         rightFootpegTarget: sock.rightFootpegTarget,
         steerAngleRad: activeVeh.steerAngle,
         speedMs: activeVeh.speedMs,
+        wheelSpeedMs: activeVeh.speedMs,
         braking: activeVeh.braking,
         throttle: activeVeh.throttle,
         leanRad,
@@ -1150,32 +1514,64 @@ export class H12Engine {
     this.pbr.setNightFactor(atm.streetLightsOn ? Math.max(0.45, 1 - atm.daylightFactor) : 0);
     this.pbr.updateWater(dt);
 
-    // Update world tile streaming & active mission beacon
+    // Update world tile streaming & active mission or route-guidance beacon
     const activeObj = this.missions.getActiveObjective();
+    const routeLm = this.activeRouteLandmarkId
+      ? getVerifiedLandmarkById(this.activeRouteLandmarkId) ?? null
+      : null;
+    const beaconTarget: [number, number, number] | null = routeLm
+      ? [
+          routeLm.entrancePosition[0],
+          sampleTerrainHeight(routeLm.entrancePosition[0], routeLm.entrancePosition[2]),
+          routeLm.entrancePosition[2],
+        ]
+      : activeObj
+        ? activeObj.targetPosition
+        : null;
     this.activeTiles = this.world.update(
       dt,
       focusPos,
       this.settings.graphics.drawDistanceM,
       atm.streetLightsOn,
-      activeObj ? activeObj.targetPosition : null
+      beaconTarget
     );
 
-    // Update rigged pedestrians (scheduled adult students) & active sculpted road traffic
-    this.npcTraffic.update(dt, focusPos, atm.daylightFactor, {
-      timeOfDayHours: atm.timeOfDayHours,
-      rainIntensity: atm.rainIntensity,
-    });
+    // Advance rigged pedestrians, active sculpted road traffic, and mission objectives
+    // (consistently paused whenever a modal or pending activity choice prompt is active — ST-09)
+    const modalPaused =
+      this.photoMode ||
+      this.mapOpen ||
+      Boolean(this.activeDialogue) ||
+      Boolean(this.activeFoodMenu) ||
+      this.hasPendingActivityPrompt();
 
-    // Update isolated South Ring Fictional Action Arena visuals & rivals
+    if (!modalPaused) {
+      const shuttleBlockedZones = this.shuttleSim.getShuttles().map((sh) => ({
+        x: sh.position[0],
+        z: sh.position[1],
+        radiusM: 3.1,
+      }));
+      this.npcTraffic.update(dt, focusPos, atm.daylightFactor, {
+        timeOfDayHours: atm.timeOfDayHours,
+        rainIntensity: atm.rainIntensity,
+        externalBlockedZones: shuttleBlockedZones,
+      });
+    }
+
+    // Update isolated Fictional Arcade District visuals & rivals
     this.arenaVisuals.update(dt, this.arenaManager.getSnapshot(), focusPos, atm.streetLightsOn);
 
-    // Advance mission objectives & landmark discovery (pauses consistently with modal policy ST-09)
     const posTuple: [number, number, number] = [focusPos.x, focusPos.y, focusPos.z];
-    const modalPaused = this.photoMode || this.mapOpen || Boolean(this.activeDialogue) || Boolean(this.activeFoodMenu);
     if (!modalPaused) {
-      this.missions.tick(dt, posTuple, activeVehicleId, {
+      this.missions.tick(dt, posTuple, activeVehicleId ?? ridingShuttleId, {
         prevPlayerPos: this.prevFocusPos ?? posTuple,
-        activeVehicleClass: activeVeh?.spec.vehicleClass ?? null,
+        activeVehicleClass: ridingShuttle
+          ? "shuttle"
+          : activeVeh?.spec.vehicleClass === "bicycle"
+            ? "motorcycle"
+            : activeVeh?.spec.vehicleClass === "electric_shuttle"
+              ? "shuttle"
+              : activeVeh?.spec.vehicleClass ?? null,
         paused: false,
         inActionArena: isInActionArena(focusPos.x, focusPos.z),
       });
@@ -1183,9 +1579,14 @@ export class H12Engine {
     }
     this.prevFocusPos = posTuple;
 
-    // Compute exact seated rider eye position in world space for first-person view over handlebars/windshield
+    // Compute exact seated rider or shuttle passenger eye position in world space for first-person view
     let firstPersonEyePos: THREE.Vector3 | undefined;
-    if (effectiveCamView === "first_person" && activeVeh && activeRig?.seatSocket.ready) {
+    if (effectiveCamView === "first_person" && ridingShuttle && shuttleSeatSocket) {
+      const seatWorld = new THREE.Vector3();
+      shuttleSeatSocket.seatAnchor.updateWorldMatrix(true, false);
+      shuttleSeatSocket.seatAnchor.getWorldPosition(seatWorld);
+      firstPersonEyePos = seatWorld.add(new THREE.Vector3(0, 0.72, 0));
+    } else if (effectiveCamView === "first_person" && activeVeh && activeRig?.seatSocket.ready) {
       const seatWorld = new THREE.Vector3();
       activeRig.seatSocket.seatAnchor.updateWorldMatrix(true, false);
       activeRig.seatSocket.seatAnchor.getWorldPosition(seatWorld);
@@ -1214,25 +1615,27 @@ export class H12Engine {
         ? "gravel"
         : focusPos.x >= 196 && focusPos.x <= 238 && focusPos.z >= 292 && focusPos.z <= 332
           ? "pavers"
-          : Boolean(activeVehicleId)
+          : Boolean(activeVehicleId) || Boolean(ridingShuttleId)
             ? "asphalt"
             : "grass";
     const streetSummary = this.npcTraffic.getActiveSummary(focusPos, 45);
+    const audioVehicleClass = ridingShuttle
+      ? ("electric_shuttle" as const)
+      : activeVeh?.spec.vehicleClass === "scooter"
+        ? ("motorcycle" as const)
+        : activeVeh?.spec.vehicleClass;
     this.audio.update(
       dt,
       playerSpeedMs,
       grounded,
-      Boolean(activeVehicleId),
+      Boolean(activeVehicleId) || Boolean(ridingShuttleId),
       vehSpeedMs,
       isElectric,
       atm.rainIntensity,
       atm.daylightFactor,
       {
-        vehicleClass:
-          activeVeh?.spec.vehicleClass === "scooter"
-            ? "motorcycle"
-            : activeVeh?.spec.vehicleClass,
-        throttleLoad: this.lastThrottleLoad,
+        vehicleClass: audioVehicleClass,
+        throttleLoad: ridingShuttle ? Math.min(1, Math.abs(vehSpeedMs) / 14) : this.lastThrottleLoad,
         surface: audioSurface,
         nearbyCrowdCount: streetSummary.nearbyPedestrians,
         districtId: audioDistrict.id,
@@ -1242,21 +1645,25 @@ export class H12Engine {
 
   private checkLandmarks(pos: THREE.Vector3): void {
     if (isInActionArena(pos.x, pos.z)) {
-      this.nearestLandmarkName = "South Ring Quarry Arena (Fictional)";
+      this.nearestLandmarkName = "Margalla Proving Grounds (Fictional Arcade)";
+      this.lastBoundaryStatus = {
+        status: "inside",
+        distanceToEdgeM: 60,
+        returnPoint: [pos.x, pos.z],
+        warningMessage: null,
+      };
       return;
     }
 
-    let nearestName = this.nearestLandmarkName;
-    let bestD2 = Infinity;
+    // Authoritative verified public NUST H-12 landmark resolution (M12-T01..T04)
+    const verifiedNearest = findNearestVerifiedLandmark(pos.x, pos.z, 140);
+    this.nearestLandmarkName = verifiedNearest.label;
+
     for (const lm of this.worldData.landmarks) {
       const dx = lm.position[0] - pos.x;
       const dz = lm.position[2] - pos.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        nearestName = lm.name;
-      }
-      if (d2 < 36 * 36) {
+      if (d2 < 38 * 38) {
         if (this.progression.discoverLandmark(lm.id)) {
           this.audio.playCue("interact");
           this.pushNotification(
@@ -1269,7 +1676,135 @@ export class H12Engine {
         }
       }
     }
-    this.nearestLandmarkName = nearestName;
+
+    // Finite Sector H-12 campus boundary evaluation & graceful turnaround guidance (M11-T01, M11-T02).
+    // Actors/vehicles inside the disconnected Fictional Arcade sector (X/Z > 2500 or arcade-proving-gt)
+    // are contained strictly inside ACTION_ARENA_BOUNDS and never warped onto the peaceful campus.
+    const activeVehIdForBounds = this.getActiveVehicleId();
+    const inDisconnectedArcadeRegion =
+      isInActionArena(pos.x, pos.z) ||
+      (pos.x > 2500 && pos.z > 2500) ||
+      activeVehIdForBounds === "arcade-proving-gt";
+
+    if (inDisconnectedArcadeRegion) {
+      if (!isInActionArena(pos.x, pos.z) && this.boundaryClampCooldownSec <= 0) {
+        const clampedX = Math.max(
+          ACTION_ARENA_BOUNDS.minX + 5,
+          Math.min(ACTION_ARENA_BOUNDS.maxX - 5, pos.x)
+        );
+        const clampedZ = Math.max(
+          ACTION_ARENA_BOUNDS.minZ + 5,
+          Math.min(ACTION_ARENA_BOUNDS.maxZ - 5, pos.z)
+        );
+        if (activeVehIdForBounds) {
+          const veh = this.physics.getVehicleState(activeVehIdForBounds);
+          if (veh) {
+            const groundY =
+              this.physics.getArcadeFloorY() +
+              veh.spec.heightM * 0.5 +
+              veh.spec.suspensionRestM +
+              0.15;
+            this.physics.resetVehicleControlState(activeVehIdForBounds, {
+              x: clampedX,
+              y: groundY,
+              z: clampedZ,
+              yawRad: Math.atan2(4950 - clampedX, 4950 - clampedZ),
+            });
+          }
+        } else {
+          this.physics.teleportPlayer(
+            clampedX,
+            clampedZ,
+            Math.atan2(4950 - clampedX, 4950 - clampedZ),
+            this.physics.getArcadeFloorY()
+          );
+        }
+        this.boundaryClampCooldownSec = 1.0;
+        this.pushNotification(
+          "system",
+          "Proving Ground Perimeter",
+          "Guided back inside the disconnected South Ring Arcade perimeter. Use Return to Campus to leave.",
+          "info",
+          3.4
+        );
+      }
+      this.lastBoundaryStatus = evaluateCampusBoundary(
+        this.worldData.spawnPoint[0],
+        this.worldData.spawnPoint[2]
+      );
+    } else {
+      const boundary = evaluateCampusBoundary(pos.x, pos.z);
+      this.lastBoundaryStatus = boundary;
+      if (boundary.status === "outside" && this.boundaryClampCooldownSec <= 0) {
+        const [rx, rz] = boundary.returnPoint;
+        if (activeVehIdForBounds) {
+          const veh = this.physics.getVehicleState(activeVehIdForBounds);
+          if (veh) {
+            const groundY =
+              sampleTerrainHeight(rx, rz) +
+              veh.spec.heightM * 0.5 +
+              veh.spec.suspensionRestM +
+              0.15;
+            this.physics.resetVehicleControlState(activeVehIdForBounds, {
+              x: rx,
+              y: groundY,
+              z: rz,
+              yawRad: Math.atan2(-rx, -rz),
+            });
+          }
+        } else if (!this.getRidingShuttleId()) {
+          this.physics.teleportPlayer(rx, rz, Math.atan2(-rx, -rz));
+        }
+        this.boundaryClampCooldownSec = 1.5;
+        this.pushNotification(
+          "system",
+          "Campus Boundary Reached",
+          "Guided back inside the NUST Sector H-12 playable campus perimeter.",
+          "warning",
+          3.8
+        );
+      }
+    }
+
+    // Deterministic spatial chunk streaming + active mission NPC pinning (M14-T01..T04)
+    const activeObj = this.missions.getActiveObjective();
+    const targetNpcId = activeObj?.targetNpcId ?? null;
+    if (targetNpcId !== this.lastPinnedMissionNpcId) {
+      if (this.lastPinnedMissionNpcId) {
+        this.chunkStreamer.unpinEntity(this.lastPinnedMissionNpcId);
+      }
+      if (targetNpcId) {
+        this.chunkStreamer.pinEntity(targetNpcId);
+      }
+      this.lastPinnedMissionNpcId = targetNpcId;
+    }
+    this.chunkStreamer.update(pos.x, pos.z);
+    this.chunkStreamer.flushLoadingQueue();
+
+    // Auto-clear active route guidance when arriving at verified landmark entrance
+    if (this.activeRouteLandmarkId) {
+      const dest = getVerifiedLandmarkById(this.activeRouteLandmarkId);
+      if (dest) {
+        const distEnt = Math.hypot(
+          dest.entrancePosition[0] - pos.x,
+          dest.entrancePosition[2] - pos.z
+        );
+        const distCenter = Math.hypot(dest.position[0] - pos.x, dest.position[2] - pos.z);
+        if (Math.min(distEnt, distCenter) <= 16) {
+          this.activeRouteLandmarkId = null;
+          this.audio.playCue("interact");
+          this.pushNotification(
+            "system",
+            "Destination Reached",
+            `Arrived at ${dest.displayName}.`,
+            "success",
+            3.5
+          );
+        }
+      } else {
+        this.activeRouteLandmarkId = null;
+      }
+    }
   }
 
   private findNearestVehicle(pos: THREE.Vector3, maxRangeM = 5.5): string | null {
@@ -1286,20 +1821,51 @@ export class H12Engine {
   }
 
   private getInteractionPrompt(): string | null {
-    if (this.activeDialogue) return "Press E or click Next to continue dialogue";
+    const bindings = this.input.getKeyBindings();
+    const interactKey = formatKeyCodeLabel(bindings.interact) || "E";
+    const vehicleKey = formatKeyCodeLabel(bindings.vehicleToggle) || "F";
+    const shuttleKey = formatKeyCodeLabel(bindings.shuttleToggle) || "B";
+
+    if (this.activeDialogue) return `Press ${interactKey} or click Next to continue dialogue`;
     const occ = this.occupancy.getSnapshot();
-    if (occ.phase === "Seated") return "Press F to exit vehicle";
+    if (this.occupancy.isShuttlePassenger()) {
+      const sh = this.shuttleSim.getPlayerBoardedShuttle();
+      if (sh && (sh.phase === "boarding" || sh.speedMs < 1.5)) {
+        return `Press ${shuttleKey} to alight from Electric Shuttle`;
+      }
+      return sh?.stopRequestedByPlayer
+        ? `Stop Requested - Press ${shuttleKey} again for immediate curb stop`
+        : `Press ${shuttleKey} to request next shuttle stop`;
+    }
+    if (occ.phase === "Seated") return `Press ${vehicleKey} to exit vehicle`;
     if (occ.phase === "Entering") return "Mounting vehicle...";
     if (occ.phase !== "OnFoot") return null;
 
     const pos = this.physics.getPlayerPosition();
+    const boardableShuttle = this.shuttleSim.findBoardableShuttle(pos.x, pos.z, 10.5);
+    const shuttleSuffix = boardableShuttle
+      ? ` | Press ${shuttleKey} to board ${boardableShuttle.shuttle.name}`
+      : "";
+
     const npc = this.npcTraffic.findNearestStoryNpc(pos, 5.5);
-    if (npc) return `Press E to speak with ${npc.name} (${npc.role})`;
+    if (npc) return `Press ${interactKey} to speak with ${npc.name} (${npc.role})${shuttleSuffix}`;
 
     const vehId = this.findNearestVehicle(pos, 5.5);
     if (vehId) {
-      const spec = VEHICLE_FIXTURE_SPECS.find((v) => v.id === vehId);
-      return `Press F to drive ${spec?.name ?? "vehicle"}`;
+      const spec = this.runtimeVehicleSpecs.find((v) => v.id === vehId);
+      const verb = spec?.vehicleClass === "bicycle" ? "ride" : "drive";
+      return `Press ${vehicleKey} to ${verb} ${spec?.name ?? "vehicle"}${shuttleSuffix}`;
+    }
+
+    if (boardableShuttle) {
+      return `Press ${shuttleKey} to board ${boardableShuttle.shuttle.name} (${boardableShuttle.availableSeats} seats open)`;
+    }
+
+    if (!isInActionArena(pos.x, pos.z) && !this.campusActivities.getSnapshot().activeActivity) {
+      const nearAct = this.campusActivities.findNearestActivity(pos.x, pos.z, 12.0);
+      if (nearAct) {
+        return `Press ${interactKey} to join ${nearAct.activity.title}`;
+      }
     }
     return null;
   }
@@ -1376,6 +1942,7 @@ export class H12Engine {
   public handleInteract(): void {
     if (this.state !== "running") return;
     this.audio.unlock();
+    if (this.hasPendingActivityPrompt()) return;
     if (this.activeFoodMenu) {
       this.closeFoodMenu();
       return;
@@ -1384,10 +1951,21 @@ export class H12Engine {
       this.advanceDialogue();
       return;
     }
+    if (this.mapOpen || this.photoMode) return;
     if (this.occupancy.getSnapshot().phase !== "OnFoot") return;
 
-    const npc = this.npcTraffic.findNearestStoryNpc(this.physics.getPlayerPosition(), 5.8);
-    if (!npc) return;
+    const playerPos = this.physics.getPlayerPosition();
+    const npc = this.npcTraffic.findNearestStoryNpc(playerPos, 5.8);
+    if (!npc) {
+      // Check for nearby peaceful Sector H-12 campus activity (M31)
+      if (!isInActionArena(playerPos.x, playerPos.z)) {
+        const nearAct = this.campusActivities.findNearestActivity(playerPos.x, playerPos.z, 12.0);
+        if (nearAct && !this.campusActivities.getSnapshot().activeActivity) {
+          this.startCampusActivity(nearAct.activity.id);
+        }
+      }
+      return;
+    }
 
     this.audio.playCue("interact");
     this.avatar.triggerAction("wave", 1.2);
@@ -1521,6 +2099,7 @@ export class H12Engine {
   }
 
   public openFoodMenu(stallId: FoodStallId = "stall_naveed_canteen"): void {
+    if (this.hasPendingActivityPrompt()) return;
     const stall = FOOD_STALLS.find((s) => s.id === stallId) ?? FOOD_STALLS[0];
     if (!stall) return;
     this.input.exitPointerLock();
@@ -1598,6 +2177,10 @@ export class H12Engine {
     targetYaw?: number,
     overrideGroundY?: number
   ): void {
+    const boardedShuttle = this.shuttleSim.getPlayerBoardedShuttle();
+    if (boardedShuttle) {
+      this.shuttleSim.alightPlayer(boardedShuttle.id, true);
+    }
     const prevVehId = this.getActiveVehicleId();
     const simSec = this.clock.getSimulationTime();
     if (prevVehId) {
@@ -1629,10 +2212,283 @@ export class H12Engine {
     }
   }
 
+  public handleShuttleToggle(): void {
+    if (this.state !== "running") return;
+    this.audio.unlock();
+    if (
+      this.photoMode ||
+      this.mapOpen ||
+      this.activeDialogue ||
+      this.activeFoodMenu ||
+      this.hasPendingActivityPrompt()
+    ) {
+      return;
+    }
+
+    const simSec = this.clock.getSimulationTime();
+    const occ = this.occupancy.getSnapshot();
+    const shuttleKey = formatKeyCodeLabel(this.input.getKeyBindings().shuttleToggle) || "B";
+
+    if (this.occupancy.isShuttlePassenger()) {
+      const boarded = this.shuttleSim.getPlayerBoardedShuttle();
+      const shuttleId = boarded?.id ?? occ.vehicleId;
+      if (!shuttleId) {
+        const [sx, , sz] = this.worldData.spawnPoint;
+        this.forceRecoverToOnFoot("shuttle_desync_recovery", sx, sz);
+        this.emitHudSnapshot();
+        return;
+      }
+
+      const forceImmediate = Boolean(boarded?.stopRequestedByPlayer && boarded.phase !== "boarding");
+      const alightRes = this.shuttleSim.alightPlayer(shuttleId, forceImmediate);
+      if (alightRes.alighted && alightRes.alightPose) {
+        const [rawAx, rawAz, ayaw] = alightRes.alightPose;
+        const safeAlight = this.physics.validateSafeOnFootPosition(rawAx, rawAz, 12);
+        const ax = safeAlight.ok ? safeAlight.position.x : rawAx;
+        const az = safeAlight.ok ? safeAlight.position.z : rawAz;
+        if (alightRes.stopId) {
+          this.lastShuttleStopId = alightRes.stopId;
+        }
+        const exitReq = this.occupancy.dispatch({
+          type: "REQUEST_EXIT",
+          simTimeSec: simSec,
+          candidateClear: safeAlight.ok,
+        });
+        if (!safeAlight.ok || !exitReq.accepted) {
+          // If the exact curb candidate was obstructed, recover cleanly to nearest open plaza curb
+          const fallbackSafe = this.physics.validateSafeOnFootPosition(
+            boarded?.position[0] ?? rawAx,
+            boarded?.position[1] ?? rawAz,
+            24
+          );
+          const fx = fallbackSafe.ok ? fallbackSafe.position.x : this.worldData.spawnPoint[0];
+          const fz = fallbackSafe.ok ? fallbackSafe.position.z : this.worldData.spawnPoint[2];
+          this.forceRecoverToOnFoot("shuttle_alight_safe_fallback", fx, fz, ayaw);
+        } else {
+          this.physics.teleportPlayer(ax, az, ayaw, safeAlight.position.y);
+          this.physics.setPlayerDrivingCollisionPolicy("on_foot_default");
+          const completeExit = this.occupancy.dispatch({
+            type: "COMPLETE_EXIT",
+            transitionGeneration: exitReq.next.transitionGeneration,
+            playerColliderRestored: this.physics.isPlayerColliderEnabled(),
+            simTimeSec: simSec,
+          });
+          if (!completeExit.accepted) {
+            this.forceRecoverToOnFoot("shuttle_alight_fallback", ax, az, ayaw, safeAlight.position.y);
+          }
+        }
+        if (!this.photoMode) {
+          this.cameraCtrl.setMode("third_person");
+        }
+        this.audio.playCue("interact");
+        this.pushNotification(
+          "vehicle",
+          "Alighted from Shuttle",
+          alightRes.stopName
+            ? `Stepped onto the left curb at ${alightRes.stopName}.`
+            : "Stepped safely onto the left campus curb.",
+          "info",
+          3.6
+        );
+        this.emitHudSnapshot();
+        return;
+      }
+
+      if (alightRes.stopRequested) {
+        this.audio.playCue("choice");
+        this.pushNotification(
+          "vehicle",
+          "Stop Requested",
+          `Shuttle doors will open at ${alightRes.stopName ?? "the next stop"}. Press ${shuttleKey} again for an immediate curb stop.`,
+          "info",
+          4.0
+        );
+        this.emitHudSnapshot();
+      }
+      return;
+    }
+
+    if (occ.phase !== "OnFoot") {
+      return;
+    }
+
+    const playerPos = this.physics.getPlayerPosition();
+    if (isInActionArena(playerPos.x, playerPos.z)) {
+      this.pushNotification(
+        "vehicle",
+        "Campus Shuttle Service",
+        "Electric shuttles operate exclusively on the peaceful NUST Sector H-12 campus loop.",
+        "info",
+        3.5
+      );
+      this.emitHudSnapshot();
+      return;
+    }
+
+    const boardable = this.shuttleSim.findBoardableShuttle(playerPos.x, playerPos.z, 10.5);
+    if (!boardable) {
+      const hudInfo = this.shuttleSim.getServiceHudSnapshot(playerPos.x, playerPos.z);
+      this.pushNotification(
+        "vehicle",
+        "Electric Campus Shuttle",
+        `${hudInfo.nextShuttleName} arrives at ${hudInfo.nearestStopName} in ${Math.ceil(hudInfo.nextShuttleEtaSec)}s. Stand near a stop when it slows down to board.`,
+        "info",
+        3.8
+      );
+      this.emitHudSnapshot();
+      return;
+    }
+
+    const boardRes = this.shuttleSim.boardPlayer(boardable.shuttle.id);
+    if (!boardRes.ok || boardRes.seatIndex === null) {
+      this.pushNotification(
+        "vehicle",
+        "Cannot Board Shuttle",
+        boardRes.reason === "shuttle_full"
+          ? "All 6 passenger seats are currently occupied. Catch the next shuttle."
+          : "Wait until the shuttle slows down at a campus stop before boarding.",
+        "warning",
+        3.5
+      );
+      this.emitHudSnapshot();
+      return;
+    }
+
+    const enterReq = this.occupancy.beginPassengerEnter({
+      actorId: DEFAULT_ACTOR_ID,
+      vehicleId: boardable.shuttle.id,
+      seatId: "shuttle_passenger",
+      passengerSeatIndex: boardRes.seatIndex,
+      vehicleExists: true,
+      vehicleReady: true,
+      distanceM: boardable.distanceM,
+      maxRangeM: 12.0,
+      vehicleSpeedMs: boardable.shuttle.speedMs,
+      maxEntrySpeedMs: 5.5,
+      simTimeSec: simSec,
+    });
+    if (!enterReq.accepted) {
+      this.shuttleSim.alightPlayer(boardable.shuttle.id, true);
+      this.emitHudSnapshot();
+      return;
+    }
+
+    const done = this.occupancy.dispatch({
+      type: "COMPLETE_ENTER",
+      transitionGeneration: enterReq.next.transitionGeneration,
+      modelReady: this.avatar.isRigReady(),
+      seatSocketReady: true,
+      colliderPolicyApplied: !this.physics.isPlayerColliderEnabled(),
+      simTimeSec: simSec,
+    });
+    if (!done.accepted) {
+      this.shuttleSim.alightPlayer(boardable.shuttle.id, true);
+      this.forceRecoverToOnFoot("shuttle_board_rollback", playerPos.x, playerPos.z);
+      this.emitHudSnapshot();
+      return;
+    }
+
+    const nearestStop = this.shuttleSim.findNearbyStop(playerPos.x, playerPos.z, 18);
+    if (nearestStop) {
+      this.lastShuttleStopId = nearestStop.stop.id;
+    }
+    this.cameraCtrl.setMode("shuttle_passenger");
+    this.cameraCtrl.setOrbitAngles(boardable.shuttle.yawRad + Math.PI + 0.35, 0.24);
+    this.audio.playShuttleStopChime();
+    this.pushNotification(
+      "vehicle",
+      "Electric Shuttle Boarded",
+      `Riding ${boardable.shuttle.name} (Seat ${boardRes.seatIndex + 1}/6) toward ${boardRes.nextStopName ?? "next stop"}. Press ${shuttleKey} to request stop.`,
+      "success",
+      4.2
+    );
+    this.emitHudSnapshot();
+  }
+
+  public startCampusActivity(activityId: string, optionId?: string): boolean {
+    const res = this.campusActivities.startActivity(activityId, optionId);
+    if (!res.ok) {
+      this.pushNotification("mission", "Campus Activity", res.message, "warning", 3.2);
+      this.emitHudSnapshot();
+      return false;
+    }
+    this.audio.playCue("interact");
+    if (res.snapshot.pendingPrompt) {
+      this.input.exitPointerLock();
+    }
+    this.pushNotification("mission", "Campus Activity Started", res.message, "info", 4.0);
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public submitCampusActivityChoice(choiceIndex: number): boolean {
+    const res = this.campusActivities.submitActivityChoice(choiceIndex);
+    if (!res.ok) {
+      this.audio.playCue("warning");
+      this.emitHudSnapshot();
+      return false;
+    }
+    this.audio.playCue("choice");
+    this.pushNotification("mission", "Activity Response", res.message, "info", 3.5);
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public cancelCampusActivity(): void {
+    const res = this.campusActivities.cancelActiveActivity();
+    if (res.cancelled) {
+      this.pushNotification("mission", "Activity Cancelled", res.snapshot.statusMessage, "info", 3.0);
+    }
+    this.emitHudSnapshot();
+  }
+
+  public setRouteGuidance(landmarkId: string | null): void {
+    if (!landmarkId) {
+      this.activeRouteLandmarkId = null;
+      this.emitHudSnapshot();
+      return;
+    }
+    const lm = getVerifiedLandmarkById(landmarkId);
+    if (!lm) {
+      this.pushNotification(
+        "system",
+        "Unverified Destination",
+        "Route guidance requires a verified NUST Sector H-12 landmark.",
+        "warning",
+        3.2
+      );
+      this.emitHudSnapshot();
+      return;
+    }
+    this.activeRouteLandmarkId = lm.id;
+    this.audio.playCue("interact");
+    this.pushNotification(
+      "system",
+      "Route Guidance Set",
+      `Following beacon to ${lm.displayName} (${lm.acronym}).`,
+      "info",
+      3.5
+    );
+    this.emitHudSnapshot();
+  }
+
   public handleVehicleToggle(): void {
     if (this.state !== "running") return;
     this.audio.unlock();
-    if (this.photoMode || this.mapOpen || this.activeDialogue || this.activeFoodMenu) return;
+    if (
+      this.photoMode ||
+      this.mapOpen ||
+      this.activeDialogue ||
+      this.activeFoodMenu ||
+      this.hasPendingActivityPrompt()
+    ) {
+      return;
+    }
+
+    if (this.occupancy.isShuttlePassenger()) {
+      this.handleShuttleToggle();
+      return;
+    }
 
     const simSec = this.clock.getSimulationTime();
     const occ = this.occupancy.getSnapshot();
@@ -1755,8 +2611,9 @@ export class H12Engine {
       if (done.accepted) {
         this.cameraCtrl.setMode("vehicle_chase");
         this.audio.playCue("interact");
-        const spec = VEHICLE_FIXTURE_SPECS.find((v) => v.id === nearId);
-        this.pushNotification("vehicle", "Vehicle Boarded", `Driving ${spec?.name ?? nearId}`, "info", 3.5);
+        const spec = this.runtimeVehicleSpecs.find((v) => v.id === nearId);
+        const actionVerb = spec?.vehicleClass === "bicycle" ? "Riding" : "Driving";
+        this.pushNotification("vehicle", "Vehicle Boarded", `${actionVerb} ${spec?.name ?? nearId}`, "info", 3.5);
         this.emitHudSnapshot();
       }
     };
@@ -1775,7 +2632,8 @@ export class H12Engine {
       this.photoMode ||
       this.mapOpen ||
       this.activeDialogue ||
-      this.activeFoodMenu
+      this.activeFoodMenu ||
+      this.hasPendingActivityPrompt()
     )
       return;
     const pos = this.physics.getPlayerPosition();
@@ -1803,7 +2661,8 @@ export class H12Engine {
       this.photoMode ||
       this.mapOpen ||
       this.activeDialogue ||
-      this.activeFoodMenu
+      this.activeFoodMenu ||
+      this.hasPendingActivityPrompt()
     )
       return;
     const pos = this.physics.getPlayerPosition();
@@ -1875,28 +2734,63 @@ export class H12Engine {
     this.emitHudSnapshot();
   }
 
-  public teleportToActionArena(): void {
-    this.forceRecoverToOnFoot("teleport_to_arena", ACTION_ARENA_ENTRY[0], ACTION_ARENA_ENTRY[2], 0);
+  public travelToArcadeDistrict(): void {
+    const arcadeY = this.physics.getArcadeFloorY();
+    this.forceRecoverToOnFoot(
+      "teleport_to_arena",
+      ACTION_ARENA_ENTRY[0],
+      ACTION_ARENA_ENTRY[2],
+      0,
+      arcadeY
+    );
     this.cameraCtrl.setYaw(Math.PI);
     this.mapOpen = false;
     this.pushNotification(
       "combat",
-      "South Ring Quarry Arena",
-      "Entered the fictional off-campus proving grounds. Start Sparring or Stunt Pursuit!",
+      "Fictional Arcade District",
+      "Entered the disconnected off-campus proving grounds. Campus remains peaceful.",
       "info",
       4.5
     );
     this.emitHudSnapshot();
   }
 
+  public teleportToActionArena(): void {
+    this.travelToArcadeDistrict();
+  }
+
+  public returnToCampus(): void {
+    const exitRes = this.arenaManager.exitArcadeToCampus();
+    this.notifications.clearCategory("combat");
+    const [rx, rz] = exitRes.returnPoint ?? CAMPUS_RETURN_POINT;
+    this.forceRecoverToOnFoot("return_to_campus", rx, rz, 0);
+    this.lastBoundaryStatus = evaluateCampusBoundary(rx, rz);
+    this.mapOpen = false;
+    this.pushNotification(
+      "system",
+      "Returned to NUST Sector H-12",
+      "Back inside the peaceful NUST Sector H-12 campus core.",
+      "success",
+      3.8
+    );
+    this.emitHudSnapshot();
+  }
+
   public togglePhotoMode(): void {
     if (this.state !== "running" && !this.photoMode) return;
+    if (!this.photoMode && this.hasPendingActivityPrompt()) return;
     this.photoMode = !this.photoMode;
     if (this.photoMode) {
       this.input.exitPointerLock();
       this.cameraCtrl.setMode("photo_orbit");
     } else {
-      this.cameraCtrl.setMode(this.getActiveVehicleId() ? "vehicle_chase" : "third_person");
+      this.cameraCtrl.setMode(
+        this.getRidingShuttleId()
+          ? "shuttle_passenger"
+          : this.getActiveVehicleId()
+            ? "vehicle_chase"
+            : "third_person"
+      );
     }
     this.emitHudSnapshot();
   }
@@ -1937,11 +2831,21 @@ export class H12Engine {
   }
 
   public recoverPlayer(): void {
+    if (this.hasPendingActivityPrompt()) return;
     const occ = this.occupancy.getSnapshot();
-    if (occ.phase === "Seated" && occ.vehicleId) {
+    const curPos = this.getCurrentFocusPosition();
+    const inArcadeRegion =
+      isInActionArena(curPos.x, curPos.z) ||
+      (curPos.x > 2500 && curPos.z > 2500) ||
+      occ.vehicleId === "arcade-proving-gt";
+
+    if (occ.phase === "Seated" && occ.vehicleId && !this.occupancy.isShuttlePassenger()) {
       const veh = this.physics.getVehicleState(occ.vehicleId);
       if (veh) {
-        const y = sampleTerrainHeight(veh.position.x, veh.position.z) + 1.25;
+        const y =
+          (inArcadeRegion
+            ? this.physics.getArcadeFloorY()
+            : sampleTerrainHeight(veh.position.x, veh.position.z)) + 1.25;
         this.physics.resetVehicleControlState(occ.vehicleId, {
           x: veh.position.x,
           y,
@@ -1960,6 +2864,27 @@ export class H12Engine {
         return;
       }
     }
+
+    if (inArcadeRegion) {
+      // Keep manual recovery inside the disconnected Fictional Arcade; explicit campus return uses returnToCampus()
+      this.forceRecoverToOnFoot(
+        "arcade_manual_recover",
+        ACTION_ARENA_ENTRY[0],
+        ACTION_ARENA_ENTRY[2],
+        0,
+        this.physics.getArcadeFloorY()
+      );
+      this.pushNotification(
+        "system",
+        "Position Recovered",
+        "Restored cleanly to South Ring Proving Ground entry. Use Return to Campus to leave.",
+        "info",
+        3.2
+      );
+      this.emitHudSnapshot();
+      return;
+    }
+
     const [sx, , sz] = this.worldData.spawnPoint;
     this.forceRecoverToOnFoot("manual_recover", sx, sz);
     this.pushNotification("system", "Position Recovered", "Restored cleanly to safe campus ground.", "info", 3.2);
@@ -1968,12 +2893,23 @@ export class H12Engine {
 
   public fastTravelToLandmark(x: number, z: number, label: string): void {
     if (isInActionArena(x, z)) {
-      this.teleportToActionArena();
+      this.travelToArcadeDistrict();
       return;
     }
-    this.forceRecoverToOnFoot("fast_travel", x + 14, z + 14);
+    const curPos = this.getCurrentFocusPosition();
+    if (isInActionArena(curPos.x, curPos.z)) {
+      this.arenaManager.exitArcadeToCampus();
+      this.notifications.clearCategory("combat");
+    }
+    const boundCheck = evaluateCampusBoundary(x, z);
+    const [rawDestX, rawDestZ] = boundCheck.status === "outside" ? boundCheck.returnPoint : [x, z];
+    const safeDest = this.physics.validateSafeOnFootPosition(rawDestX, rawDestZ, 24);
+    const destX = safeDest.ok ? safeDest.position.x : this.worldData.spawnPoint[0];
+    const destZ = safeDest.ok ? safeDest.position.z : this.worldData.spawnPoint[2];
+    const destGroundY = safeDest.ok ? safeDest.position.y : undefined;
+    this.forceRecoverToOnFoot("fast_travel", destX, destZ, undefined, destGroundY);
     this.mapOpen = false;
-    this.pushNotification("system", "Fast Travel", `Arrived near ${label}.`, "info", 3.5);
+    this.pushNotification("system", "Fast Travel", `Arrived at ${label}.`, "info", 3.5);
     this.emitHudSnapshot();
   }
 
@@ -2047,15 +2983,63 @@ export class H12Engine {
     this.emitHudSnapshot();
   }
 
+  private syncEffectiveKeyBindingsToSettings(): void {
+    const eff = this.input.getKeyBindings();
+    const resolvedLegacy: KeyBindings = {
+      forward: eff.forward,
+      backward: eff.backward,
+      left: eff.left,
+      right: eff.right,
+      sprint: eff.sprint,
+      jump: eff.jump,
+      crouch: eff.crouch,
+      interact: eff.interact,
+      vehicle: eff.vehicle,
+      camera: eff.camera,
+      map: eff.map,
+      photo: eff.photo,
+      recover: eff.recover,
+    };
+    const resolvedRemappable = {
+      moveForward: eff.moveForward,
+      moveBackward: eff.moveBackward,
+      moveLeft: eff.moveLeft,
+      moveRight: eff.moveRight,
+      sprint: eff.sprint,
+      interact: eff.interact,
+      vehicleToggle: eff.vehicleToggle,
+      cameraToggle: eff.cameraToggle,
+      mapToggle: eff.mapToggle,
+      photoToggle: eff.photoToggle,
+      shuttleToggle: eff.shuttleToggle,
+    };
+    this.settings = {
+      ...this.settings,
+      keyBindings: { ...resolvedLegacy } as SavePayload["settings"]["keyBindings"],
+      accessibility: {
+        ...this.settings.accessibility,
+        keyBindings: resolvedRemappable,
+      },
+    };
+  }
+
   public updateAccessibilitySettings(next: AccessibilitySettings): void {
     this.settings = { ...this.settings, accessibility: { ...next } };
     this.input.setSensitivity(next.mouseSensitivity, next.invertY);
+    if (next.keyBindings) {
+      this.input.setKeyBindings(next.keyBindings);
+      this.syncEffectiveKeyBindingsToSettings();
+    }
     this.emitHudSnapshot();
   }
 
   public updateKeyBindings(next: KeyBindings): void {
-    this.settings = { ...this.settings, keyBindings: { ...next } };
-    this.input.setBindings(next);
+    const prevShuttle = this.settings.accessibility.keyBindings?.shuttleToggle;
+    this.input.setBindings({
+      ...next,
+      ...(prevShuttle ? { shuttleToggle: prevShuttle } : {}),
+    });
+    this.syncEffectiveKeyBindingsToSettings();
     this.emitHudSnapshot();
   }
 
@@ -2073,6 +3057,7 @@ export class H12Engine {
   }
 
   public setMapOpen(open: boolean): void {
+    if (open && this.hasPendingActivityPrompt()) return;
     this.mapOpen = open;
     if (open) this.input.exitPointerLock();
     this.emitHudSnapshot();
@@ -2085,15 +3070,18 @@ export class H12Engine {
 
   public buildSavePayload(): SavePayload {
     const occ = this.occupancy.getSnapshot();
-    const seatedVehId = occ.phase === "Seated" ? occ.vehicleId : null;
+    const isShuttle = this.occupancy.isShuttlePassenger();
+    const seatedVehId = occ.phase === "Seated" && !isShuttle ? occ.vehicleId : null;
     const seatedVeh = seatedVehId ? this.physics.getVehicleState(seatedVehId) ?? null : null;
-    const pos = seatedVeh ? seatedVeh.position : this.physics.getPlayerPosition();
+    const pos = seatedVeh ? seatedVeh.position : this.getCurrentFocusPosition();
 
     let savedVehYaw: number | null = null;
     if (seatedVeh) {
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(seatedVeh.quaternion);
       savedVehYaw = Math.atan2(-fwd.x, -fwd.z);
     }
+
+    const actState = this.campusActivities.exportState();
 
     return {
       schemaVersion: SAVE_SCHEMA_VERSION,
@@ -2117,6 +3105,13 @@ export class H12Engine {
         weather: this.env.getWeather(),
       },
       settings: this.settings,
+      activities: {
+        completedIds: [...actState.completedIds],
+        grantedRewardIds: [...actState.grantedRewardIds],
+      },
+      shuttle: {
+        lastStopId: this.lastShuttleStopId,
+      },
     };
   }
 
@@ -2209,6 +3204,23 @@ export class H12Engine {
     this.avatar.applyOutfit(this.progression.getActiveOutfitId());
     this.missions.restoreSnapshot(payload.missions);
     this.world?.setWorldConsequenceFlags(new Set(this.missions.getWorldFlags()));
+    this.campusActivities.cancelActiveActivity();
+    if (payload.activities) {
+      this.campusActivities.importState({
+        schemaVersion: CAMPUS_ACTIVITIES_SAVE_SCHEMA_VERSION,
+        completedIds: payload.activities.completedIds,
+        grantedRewardIds: payload.activities.grantedRewardIds,
+        totalCreditsEarned: 0,
+      });
+    } else {
+      this.campusActivities.importState({
+        schemaVersion: CAMPUS_ACTIVITIES_SAVE_SCHEMA_VERSION,
+        completedIds: [],
+        grantedRewardIds: [],
+        totalCreditsEarned: 0,
+      });
+    }
+    this.lastShuttleStopId = payload.shuttle?.lastStopId ?? null;
     this.env.setWeather(payload.environment.weather);
     this.env.setTimeOfDay(payload.environment.timeOfDayHours);
     this.updateGraphicsSettings(payload.settings.graphics);
@@ -2229,9 +3241,12 @@ export class H12Engine {
 
   public getHudSnapshot(): EngineHudSnapshot {
     const occ = this.occupancy.getSnapshot();
+    const ridingShuttleId = this.getRidingShuttleId();
+    const ridingShuttle = ridingShuttleId ? this.shuttleSim.getShuttle(ridingShuttleId) ?? null : null;
     const activeVehicleId = this.getActiveVehicleId();
     const activeVeh = activeVehicleId ? this.physics.getVehicleState(activeVehicleId) ?? null : null;
-    const pos = activeVeh ? activeVeh.position : this.physics.getPlayerPosition();
+    const pos = this.getCurrentFocusPosition();
+    const inArena = isInActionArena(pos.x, pos.z);
     const activeObj = this.missions.getActiveObjective();
     const objDist = activeObj
       ? Math.round(
@@ -2239,12 +3254,14 @@ export class H12Engine {
         )
       : null;
 
-    const vehiclesMinimap = Array.from(this.physics.getVehicleStates().values()).map((v) => ({
-      id: v.spec.id,
-      name: v.spec.name,
-      x: v.position.x,
-      z: v.position.z,
-    }));
+    const vehiclesMinimap = Array.from(this.physics.getVehicleStates().values())
+      .filter((v) => !isInActionArena(v.position.x, v.position.z))
+      .map((v) => ({
+        id: v.spec.id,
+        name: v.spec.name,
+        x: v.position.x,
+        z: v.position.z,
+      }));
 
     const riderDiag = this.avatar.getDiagnostics();
     const vehTel = activeVehicleId ? this.physics.getVehicleTelemetry(activeVehicleId) : null;
@@ -2289,6 +3306,79 @@ export class H12Engine {
       degradedWarning,
     };
 
+    const shuttleService = this.shuttleSim.getServiceHudSnapshot(pos.x, pos.z);
+    const shuttlePositions: EngineShuttlePositionView[] = this.shuttleSim
+      .getShuttles()
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        position: [s.position[0], s.position[1]],
+        x: s.position[0],
+        z: s.position[1],
+        yawRad: s.yawRad,
+        phase: s.phase,
+        availableSeats: s.availableSeats,
+        capacity: s.capacity,
+        nextStopName: s.nextStopName,
+      }));
+    const shuttleStops: EngineShuttleStopView[] = this.shuttleSim.getStops().map((st) => ({
+      id: st.id,
+      name: st.name,
+      position: [st.position[0], st.position[1]],
+      x: st.position[0],
+      z: st.position[1],
+      queueLength: st.queueLength,
+      nextArrivalEtaSec: st.nextArrivalEtaSec,
+    }));
+
+    const actSnap = this.campusActivities.getSnapshot();
+    const nearAct =
+      !inArena && !actSnap.activeActivity && occ.phase === "OnFoot"
+        ? this.campusActivities.findNearestActivity(pos.x, pos.z, 12.0)
+        : null;
+    const interactKeyLabel = formatKeyCodeLabel(this.input.getKeyBindings().interact) || "E";
+    const campusActivity: EngineCampusActivityView | null =
+      actSnap.activeActivity || nearAct
+        ? {
+            activeTitle: actSnap.activeActivity ? actSnap.activeActivity.title : null,
+            progressFraction: actSnap.progressFraction,
+            statusMessage: actSnap.activeActivity ? actSnap.statusMessage : null,
+            nearbyPrompt: nearAct ? `Press ${interactKeyLabel} to join ${nearAct.activity.title}` : null,
+            pendingPrompt: actSnap.pendingPrompt
+              ? {
+                  question: actSnap.pendingPrompt.promptText,
+                  options: actSnap.pendingPrompt.choices.map((c) => ({
+                    id: c.id,
+                    label: c.label,
+                  })),
+                }
+              : null,
+          }
+        : null;
+
+    let routeGuidance: EngineRouteGuidanceView | null = null;
+    if (this.activeRouteLandmarkId) {
+      const lm = getVerifiedLandmarkById(this.activeRouteLandmarkId);
+      if (lm) {
+        routeGuidance = {
+          landmarkId: lm.id,
+          landmarkName: lm.displayName,
+          destinationName: lm.displayName,
+          targetPosition: [lm.entrancePosition[0], lm.entrancePosition[2]],
+          targetX: lm.entrancePosition[0],
+          targetZ: lm.entrancePosition[2],
+          distanceM: Math.round(
+            Math.hypot(lm.entrancePosition[0] - pos.x, lm.entrancePosition[2] - pos.z)
+          ),
+        };
+      }
+    }
+
+    const boundaryWarning =
+      !inArena && this.lastBoundaryStatus.status !== "inside"
+        ? this.lastBoundaryStatus.warningMessage
+        : null;
+
     return {
       lifecycle: this.state,
       playerPosition: [
@@ -2298,8 +3388,12 @@ export class H12Engine {
       ],
       playerYaw: this.cameraCtrl.getYaw(),
       speedKmh: this.lastSpeedKmh,
-      inVehicleId: activeVehicleId,
-      inVehicleName: activeVeh ? activeVeh.spec.name : null,
+      inVehicleId: ridingShuttle ? ridingShuttle.id : activeVehicleId,
+      inVehicleName: ridingShuttle
+        ? `${ridingShuttle.name} (Passenger)`
+        : activeVeh
+          ? activeVeh.spec.name
+          : null,
       cameraMode: this.cameraCtrl.getMode(),
       nearestLandmark: this.nearestLandmarkName,
       interactionPrompt: this.getInteractionPrompt(),
@@ -2331,6 +3425,12 @@ export class H12Engine {
       notifications: this.notifications.list(),
       vehiclesMinimap,
       trafficMinimap: this.npcTraffic.getTrafficPositions(),
+      shuttleService,
+      shuttlePositions,
+      shuttleStops,
+      boundaryWarning,
+      campusActivity,
+      routeGuidance,
       settings: this.settings,
       performance: this.perf.getSnapshot(
         this.renderer.backend,
@@ -2362,6 +3462,8 @@ export class H12Engine {
     this.unsubscribeMissions = null;
     this.unsubscribeArena?.();
     this.unsubscribeArena = null;
+    this.unsubscribeActivities?.();
+    this.unsubscribeActivities = null;
     this.unsubscribeOccupancy?.();
     this.unsubscribeOccupancy = null;
     this.unsubscribeFocusLoss?.();
@@ -2379,6 +3481,7 @@ export class H12Engine {
     for (const rig of this.vehicleRigs.values()) rig.dispose(this.scene);
     this.vehicleRigs.clear();
     this.npcTraffic?.dispose(this.scene);
+    this.shuttleVisuals?.dispose(this.scene);
     this.arenaVisuals?.dispose(this.scene);
     this.world?.dispose();
     this.atmosphere?.dispose();

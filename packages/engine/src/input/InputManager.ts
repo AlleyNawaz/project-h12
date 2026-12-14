@@ -1,4 +1,48 @@
-import { DEFAULT_KEY_BINDINGS, type KeyBindings } from "@h12/content";
+import {
+  DEFAULT_KEY_BINDINGS,
+  DEFAULT_REMAPPABLE_KEY_BINDINGS,
+  sanitizeKeyBindings,
+  toLegacyKeyBindings,
+  type KeyBindings,
+  type KeyBindingsPatch,
+  type RemappableAction,
+  type RemappableKeyBindings,
+} from "@h12/content";
+
+export const DEFAULT_ANALOG_DEADZONE = 0.16;
+
+/** Formats a KeyboardEvent.code (e.g. "KeyE", "Digit1", "ShiftLeft", "Space") into a compact player-facing key label. */
+export function formatKeyCodeLabel(code: string | undefined | null): string {
+  if (!code || typeof code !== "string") return "";
+  const trimmed = code.trim();
+  if (trimmed.startsWith("Key") && trimmed.length === 4) return trimmed.slice(3).toUpperCase();
+  if (trimmed.startsWith("Digit") && trimmed.length === 6) return trimmed.slice(5);
+  if (trimmed === "Space") return "Space";
+  if (trimmed === "ShiftLeft" || trimmed === "ShiftRight") return "Shift";
+  if (trimmed === "ControlLeft" || trimmed === "ControlRight") return "Ctrl";
+  if (trimmed === "AltLeft" || trimmed === "AltRight") return "Alt";
+  if (trimmed.startsWith("Arrow")) return trimmed.slice(5);
+  return trimmed;
+}
+
+/**
+ * Applies a symmetric analog deadzone with smooth linear rescaling to `[-1, 1]`.
+ * Returns strictly `0` (never `-0`) for non-finite inputs or drift within `[-deadzone, deadzone]`.
+ */
+export function applyAnalogDeadzone(
+  value: number,
+  deadzone: number = DEFAULT_ANALOG_DEADZONE
+): number {
+  if (!Number.isFinite(value)) return 0;
+  const d = Number.isFinite(deadzone) ? Math.max(0, deadzone) : DEFAULT_ANALOG_DEADZONE;
+  if (d >= 1) return 0;
+  const absVal = Math.abs(value);
+  if (absVal <= d) return 0;
+  const sign = value < 0 ? -1 : 1;
+  const rescaled = (sign * (absVal - d)) / (1 - d);
+  const clamped = Math.max(-1, Math.min(1, rescaled));
+  return clamped === 0 ? 0 : clamped;
+}
 
 export interface InputState {
   moveForward: number;
@@ -20,11 +64,138 @@ export type OneShotAction =
   | "camera"
   | "map"
   | "photo"
+  | "shuttle"
   | "pause"
   | "recover"
   | "telemetry"
   | "strike"
   | "dodge";
+
+export type InputAction = OneShotAction;
+
+export type InputKeyBindings = KeyBindings & RemappableKeyBindings;
+
+const MOVEMENT_ACTIONS = [
+  "moveForward",
+  "moveBackward",
+  "moveLeft",
+  "moveRight",
+] as const;
+
+const PATCH_ALIAS_MAP: Record<RemappableAction, keyof KeyBindings | null> = {
+  moveForward: "forward",
+  moveBackward: "backward",
+  moveLeft: "left",
+  moveRight: "right",
+  sprint: "sprint",
+  interact: "interact",
+  vehicleToggle: "vehicle",
+  cameraToggle: "camera",
+  mapToggle: "map",
+  photoToggle: "photo",
+  shuttleToggle: null,
+};
+
+function readNonEmptyCode(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function buildInputKeyBindings(
+  remappable: RemappableKeyBindings,
+  extras?: Partial<Pick<KeyBindings, "jump" | "crouch" | "recover">>
+): InputKeyBindings {
+  return {
+    ...toLegacyKeyBindings(remappable, extras),
+    ...remappable,
+  };
+}
+
+function mergeInputKeyBindings(
+  current: InputKeyBindings,
+  patch: KeyBindingsPatch
+): InputKeyBindings {
+  const nextRemappable: RemappableKeyBindings = {
+    moveForward: current.moveForward,
+    moveBackward: current.moveBackward,
+    moveLeft: current.moveLeft,
+    moveRight: current.moveRight,
+    sprint: current.sprint,
+    interact: current.interact,
+    vehicleToggle: current.vehicleToggle,
+    cameraToggle: current.cameraToggle,
+    mapToggle: current.mapToggle,
+    photoToggle: current.photoToggle,
+    shuttleToggle: current.shuttleToggle,
+  };
+
+  const patchedMovement = new Map<(typeof MOVEMENT_ACTIONS)[number], string>();
+  const patchRecord = patch as Record<string, unknown>;
+
+  for (const action of Object.keys(PATCH_ALIAS_MAP) as RemappableAction[]) {
+    const legacyAlias = PATCH_ALIAS_MAP[action];
+    const directCode = readNonEmptyCode(patchRecord[action]);
+    const aliasCode = legacyAlias ? readNonEmptyCode(patchRecord[legacyAlias]) : null;
+    const chosen = directCode ?? aliasCode;
+    if (chosen === null) continue;
+
+    if (
+      action === "moveForward" ||
+      action === "moveBackward" ||
+      action === "moveLeft" ||
+      action === "moveRight"
+    ) {
+      patchedMovement.set(action, chosen);
+    } else {
+      nextRemappable[action] = chosen;
+    }
+  }
+
+  // Apply explicitly patched movement keys with swap resolution against untouched movement keys
+  for (const [action, code] of patchedMovement.entries()) {
+    const previousCode = nextRemappable[action];
+    for (const other of MOVEMENT_ACTIONS) {
+      if (other !== action && !patchedMovement.has(other) && nextRemappable[other] === code) {
+        nextRemappable[other] = previousCode;
+      }
+    }
+    nextRemappable[action] = code;
+  }
+
+  const sanitized = sanitizeKeyBindings(nextRemappable);
+  let jump = readNonEmptyCode(patch.jump) ?? current.jump;
+  let crouch = readNonEmptyCode(patch.crouch) ?? current.crouch;
+  let recover = readNonEmptyCode(patch.recover) ?? current.recover;
+
+  // Resolve conflicts between remapped actions and legacy extras (jump, crouch, recover)
+  const usedRemappable = new Set<string>(Object.values(sanitized));
+  const legacyExtras: Array<{ key: "jump" | "crouch" | "recover"; fallback: string }> = [
+    { key: "jump", fallback: DEFAULT_KEY_BINDINGS.jump },
+    { key: "crouch", fallback: DEFAULT_KEY_BINDINGS.crouch },
+    { key: "recover", fallback: DEFAULT_KEY_BINDINGS.recover },
+  ];
+  const extraValues: Record<"jump" | "crouch" | "recover", string> = { jump, crouch, recover };
+  const extraFallbacks = ["Space", "ControlLeft", "KeyR", "KeyC", "KeyZ", "KeyX", "KeyQ"];
+  for (const item of legacyExtras) {
+    const val = extraValues[item.key];
+    if (usedRemappable.has(val)) {
+      const replacement =
+        extraFallbacks.find(
+          (cand) =>
+            !usedRemappable.has(cand) &&
+            !Object.entries(extraValues).some(([k, v]) => k !== item.key && v === cand)
+        ) ?? item.fallback;
+      extraValues[item.key] = replacement;
+    }
+    usedRemappable.add(extraValues[item.key]);
+  }
+  jump = extraValues.jump;
+  crouch = extraValues.crouch;
+  recover = extraValues.recover;
+
+  return buildInputKeyBindings(sanitized, { jump, crouch, recover });
+}
 
 export interface InputLifecycleDiagnostics {
   attached: boolean;
@@ -39,7 +210,7 @@ export interface InputLifecycleDiagnostics {
 
 export class InputManager {
   private keysDown = new Set<string>();
-  private bindings: KeyBindings;
+  private bindings: InputKeyBindings;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private pointerLocked = false;
@@ -56,8 +227,9 @@ export class InputManager {
   private pointerLockListeners: Array<(locked: boolean) => void> = [];
   private focusLossListeners: Array<() => void> = [];
 
-  constructor(bindings: KeyBindings = DEFAULT_KEY_BINDINGS) {
-    this.bindings = { ...bindings };
+  constructor(bindings: KeyBindingsPatch = DEFAULT_KEY_BINDINGS) {
+    const base = buildInputKeyBindings({ ...DEFAULT_REMAPPABLE_KEY_BINDINGS }, DEFAULT_KEY_BINDINGS);
+    this.bindings = mergeInputKeyBindings(base, bindings);
   }
 
   private registerListener<K extends keyof WindowEventMap>(
@@ -161,8 +333,17 @@ export class InputManager {
     };
   }
 
-  public setBindings(next: KeyBindings): void {
-    this.bindings = { ...next };
+  public setKeyBindings(bindings: KeyBindingsPatch): void {
+    this.bindings = mergeInputKeyBindings(this.bindings, bindings);
+    this.bumpRevision();
+  }
+
+  public getKeyBindings(): InputKeyBindings {
+    return { ...this.bindings };
+  }
+
+  public setBindings(next: KeyBindingsPatch): void {
+    this.setKeyBindings(next);
   }
 
   public setSensitivity(sens: number, invertY: boolean): void {
@@ -255,30 +436,36 @@ export class InputManager {
     let handbrake = false;
 
     if (!this.awaitingFreshInput) {
-      if (this.keysDown.has(b.forward) || this.keysDown.has("ArrowUp")) fwd += 1;
-      if (this.keysDown.has(b.backward) || this.keysDown.has("ArrowDown")) fwd -= 1;
-      if (this.keysDown.has(b.right) || this.keysDown.has("ArrowRight")) right += 1;
-      if (this.keysDown.has(b.left) || this.keysDown.has("ArrowLeft")) right -= 1;
-      sprint = this.keysDown.has(b.sprint) || this.keysDown.has("ShiftRight");
+      if (this.keysDown.has(b.moveForward) || this.keysDown.has("ArrowUp")) fwd += 1;
+      if (this.keysDown.has(b.moveBackward) || this.keysDown.has("ArrowDown")) fwd -= 1;
+      if (this.keysDown.has(b.moveRight) || this.keysDown.has("ArrowRight")) right += 1;
+      if (this.keysDown.has(b.moveLeft) || this.keysDown.has("ArrowLeft")) right -= 1;
+      sprint =
+        this.keysDown.has(b.sprint) ||
+        (b.sprint === "ShiftLeft" && this.keysDown.has("ShiftRight"));
       jump = this.keysDown.has(b.jump);
       crouch = this.keysDown.has(b.crouch);
       handbrake = this.keysDown.has(b.jump);
     }
 
-    // Optional Gamepad polling (standard mapping) with focus-loss neutral->active gating
+    // Optional Gamepad polling (standard mapping) with analog deadzone & focus-loss neutral->active gating
     if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
       const pads = navigator.getGamepads();
       const pad = pads?.[0];
-      if (pad && pad.axes) {
-        const rawLx = pad.axes[0] ?? 0;
-        const rawLy = pad.axes[1] ?? 0;
-        const rawRx = pad.axes[2] ?? 0;
-        const rawRy = pad.axes[3] ?? 0;
-        const lx = Math.abs(rawLx) > 0.14 ? rawLx : 0;
-        const ly = Math.abs(rawLy) > 0.14 ? -rawLy : 0;
-        const rx = Math.abs(rawRx) > 0.14 ? rawRx : 0;
-        const ry = Math.abs(rawRy) > 0.14 ? rawRy : 0;
-        const isGamepadActive = lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0;
+      if (pad && (pad.axes || pad.buttons)) {
+        const axes = pad.axes ?? [];
+        const buttons = pad.buttons ?? [];
+        const lx = applyAnalogDeadzone(axes[0] ?? 0);
+        const ly = applyAnalogDeadzone(-(axes[1] ?? 0));
+        const rx = applyAnalogDeadzone(axes[2] ?? 0);
+        const ry = applyAnalogDeadzone(axes[3] ?? 0);
+        const rawLt = buttons[6]?.value ?? 0;
+        const rawRt = buttons[7]?.value ?? 0;
+        const lt = rawLt > 0 ? applyAnalogDeadzone(rawLt) : 0;
+        const rt = rawRt > 0 ? applyAnalogDeadzone(rawRt) : 0;
+        const triggerFwd = rt - lt;
+        const isGamepadActive =
+          lx !== 0 || ly !== 0 || rx !== 0 || ry !== 0 || triggerFwd !== 0;
 
         if (this.gamepadAwaitingNeutral) {
           if (!isGamepadActive) {
@@ -291,7 +478,7 @@ export class InputManager {
           }
           if (!this.awaitingFreshInput) {
             right = Math.max(-1, Math.min(1, right + lx));
-            fwd = Math.max(-1, Math.min(1, fwd + ly));
+            fwd = Math.max(-1, Math.min(1, fwd + ly + triggerFwd));
             this.lookDeltaX += rx * 14 * this.sensitivity;
             this.lookDeltaY += ry * 10 * this.sensitivity * (this.invertY ? -1 : 1);
           }
@@ -378,12 +565,12 @@ export class InputManager {
       code === "ArrowDown" ||
       code === "ArrowLeft" ||
       code === "ArrowRight" ||
-      code === b.forward ||
-      code === b.backward ||
-      code === b.left ||
-      code === b.right ||
+      code === b.moveForward ||
+      code === b.moveBackward ||
+      code === b.moveLeft ||
+      code === b.moveRight ||
       code === b.jump ||
-      code === b.vehicle
+      code === b.vehicleToggle
     );
   }
 
@@ -455,10 +642,11 @@ export class InputManager {
 
     const b = this.bindings;
     if (code === b.interact) this.emitAction("interact");
-    else if (code === b.vehicle) this.emitAction("vehicle");
-    else if (code === b.camera) this.emitAction("camera");
-    else if (code === b.map) this.emitAction("map");
-    else if (code === b.photo) this.emitAction("photo");
+    else if (code === b.vehicleToggle) this.emitAction("vehicle");
+    else if (code === b.cameraToggle) this.emitAction("camera");
+    else if (code === b.mapToggle) this.emitAction("map");
+    else if (code === b.photoToggle) this.emitAction("photo");
+    else if (code === b.shuttleToggle) this.emitAction("shuttle");
     else if (code === b.recover) this.emitAction("recover");
     else if (code === "KeyJ") this.emitAction("strike");
     else if (code === "KeyK") this.emitAction("dodge");

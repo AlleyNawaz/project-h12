@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALL_NAMED_CAMPUS_NPCS,
+  CampusStaffRoleSchema,
+  FACULTY_AND_STAFF_NPCS,
   LEGACY_MISSION_ID_ALIASES,
   MISSION_CATALOG,
   MissionDefSchema,
   STORY_NPCS,
   StoryNpcSchema,
+  getNamedCampusNpcById,
   type MissionDef,
 } from "@h12/content";
 import {
@@ -56,11 +60,11 @@ function completeM02(missions: MissionManager, timed = false): void {
 function completeM03(missions: MissionManager): void {
   expect(missions.startMission("m03_place_worth_drawing")).toBe(true);
   expect(missions.notifyNpcInteraction("npc_amina")).toBe(true);
-  // Photo 1: Knowledge Commons facade (facing west toward [178.7, 4.0, 311.2])
+  // Photo 1: NUST Central Library facade (facing west toward [178.7, 4.0, 311.2])
   expect(missions.notifyPhotoCaptured([204, 0, 311], [-1, 0.1, 0], false)).toBe(true);
-  // Photo 2: Civic Hall colonnade (facing east toward [239.3, 5.0, 251.8])
+  // Photo 2: NUST Main Office colonnade (facing east toward [239.3, 5.0, 251.8])
   expect(missions.notifyPhotoCaptured([218, 0, 252], [1, 0.15, 0], false)).toBe(true);
-  // Photo 3: Design Atelier courtyard (facing northwest toward [-153.5, 4.5, -133.6])
+  // Photo 3: SADA courtyard (facing northwest toward [-153.5, 4.5, -133.6])
   expect(missions.notifyPhotoCaptured([-128, 0, -124], [-0.9, 0.15, -0.35], false)).toBe(true);
   // Choose exhibition venue with Amina
   expect(missions.getActiveObjective()?.id).toBe("m03_choose_venue");
@@ -98,12 +102,12 @@ function completeM04(missions: MissionManager, interruptBreak = false): void {
 
 function completeM05(missions: MissionManager, declineSparring: boolean): void {
   expect(missions.startMission("m05_south_ring_invitation")).toBe(true);
-  missions.tick(0.016, [-318, 0, 358], "h12-hatch", { inActionArena: true });
+  missions.tick(0.016, [4950, 0, 4888], "h12-hatch", { inActionArena: true });
   expect(missions.notifyNpcInteraction("npc_faraz")).toBe(true);
   // Three closed-course driving gates in order
-  missions.tick(0.016, [-268, 0, 392], "h12-hatch", { inActionArena: true });
-  missions.tick(0.016, [-275, 0, 452], "h12-hatch", { inActionArena: true });
-  missions.tick(0.016, [-368, 0, 382], "h12-hatch", { inActionArena: true });
+  missions.tick(0.016, [5002, 0, 4932], "h12-hatch", { inActionArena: true });
+  missions.tick(0.016, [4995, 0, 4992], "h12-hatch", { inActionArena: true });
+  missions.tick(0.016, [4902, 0, 4922], "h12-hatch", { inActionArena: true });
   expect(missions.getActiveObjective()?.id).toBe("m05_optional_sparring");
 
   if (declineSparring) {
@@ -190,11 +194,12 @@ describe("Fictional Pakistani adult cast roster (H12-F12 / NP-10..NP-12)", () =>
     expect(taggedDraftCount).toBe(8);
   });
 
-  it("contains zero em dashes in user-facing NPC dialogue and mission copy", () => {
+  it("contains zero em dashes and uses verified public NUST landmark names across all cast and mission copy", () => {
     const stringsToAudit: string[] = [];
 
-    for (const npc of STORY_NPCS) {
+    for (const npc of ALL_NAMED_CAMPUS_NPCS) {
       stringsToAudit.push(npc.name, npc.role, npc.greeting, ...npc.dialogueLines);
+      if (npc.directionsHint) stringsToAudit.push(npc.directionsHint);
       if (npc.relationshipGreetings) {
         stringsToAudit.push(
           npc.relationshipGreetings.warm,
@@ -218,8 +223,89 @@ describe("Fictional Pakistani adult cast roster (H12-F12 / NP-10..NP-12)", () =>
       }
     }
 
+    const legacySubstitutions = [
+      "Knowledge Commons",
+      "Civic Hall",
+      "Concordia Commons East",
+      "Concordia Pavilion West",
+      "Concordia West Pavilion",
+      "Computing & Circuits Hall",
+      "Computing Hall",
+      "Margalla Grand Auditorium",
+      "Design & Architecture Atelier",
+      "Design Atelier",
+      "Humanities & Policy Hall",
+      "Campus Athletics Pavilion",
+      "Athletics Sports Lawn",
+    ];
+
     for (const text of stringsToAudit) {
       expect(text).not.toContain("\u2014");
+      for (const legacy of legacySubstitutions) {
+        expect(text, `Legacy fictional landmark "${legacy}" found in "${text}"`).not.toContain(
+          legacy
+        );
+      }
+    }
+
+    const combinedCopy = stringsToAudit.join("\n");
+    for (const verifiedName of [
+      "NUST Central Library",
+      "NUST Main Office",
+      "Jinnah Auditorium",
+      "Concordia 1",
+      "Concordia 2",
+      "SEECS",
+      "SADA",
+      "S3H",
+      "Sports Complex",
+      "NUST Medical Centre",
+    ]) {
+      expect(combinedCopy).toContain(verifiedName);
+    }
+  });
+
+  it("defines 6 fictional adult faculty and campus staff NPCs across distinct roles (M23-T01..T04)", () => {
+    expect(FACULTY_AND_STAFF_NPCS).toHaveLength(6);
+    expect(ALL_NAMED_CAMPUS_NPCS).toHaveLength(14);
+
+    const ids = FACULTY_AND_STAFF_NPCS.map((npc) => npc.id);
+    expect(ids).toEqual([
+      "staff_dr_kamran",
+      "staff_prof_mehreen",
+      "staff_nurse_ayesha",
+      "staff_coach_salman",
+      "staff_ustad_rashid",
+      "staff_rashida_bibi",
+    ]);
+
+    const roles = FACULTY_AND_STAFF_NPCS.map((npc) => npc.staffRole);
+    expect(new Set(roles)).toEqual(
+      new Set(["lecturer", "professor", "nurse", "coach", "shuttle_driver", "cafeteria_staff"])
+    );
+
+    const allIds = new Set(ALL_NAMED_CAMPUS_NPCS.map((n) => n.id));
+    const allNames = new Set(ALL_NAMED_CAMPUS_NPCS.map((n) => n.name));
+    expect(allIds.size).toBe(14);
+    expect(allNames.size).toBe(14);
+
+    for (const staff of FACULTY_AND_STAFF_NPCS) {
+      expect(CampusStaffRoleSchema.safeParse(staff.staffRole).success).toBe(true);
+      expect(staff.age).toBeGreaterThanOrEqual(24);
+      expect(staff.district).toBe("h12_campus_core");
+      expect(staff.languageReviewStatus).toBe("draft_pending_reviewer");
+      expect(getNamedCampusNpcById(staff.id)?.name).toBe(staff.name);
+      expect(staff.dialogueNodes?.length ?? 0).toBeGreaterThanOrEqual(1);
+      expect(staff.relationshipGreetings).toBeDefined();
+
+      const nodeIds = new Set((staff.dialogueNodes ?? []).map((node) => node.id));
+      for (const node of staff.dialogueNodes ?? []) {
+        for (const choice of node.choices ?? []) {
+          if (choice.nextNodeId) {
+            expect(nodeIds.has(choice.nextNodeId)).toBe(true);
+          }
+        }
+      }
     }
   });
 
@@ -450,7 +536,7 @@ describe("MissionManager mechanics: swept checkpoints, photos, rewards, checkpoi
     const reloaded = new MissionManager();
     reloaded.restoreSnapshot(saved);
     expect(reloaded.startMission("m03_place_worth_drawing")).toBe(true);
-    // Already-approved Knowledge Commons photo is preserved; player resumes on Civic Hall photo
+    // Already-approved NUST Central Library photo is preserved; player resumes on NUST Main Office photo
     expect(reloaded.getActiveObjective()?.id).toBe("m03_photo_civic_colonnade");
   });
 
@@ -845,11 +931,11 @@ describe("Mission graph invariants & 6-mission lifecycle regression matrix (GAME
     // Campus position must NEVER advance M05 action_arena objectives
     missions.tick(0.016, [224, 0, 311], "h12-hatch");
     expect(missions.getActiveObjective()?.id).toBe("m05_travel_quarry");
-    // Explicit inActionArena: false also blocks even if coordinates are inside quarry
-    missions.tick(0.016, [-318, 0, 358], "h12-hatch", { inActionArena: false });
+    // Explicit inActionArena: false also blocks even if coordinates are inside disconnected arcade
+    missions.tick(0.016, [4950, 0, 4888], "h12-hatch", { inActionArena: false });
     expect(missions.getActiveObjective()?.id).toBe("m05_travel_quarry");
-    // Inside South Ring Quarry Arena advances cleanly
-    missions.tick(0.016, [-318, 0, 358], "h12-hatch");
+    // Inside disconnected arcade advances cleanly
+    missions.tick(0.016, [4950, 0, 4888], "h12-hatch");
     expect(missions.getActiveObjective()?.id).toBe("m05_faraz_briefing");
     // Briefing blocked if caller explicitly reports outside arena
     expect(missions.notifyNpcInteraction("npc_faraz", { inActionArena: false })).toBe(false);
@@ -857,23 +943,23 @@ describe("Mission graph invariants & 6-mission lifecycle regression matrix (GAME
     expect(missions.getActiveObjective()?.id).toBe("m05_gate_east_ramp");
 
     // Out-of-order crossing of Gate 2 or Gate 3 while Gate 1 is active must NOT advance
-    missions.tick(0.016, [-275, 0, 452], "h12-hatch", { inActionArena: true });
-    missions.tick(0.016, [-368, 0, 382], "h12-hatch", { inActionArena: true });
+    missions.tick(0.016, [4995, 0, 4992], "h12-hatch", { inActionArena: true });
+    missions.tick(0.016, [4902, 0, 4922], "h12-hatch", { inActionArena: true });
     expect(missions.getActiveObjective()?.id).toBe("m05_gate_east_ramp");
 
     // Fast single-tick swept crossings across Gate 1 -> Gate 2 -> Gate 3 advance strictly in order
-    missions.tick(0.05, [-256, 0, 392], "h12-hatch", {
-      prevPlayerPos: [-282, 0, 392],
+    missions.tick(0.05, [5014, 0, 4932], "h12-hatch", {
+      prevPlayerPos: [4988, 0, 4932],
       inActionArena: true,
     });
     expect(missions.getActiveObjective()?.id).toBe("m05_gate_south_hairpin");
-    missions.tick(0.05, [-275, 0, 464], "h12-hatch", {
-      prevPlayerPos: [-275, 0, 438],
+    missions.tick(0.05, [4995, 0, 5004], "h12-hatch", {
+      prevPlayerPos: [4995, 0, 4978],
       inActionArena: true,
     });
     expect(missions.getActiveObjective()?.id).toBe("m05_gate_west_finish");
-    missions.tick(0.05, [-368, 0, 368], "h12-hatch", {
-      prevPlayerPos: [-368, 0, 396],
+    missions.tick(0.05, [4902, 0, 4908], "h12-hatch", {
+      prevPlayerPos: [4902, 0, 4936],
       inActionArena: true,
     });
     expect(missions.getActiveObjective()?.id).toBe("m05_optional_sparring");
@@ -885,7 +971,7 @@ describe("Mission graph invariants & 6-mission lifecycle regression matrix (GAME
     expect(
       missions.notifyArenaEvent("sparring_completed", {
         inActionArena: true,
-        playerPos: [-320, 0, 412],
+        playerPos: [4950, 0, 4945],
       })
     ).toBe(true);
     expect(missions.isCompleted("m05_south_ring_invitation")).toBe(true);
