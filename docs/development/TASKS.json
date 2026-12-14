@@ -375,12 +375,12 @@
         "M45",
         "M46"
       ],
-      "branch": "feat/h12-campus-realism-rebuild",
-      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
-      "remoteSha": "37c1b56cfcbd587fa898a3ffca8fc552a51e6a06",
-      "shortSha": "37c1b56cfcbd",
-      "remoteVerified": false,
-      "status": "PENDING_REVIEW",
+      "branch": "main",
+      "baseSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "remoteSha": "cce282d92e47218df0cb3750d434b1d68723b248",
+      "shortSha": "cce282d92e47",
+      "remoteVerified": true,
+      "status": "PUSH_VERIFIED",
       "writablePaths": [
         "packages/engine/src/H12Engine.ts",
         "apps/web/**",
@@ -1131,8 +1131,8 @@
       "title": "Deterministic Pure-TypeScript Gameplay, Content & GIS Unit/Integration Test Suite",
       "wave": 1,
       "owner": "Lead-Integrator",
-      "branch": "feat/h12-campus-realism-rebuild",
-      "remoteSha": "37c1b56cfcbd587fa898a3ffca8fc552a51e6a06",
+      "branch": "main",
+      "remoteSha": "cce282d92e47218df0cb3750d434b1d68723b248",
       "writablePaths": [
         "tests/*.test.ts",
         "tools/gis/test_gis.py"
@@ -1140,15 +1140,15 @@
       "acceptanceCriteria": [
         "26/26 Vitest test files (283/283 tests, including 9/9 in tests/review-fixes-regression.test.ts with 600 s deadlock-free shuttle/traffic sims + parked-on-lane + occupied Stop 1 + side-parked lateral continuity <= 0.45 m/frame + 3-wide barricade, guarded activity interact, and unified PauseDrawer keybindings) PASS in 15.44 s with zero Three.js/DOM imports in packages/gameplay; 5/5 GIS unit tests PASS"
       ],
-      "status": "VERIFIED_ON_BRANCH"
+      "status": "PUSH_VERIFIED"
     },
     {
       "id": "M44",
       "title": "Real-Browser WebGPU Playwright End-to-End QA & Visual Regression Suite (Post-Wave-2)",
       "wave": 2,
       "owner": "Lead-Integrator",
-      "branch": "feat/h12-campus-realism-rebuild",
-      "remoteSha": "37c1b56cfcbd587fa898a3ffca8fc552a51e6a06",
+      "branch": "main",
+      "remoteSha": "cce282d92e47218df0cb3750d434b1d68723b248",
       "writablePaths": [
         "tests/e2e/verify-campus-realism.mjs",
         "tests/e2e/verify-normal-startup.mjs",
@@ -1159,16 +1159,16 @@
       "acceptanceCriteria": [
         "All real-browser Brave WebGPU Playwright suites pass on integrated Wave 2 production build with 0 console, HTTP, and page errors"
       ],
-      "status": "VERIFIED_ON_BRANCH",
-      "notes": "All 5 real-browser Brave 159 Metal WebGPU E2E suites PASSED on exact code SHA 37c1b56cfcbd (all 5 JSON reports independently embed buildSha 37c1b56cfcbd and assetManifestHash de7d9a1159ee0008, with per-scenario 0/0/0 error counters across every scenario in ordinary-startup-report.json)."
+      "status": "PUSH_VERIFIED",
+      "notes": "All 5 real-browser Brave 159 Metal WebGPU E2E suites PASSED on exact code SHA 37c1b56cfcbd (merged to origin/main at cce282d92e47218df0cb3750d434b1d68723b248; all 5 JSON reports independently embed buildSha 37c1b56cfcbd and assetManifestHash de7d9a1159ee0008, with per-scenario 0/0/0 error counters across every scenario in ordinary-startup-report.json)."
     },
     {
       "id": "M45",
       "title": "Bounded Performance Telemetry, Frame Percentiles (p50/p95/p99) & Draw-Call/Memory Hygiene",
       "wave": 2,
       "owner": "Lead-Integrator",
-      "branch": "feat/h12-campus-realism-rebuild",
-      "remoteSha": "37c1b56cfcbd587fa898a3ffca8fc552a51e6a06",
+      "branch": "main",
+      "remoteSha": "cce282d92e47218df0cb3750d434b1d68723b248",
       "writablePaths": [
         "packages/engine/src/perf/PerformanceMonitor.ts",
         "tests/perf-budget.test.ts"
@@ -1184,8 +1184,8 @@
       "title": "Wave 2 Integration, Cross-Model Independent Code Review & GitHub Actions CI Validation",
       "wave": 2,
       "owner": "Lead-Integrator",
-      "branch": "feat/h12-campus-realism-rebuild",
-      "remoteSha": "37c1b56cfcbd587fa898a3ffca8fc552a51e6a06",
+      "branch": "main",
+      "remoteSha": "cce282d92e47218df0cb3750d434b1d68723b248",
       "writablePaths": [
         "packages/engine/src/H12Engine.ts",
         "apps/web/**",
@@ -1194,8 +1194,8 @@
       "acceptanceCriteria": [
         "Merge all Wave 2 branches, pass typecheck/lint/test/build, earn independent cross-model APPROVE, and achieve green CI on origin/main"
       ],
-      "status": "PENDING_REVIEW",
-      "notes": "All Review #1 (bb94093), Review #2 (46e8d14), Review #3 (94c5808), Review #4 (b924602), and Review #5 (4a7dcc9) findings resolved and re-verified on 37c1b56cfcbd; independent Review #6 re-check (codex/gpt-6.3-astra), main merge, branch cleanup, and remote GitHub Actions CI pending."
+      "status": "PUSH_VERIFIED",
+      "notes": "Earned independent cross-model Review #6 APPROVE (codex/gpt-6.3-astra) on 9fdf015 (code SHA 37c1b56cfcbd), merged --no-ff into origin/main at cce282d92e47218df0cb3750d434b1d68723b248, deleted all 33 merged remote branches (refs/heads/main only on origin), and passed GitHub Actions CI Run 49214633951 (https://github.com/AlleyNawaz/project-h12/actions/runs/49214633951)."
     },
     {
       "id": "M47",
@@ -1241,9 +1241,9 @@
       "title": "Persistent Engineering Development Docs & Context-Reset Resume Ledger",
       "wave": 2,
       "owner": "R2-Development-Docs-Ledger",
-      "branch": "feat/h12-campus-realism-rebuild",
-      "baseSha": "9d9d8784bd5bc0a674cc48a2246663fce33bfb29",
-      "remoteSha": "37c1b56cfcbd587fa898a3ffca8fc552a51e6a06",
+      "branch": "main",
+      "baseSha": "61889f480d2bd18bd39b8c1b8afda053436bc9cc",
+      "remoteSha": "cce282d92e47218df0cb3750d434b1d68723b248",
       "writablePaths": [
         "docs/development/SOURCES.md",
         "docs/development/ASSETS.json",
@@ -1255,9 +1255,9 @@
         "All 5 persistent docs/development/* files reflect verified ground-truth git SHAs, SHA-256 checksums, defects, release gates P0..P4, and resume steps",
         "Valid JSON verified via python3 -m json.tool and branch pushed to origin"
       ],
-      "status": "VERIFIED_ON_BRANCH",
-      "notes": "Updated with verified 37c1b56cfcbd evidence prior to Review #6 re-check.",
-      "integratedInSha": "37c1b56cfcbd587fa898a3ffca8fc552a51e6a06"
+      "status": "PUSH_VERIFIED",
+      "notes": "Recorded final origin/main merge SHA cce282d92e47218df0cb3750d434b1d68723b248, Review #6 APPROVE, branch cleanup, and green CI Run 49214633951.",
+      "integratedInSha": "cce282d92e47218df0cb3750d434b1d68723b248"
     }
   ],
   "unrunVerificationGates": [
@@ -1286,20 +1286,23 @@
   "summary": {
     "totalModules": 50,
     "statusCounts": {
-      "PUSH_VERIFIED": 41,
+      "PUSH_VERIFIED": 45,
       "OPEN": 2,
-      "VERIFIED_ON_BRANCH": 3,
-      "PENDING_REVIEW": 1,
       "NOT_RUN": 3
     },
     "wave1BranchesPushVerified": 9,
     "wave2BranchesPushVerified": 3,
     "vitestPassingOnCodeSha": "283/283 (26 test files, 15.44 s)",
     "gisTestsPassing": "5/5 (0.440 s)",
-    "realBrowserE2eSuitesPassing": "5/5 (Brave 159 Metal WebGPU, all 5 reports embed 37c1b56cfcbd, 0/0/0 per-scenario errors)"
+    "realBrowserE2eSuitesPassing": "5/5 (Brave 159 Metal WebGPU, all 5 reports embed 37c1b56cfcbd, 0/0/0 per-scenario errors)",
+    "mainMergeSha": "cce282d92e47218df0cb3750d434b1d68723b248",
+    "ciRunId": 49214633951,
+    "ciRunUrl": "https://github.com/AlleyNawaz/project-h12/actions/runs/49214633951",
+    "ciConclusion": "success"
   },
-  "verifiedCodeBranch": "feat/h12-campus-realism-rebuild",
+  "verifiedCodeBranch": "main",
   "verifiedCodeSha": "37c1b56cfcbd587fa898a3ffca8fc552a51e6a06",
   "verifiedCodeShortSha": "37c1b56cfcbd",
+  "mainMergeSha": "cce282d92e47218df0cb3750d434b1d68723b248",
   "assetManifestHash": "de7d9a1159ee0008"
 }
