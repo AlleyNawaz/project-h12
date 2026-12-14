@@ -1197,6 +1197,21 @@ export class CampusShuttleSystem {
       totalLen
     );
 
+    const isBlockedByOtherShuttle = (pose: ShuttleRouteSample, sCandidate: number): boolean => {
+      for (const other of this.shuttles) {
+        if (other.id === shuttle.id) continue;
+        const d = Math.hypot(pose.x - other.position[0], pose.z - other.position[1]);
+        if (d < 9.0) {
+          return true;
+        }
+        const fwdGap = forwardLoopDistance(sCandidate, other.routeDistanceM, totalLen);
+        if (fwdGap < 9.0) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const isPoseClearOfVehicles = (pose: ShuttleRouteSample, sCandidate: number): boolean => {
       for (let i = 0; i < obstacles.length; i++) {
         const obs = obstacles[i]!;
@@ -1209,19 +1224,10 @@ export class CampusShuttleSystem {
         }
       }
       // Reciprocal shuttle occupancy guard: never approach another shuttle
-      for (const other of this.shuttles) {
-        if (other.id === shuttle.id) continue;
-        const d = Math.hypot(pose.x - other.position[0], pose.z - other.position[1]);
-        if (d < 9.0) {
-          return false;
-        }
-        const fwdGap = forwardLoopDistance(sCandidate, other.routeDistanceM, totalLen);
-        if (fwdGap < 9.0) {
-          return false;
-        }
-      }
-      return true;
+      return !isBlockedByOtherShuttle(pose, sCandidate);
     };
+
+    const maxLatStep = 4.5 * dtSec;
 
     // Case 2: Active bounded creep/bypass recovery maneuver (continuous lateral offset, never snaps)
     if (shuttle.recoveryActive) {
@@ -1232,17 +1238,38 @@ export class CampusShuttleSystem {
         1
       );
 
+      // If approaching a stop bay that is itself occupied or while still laterally offset, advance
+      // nextStopIndex immediately so recovery never slows/clamps against an occupied stop bay.
+      let activeNextStop = nextStop;
+      let activeDistToNextStop = distToNextStop;
+      if (activeDistToNextStop <= 1.2) {
+        const dockProbe = sampleClosedRoute(this.route, activeNextStop.routeDistanceM, 0);
+        if (
+          Math.abs(shuttle.lateralOffsetM) > maxLatStep + 0.01 ||
+          !isPoseClearOfVehicles(dockProbe, activeNextStop.routeDistanceM)
+        ) {
+          shuttle.currentStopIndex = shuttle.nextStopIndex;
+          shuttle.nextStopIndex = (shuttle.nextStopIndex + 1) % this.stops.length;
+          activeNextStop = this.stops[shuttle.nextStopIndex]!;
+          activeDistToNextStop = forwardLoopDistance(
+            shuttle.routeDistanceM,
+            activeNextStop.routeDistanceM,
+            totalLen
+          );
+        }
+      }
+
       // Strictly bounded creep speed during recovery (<= RECOVERY_CREEP_SPEED_MS, never runaway)
       const targetSpeed = Math.min(
         RECOVERY_CREEP_SPEED_MS,
-        distToNextStop > 2.0 ? RECOVERY_CREEP_SPEED_MS : 1.2
+        activeDistToNextStop > 2.0 ? RECOVERY_CREEP_SPEED_MS : 1.2
       );
       const candidateSpeed =
         shuttle.speedMs < targetSpeed
           ? Math.min(targetSpeed, shuttle.speedMs + 2.2 * dtSec)
           : Math.max(targetSpeed, shuttle.speedMs - this.comfortDecelMs2 * dtSec);
 
-      const advanceM = Math.min(candidateSpeed * dtSec, Math.max(0, distToNextStop));
+      const advanceM = Math.min(candidateSpeed * dtSec, Math.max(0, activeDistToNextStop));
       const candidateS = wrapLoopDistance(shuttle.routeDistanceM + advanceM, totalLen);
 
       // Determine whether a large vehicle (>= 1.5 m) occupies the corridor ahead
@@ -1265,9 +1292,15 @@ export class CampusShuttleSystem {
       let shouldAdvanceForward = true;
 
       if (!hasVehicleAhead) {
-        const probe = sampleClosedRoute(this.route, candidateS, gentleSweepLat);
+        // Rate-limit gentle sweep identically to vehicle bypass so lateralOffsetM is always continuous
+        const gentleDelta = gentleSweepLat - shuttle.lateralOffsetM;
+        const steppedGentleLat =
+          Math.abs(gentleDelta) <= maxLatStep
+            ? gentleSweepLat
+            : shuttle.lateralOffsetM + Math.sign(gentleDelta) * maxLatStep;
+        const probe = sampleClosedRoute(this.route, candidateS, steppedGentleLat);
         if (isPoseClearOfVehicles(probe, candidateS)) {
-          chosenLat = gentleSweepLat;
+          chosenLat = steppedGentleLat;
         }
       }
 
@@ -1327,7 +1360,6 @@ export class CampusShuttleSystem {
           if (desiredTargetLat * sign < -0.1) {
             shuttle.recoveryBypassSign = sign === 1 ? -1 : 1;
           }
-          const maxLatStep = 4.5 * dtSec;
           const delta = desiredTargetLat - shuttle.lateralOffsetM;
           const steppedLat =
             Math.abs(delta) <= maxLatStep
@@ -1382,14 +1414,14 @@ export class CampusShuttleSystem {
 
       const remainingAfter = forwardLoopDistance(
         shuttle.routeDistanceM,
-        nextStop.routeDistanceM,
+        activeNextStop.routeDistanceM,
         totalLen
       );
       if (remainingAfter <= 0.35) {
-        const stopDockPose = sampleClosedRoute(this.route, nextStop.routeDistanceM, 0);
+        const stopDockPose = sampleClosedRoute(this.route, activeNextStop.routeDistanceM, 0);
         if (
-          Math.abs(shuttle.lateralOffsetM) <= 1.2 &&
-          isPoseClearOfVehicles(stopDockPose, nextStop.routeDistanceM)
+          Math.abs(shuttle.lateralOffsetM) <= maxLatStep + 0.01 &&
+          isPoseClearOfVehicles(stopDockPose, activeNextStop.routeDistanceM)
         ) {
           shuttle.recoveryActive = false;
           shuttle.recoveryTimerSec = 0;
@@ -1397,7 +1429,7 @@ export class CampusShuttleSystem {
           this.dockAtNextStop(shuttle);
           return;
         }
-        // Stop bay itself is occupied by a parked vehicle: skip past cleanly to next stop
+        // Stop bay itself is occupied or shuttle is still laterally offset: skip past smoothly
         shuttle.currentStopIndex = shuttle.nextStopIndex;
         shuttle.nextStopIndex = (shuttle.nextStopIndex + 1) % this.stops.length;
       }
@@ -1468,10 +1500,8 @@ export class CampusShuttleSystem {
       return;
     }
 
-    // Clear corridor: reset blocked timer
-    shuttle.blockedDurationSec = 0;
-
     // Case 4: Normal departing / cruising / approaching_stop kinematics
+    // (Do NOT reset blockedDurationSec until finalPose passes live clearance below!)
     const fullBrakeDistM =
       (this.cruiseSpeedMs * this.cruiseSpeedMs) / (2 * this.comfortDecelMs2);
     const approachTriggerM = Math.max(38.0, fullBrakeDistM + 8.0);
@@ -1518,13 +1548,17 @@ export class CampusShuttleSystem {
 
     if (stepDistM >= distToNextStop - 0.12 || distToNextStop <= 0.25) {
       const stopDockPose = sampleClosedRoute(this.route, nextStop.routeDistanceM, 0);
-      if (isPoseClearOfVehicles(stopDockPose, nextStop.routeDistanceM)) {
+      if (
+        Math.abs(shuttle.lateralOffsetM) <= maxLatStep + 0.01 &&
+        isPoseClearOfVehicles(stopDockPose, nextStop.routeDistanceM)
+      ) {
+        shuttle.blockedDurationSec = 0;
         shuttle.wheelSpinRad += Math.max(0, distToNextStop) / this.wheelRadiusM;
         shuttle.lateralOffsetM = 0;
         this.dockAtNextStop(shuttle);
         return;
       }
-      // Stop bay is currently occupied by another vehicle: pass safely without snapping into it
+      // Stop bay is currently occupied or shuttle is still laterally offset: pass smoothly without snapping
       shuttle.currentStopIndex = shuttle.nextStopIndex;
       shuttle.nextStopIndex = (shuttle.nextStopIndex + 1) % this.stops.length;
     }
@@ -1547,8 +1581,24 @@ export class CampusShuttleSystem {
     if (!isPoseClearOfVehicles(finalPose, nextS)) {
       shuttle.speedMs = 0;
       shuttle.phase = "yield_blocked";
+      if (isBlockedByOtherShuttle(finalPose, nextS)) {
+        shuttle.blockedDurationSec = 0;
+      } else {
+        // Count obstacle holds near abreast vehicles/occupied stops so recovery triggers cleanly
+        shuttle.blockedDurationSec += dtSec;
+        if (shuttle.blockedDurationSec > this.blockedRecoverySec) {
+          shuttle.recoveryCount += 1;
+          shuttle.recoveryActive = true;
+          shuttle.recoveryTimerSec = RECOVERY_MANEUVER_DURATION_SEC;
+          shuttle.blockedDurationSec = 0;
+          shuttle.phase = "cruising";
+        }
+      }
       return;
     }
+
+    // Confirmed clear corridor & movement: reset blocked timer
+    shuttle.blockedDurationSec = 0;
 
     shuttle.routeDistanceM = nextS;
     shuttle.lateralOffsetM = nextLat;

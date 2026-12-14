@@ -329,6 +329,7 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
       minCarShuttleDistM: number;
       minShuttleShuttleDistM: number;
       maxNonBoardingStationarySec: number;
+      maxFrameJumpM: number;
       minLapsCompleted: number;
     } => {
       const shuttleSim = new CampusShuttleSystem({ enableAmbientQueues: false });
@@ -359,6 +360,8 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
       let minShuttleShuttleDistM = Number.POSITIVE_INFINITY;
       const stationarySec = [0, 0];
       let maxNonBoardingStationarySec = 0;
+      let maxFrameJumpM = 0;
+      const prevPositions = shuttleSim.getShuttles().map((s) => [s.position[0], s.position[1]] as [number, number]);
       const dt = 1 / 60;
 
       for (let tick = 0; tick < 600 * 60; tick++) {
@@ -401,6 +404,11 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
         const vehicles = trafficSim.getVehicles();
         for (let k = 0; k < shuttles.length; k++) {
           const sh = shuttles[k]!;
+          const prev = prevPositions[k]!;
+          const frameJump = Math.hypot(sh.position[0] - prev[0], sh.position[1] - prev[1]);
+          if (frameJump > maxFrameJumpM) maxFrameJumpM = frameJump;
+          prev[0] = sh.position[0];
+          prev[1] = sh.position[1];
           if (sh.speedMs < 0.05 && sh.phase !== "boarding") {
             stationarySec[k] = (stationarySec[k] ?? 0) + dt;
             if (stationarySec[k]! > maxNonBoardingStationarySec) {
@@ -431,6 +439,7 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
         minCarShuttleDistM,
         minShuttleShuttleDistM,
         maxNonBoardingStationarySec,
+        maxFrameJumpM,
         minLapsCompleted,
       };
     };
@@ -439,12 +448,14 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     expect(defaultRes.minCarShuttleDistM).toBeGreaterThanOrEqual(4.0);
     expect(defaultRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
     expect(defaultRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
+    expect(defaultRes.maxFrameJumpM).toBeLessThanOrEqual(0.45);
     expect(defaultRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
 
     const runtimeRes = runCoupledSimulation(true);
     expect(runtimeRes.minCarShuttleDistM).toBeGreaterThanOrEqual(4.0);
     expect(runtimeRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
     expect(runtimeRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
+    expect(runtimeRes.maxFrameJumpM).toBeLessThanOrEqual(0.45);
     expect(runtimeRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
 
     // Review #4 exact repro: sedan parked directly on the shuttle lane at [295, 114] (radius 1.7 m)
@@ -454,7 +465,28 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     expect(parkedOnLaneRes.minCarShuttleDistM).toBeGreaterThanOrEqual(4.0);
     expect(parkedOnLaneRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
     expect(parkedOnLaneRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
+    expect(parkedOnLaneRes.maxFrameJumpM).toBeLessThanOrEqual(0.45);
     expect(parkedOnLaneRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
+
+    // Review #5 repro 1: sedan parked directly on Stop 1 (Jinnah Auditorium Stop) at [294, 174]
+    const occupiedStopRes = runCoupledSimulation(true, [
+      { id: "h12-sedan-on-stop1", x: 294.0, z: 174.0, radiusM: 1.7 },
+    ]);
+    expect(occupiedStopRes.minCarShuttleDistM).toBeGreaterThanOrEqual(4.0);
+    expect(occupiedStopRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
+    expect(occupiedStopRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
+    expect(occupiedStopRes.maxFrameJumpM).toBeLessThanOrEqual(0.45);
+    expect(occupiedStopRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
+
+    // Review #5 repro 2: side-parked sedan at [298, 114] — verifies continuous lateral motion (no 2.3 m jump)
+    const sideParkedRes = runCoupledSimulation(true, [
+      { id: "h12-sedan-side", x: 298.0, z: 114.0, radiusM: 1.7 },
+    ]);
+    expect(sideParkedRes.minCarShuttleDistM).toBeGreaterThanOrEqual(4.0);
+    expect(sideParkedRes.minShuttleShuttleDistM).toBeGreaterThanOrEqual(8.5);
+    expect(sideParkedRes.maxNonBoardingStationarySec).toBeLessThan(15.0);
+    expect(sideParkedRes.maxFrameJumpM).toBeLessThanOrEqual(0.45);
+    expect(sideParkedRes.minLapsCompleted).toBeGreaterThanOrEqual(2);
 
     // Impassable 3-wide parked blockade: recovery expires cleanly without ever snapping into obstacles
     const barricadeSim = new CampusShuttleSystem({ enableAmbientQueues: false });
@@ -465,6 +497,8 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     ];
     let minBarricadeDist = Number.POSITIVE_INFINITY;
     let minBarricadeBusDist = Number.POSITIVE_INFINITY;
+    let maxBarricadeJumpM = 0;
+    const prevBarricade = barricadeSim.getShuttles().map((s) => [s.position[0], s.position[1]] as [number, number]);
     for (let tick = 0; tick < 60 * 60; tick++) {
       const snap = barricadeSim.step(1 / 60, { timeOfDayHours: 14.0, obstaclePositions: barricade });
       const s0 = snap.shuttles[0]!;
@@ -473,7 +507,12 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
         minBarricadeBusDist,
         Math.hypot(s0.position[0] - s1.position[0], s0.position[1] - s1.position[1])
       );
-      for (const sh of snap.shuttles) {
+      for (let k = 0; k < snap.shuttles.length; k++) {
+        const sh = snap.shuttles[k]!;
+        const p = prevBarricade[k]!;
+        maxBarricadeJumpM = Math.max(maxBarricadeJumpM, Math.hypot(sh.position[0] - p[0], sh.position[1] - p[1]));
+        p[0] = sh.position[0];
+        p[1] = sh.position[1];
         for (const obs of barricade) {
           minBarricadeDist = Math.min(
             minBarricadeDist,
@@ -484,7 +523,8 @@ describe("Independent Review Regression Suite (P1-1..P1-3, P2-1..P2-5)", () => {
     }
     expect(minBarricadeDist).toBeGreaterThanOrEqual(4.0);
     expect(minBarricadeBusDist).toBeGreaterThanOrEqual(8.5);
-  }, 25000);
+    expect(maxBarricadeJumpM).toBeLessThanOrEqual(0.45);
+  }, 30000);
 
   it("P2-3: pending campus activity prompt blocks handleInteract() NPC dialogue and openFoodMenu()", () => {
     const campusActivities = new CampusActivitiesManager();
