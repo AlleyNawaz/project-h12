@@ -11,7 +11,11 @@ import {
   type CharacterAccessoryKind,
   type CharacterModelKey,
 } from "./RiggedCharacter";
-import { buildElectricShuttleVisual, type ElectricShuttleVisual } from "./VehicleFactory";
+import {
+  buildElectricShuttleVisual,
+  type ElectricShuttleVisual,
+  type ShuttlePassengerSeatTargets,
+} from "./VehicleFactory";
 
 export interface ShuttlePlayerSeatTransform {
   position: THREE.Vector3;
@@ -467,6 +471,22 @@ export class ShuttleVisualSystem {
     if (!entry || !entry.visible) return null;
     if (!Number.isInteger(seatIndex) || seatIndex < 0) return null;
     return entry.visual.passengerSeatAnchors[seatIndex] ?? null;
+  }
+
+  /**
+   * Returns the complete authored seat + foot + lap/hand IK target socket for a shuttle passenger seat
+   * so mounted passenger IK rests feet on the shuttle floor deck instead of collapsing onto the pelvis.
+   */
+  public getPlayerSeatSocket(
+    shuttleId: string,
+    seatIndex: number
+  ): ShuttlePassengerSeatTargets | null {
+    if (this.disposed) return null;
+    const entry = this.entries.get(shuttleId);
+    if (!entry || !entry.visible) return null;
+    if (!Number.isInteger(seatIndex) || seatIndex < 0) return null;
+    entry.visual.group.updateMatrixWorld(true);
+    return entry.visual.passengerSeatSockets[seatIndex] ?? null;
   }
 
   /** Returns the underlying `ElectricShuttleVisual` rig for inspection or diagnostics. */

@@ -1083,6 +1083,21 @@ export function PlayExperience() {
             onStartPursuit={() => engine.startArenaPursuit()}
             onStopArenaMode={() => engine.stopArenaActivity()}
             shuttleService={hud.shuttleService}
+            shuttleKeyLabel={
+              hud.settings.accessibility.keyBindings?.shuttleToggle
+                ?.replace(/^Key/, "")
+                .replace(/^Digit/, "") || "B"
+            }
+            mapKeyLabel={
+              hud.settings.accessibility.keyBindings?.mapToggle
+                ?.replace(/^Key/, "")
+                .replace(/^Digit/, "") || "M"
+            }
+            photoKeyLabel={
+              hud.settings.accessibility.keyBindings?.photoToggle
+                ?.replace(/^Key/, "")
+                .replace(/^Digit/, "") || "P"
+            }
             shuttlePositions={hud.shuttlePositions}
             shuttleStops={hud.shuttleStops}
             boundaryWarning={hud.boundaryWarning}

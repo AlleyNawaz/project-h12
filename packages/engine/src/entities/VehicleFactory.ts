@@ -59,6 +59,15 @@ export interface ShuttleDestinationSignState {
   statusText: string;
 }
 
+export interface ShuttlePassengerSeatTargets {
+  readonly seatId: string;
+  readonly seatAnchor: THREE.Object3D;
+  readonly leftGripTarget: THREE.Object3D;
+  readonly rightGripTarget: THREE.Object3D;
+  readonly leftFootpegTarget: THREE.Object3D;
+  readonly rightFootpegTarget: THREE.Object3D;
+}
+
 export interface ElectricShuttleVisual {
   group: THREE.Group;
   wheels: THREE.Object3D[];
@@ -69,6 +78,7 @@ export interface ElectricShuttleVisual {
   leftFootpegTarget: THREE.Object3D;
   rightFootpegTarget: THREE.Object3D;
   passengerSeatAnchors: THREE.Object3D[];
+  passengerSeatSockets: ShuttlePassengerSeatTargets[];
   headlightMat: THREE.MeshStandardMaterial;
   brakeLightMat: THREE.MeshStandardMaterial;
   signboardTexture: THREE.Texture;
@@ -3277,14 +3287,53 @@ export function buildElectricShuttleVisual(
   );
   group.add(rightFootpegTarget);
 
-  // Exact 3D Passenger Bench Seat Anchors (length 6) matching SHUTTLE_PASSENGER_SEAT_SOCKETS
-  const passengerSeatAnchors: THREE.Object3D[] = SHUTTLE_PASSENGER_SEAT_SOCKETS.map((sock) => {
+  // Exact 3D Passenger Bench Seat Anchors + Foot & Hand IK Targets (length 6) matching SHUTTLE_PASSENGER_SEAT_SOCKETS
+  const passengerSeatAnchors: THREE.Object3D[] = [];
+  const passengerSeatSockets: ShuttlePassengerSeatTargets[] = SHUTTLE_PASSENGER_SEAT_SOCKETS.map((sock) => {
     const anchor = new THREE.Object3D();
     anchor.name = `ShuttleSeatAnchor_${sock.seatId}`;
     anchor.position.set(sock.pelvisLocal[0], sock.pelvisLocal[1], sock.pelvisLocal[2]);
     anchor.rotation.y = sock.riderForwardYawOffsetRad;
     group.add(anchor);
-    return anchor;
+    passengerSeatAnchors.push(anchor);
+
+    const leftFootpegTarget = new THREE.Object3D();
+    leftFootpegTarget.name = `ShuttleLeftFoot_${sock.seatId}`;
+    leftFootpegTarget.position.set(sock.leftFootLocal[0], sock.leftFootLocal[1], sock.leftFootLocal[2]);
+    group.add(leftFootpegTarget);
+
+    const rightFootpegTarget = new THREE.Object3D();
+    rightFootpegTarget.name = `ShuttleRightFoot_${sock.seatId}`;
+    rightFootpegTarget.position.set(sock.rightFootLocal[0], sock.rightFootLocal[1], sock.rightFootLocal[2]);
+    group.add(rightFootpegTarget);
+
+    // Relaxed seated bench-rail / lap hand targets positioned forward of the pelvis (shuttle faces -Z)
+    const leftGripTarget = new THREE.Object3D();
+    leftGripTarget.name = `ShuttleLeftHand_${sock.seatId}`;
+    leftGripTarget.position.set(
+      sock.pelvisLocal[0] - 0.18,
+      sock.pelvisLocal[1] + 0.08,
+      sock.pelvisLocal[2] - 0.28
+    );
+    group.add(leftGripTarget);
+
+    const rightGripTarget = new THREE.Object3D();
+    rightGripTarget.name = `ShuttleRightHand_${sock.seatId}`;
+    rightGripTarget.position.set(
+      sock.pelvisLocal[0] + 0.18,
+      sock.pelvisLocal[1] + 0.08,
+      sock.pelvisLocal[2] - 0.28
+    );
+    group.add(rightGripTarget);
+
+    return {
+      seatId: sock.seatId,
+      seatAnchor: anchor,
+      leftGripTarget,
+      rightGripTarget,
+      leftFootpegTarget,
+      rightFootpegTarget,
+    };
   });
 
   // ---------------------------------------------------------------------------
@@ -3359,6 +3408,7 @@ export function buildElectricShuttleVisual(
     leftFootpegTarget,
     rightFootpegTarget,
     passengerSeatAnchors,
+    passengerSeatSockets,
     headlightMat,
     brakeLightMat,
     signboardTexture,

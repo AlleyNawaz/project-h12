@@ -321,9 +321,11 @@ async function main() {
     assert(finalOcc.phase === "OnFoot", "Clean re-entry must start OnFoot");
     results.reentryCycles = 2;
 
+    const buildIdentity = await page.evaluate(() => window.__H12_BUILD_IDENTITY__ ?? null);
     const report = {
       status: consoleErrors.length === 0 && httpErrors.length === 0 && pageErrors.length === 0 ? "PASS" : "FAIL",
       browser: executablePath ?? "playwright-bundled",
+      buildIdentity,
       results,
       consoleErrors,
       httpErrors,

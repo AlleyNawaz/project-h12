@@ -398,7 +398,7 @@ export const CAMPUS_BICYCLE_SPEC: CampusBicycleSpec = CampusBicycleSpecSchema.pa
   lateralGrip: 7.8,
   bodyColorHex: "#1c6b4a",
   accentColorHex: "#2d3338",
-  spawnPosition: [218.5, 0.0, 294.5],
+  spawnPosition: [214.0, 0.0, 299.0],
   spawnYawRad: -Math.PI * 0.5,
   costCredits: 0,
   seatSocket: {

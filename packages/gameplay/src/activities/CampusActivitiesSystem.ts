@@ -77,7 +77,7 @@ const RAW_CAMPUS_ACTIVITIES: CampusActivityDefinition[] = [
     category: "class_attendance",
     locationName: "SEECS",
     location: [-24.9, 286.2],
-    entranceLocation: [-24.9, 313.5],
+    entranceLocation: [-24.9, 321.5],
     interactionRadiusM: 12,
     durationSec: 12,
     rewardCredits: 100,

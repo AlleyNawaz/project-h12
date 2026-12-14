@@ -154,7 +154,7 @@ describe("Vehicle Catalog Specs: Campus Bicycle, Electric Shuttle & Backwards Co
     expect(parsed.massKg).toBe(18);
     expect(parsed.maxSpeedMs).toBeCloseTo(9.2, 5);
     expect(parsed.maxSpeedKmh).toBeCloseTo(9.2 * 3.6, 2);
-    expect(parsed.spawnPosition).toEqual([218.5, 0.0, 294.5]);
+    expect(parsed.spawnPosition).toEqual([214.0, 0.0, 299.0]);
 
     const ss = parsed.seatSocket;
     expect(ss.seatId).toBe("driver");

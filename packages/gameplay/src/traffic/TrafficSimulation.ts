@@ -1616,22 +1616,33 @@ export class TrafficSimulation {
     }
 
     if (context.blockedZones) {
+      const dynamicZoneLookaheadM = Math.max(
+        18.0,
+        (state.speedMs * state.speedMs) / (2 * Math.max(1, internal.spec.maxBrakeDecelMs2)) + 8.5
+      );
       for (const zone of context.blockedZones) {
         const dx = zone.x - state.position[0];
         const dz = zone.z - state.position[1];
         const ahead = dx * pose.fwdX + dz * pose.fwdZ;
         const lat = Math.abs(dx * pose.leftX + dz * pose.leftZ);
-        if (ahead > 0.2 && ahead < 18.0 + zone.radiusM && lat < halfWidth + zone.radiusM + 0.45) {
-          const netGap = Math.max(0, ahead - halfLen - zone.radiusM - 1.0);
-          const accel = computeIdmInteractionAccel(
-            state.speedMs,
-            desiredSpeed,
-            netGap,
-            0,
-            internal.spec,
-            1.2,
-            0.9
-          );
+        if (
+          ahead > -0.25 &&
+          ahead < dynamicZoneLookaheadM + zone.radiusM &&
+          lat < halfWidth + zone.radiusM + 1.15
+        ) {
+          const netGap = Math.max(0, ahead - halfLen - zone.radiusM - 1.35);
+          const accel =
+            netGap <= 1.25
+              ? -internal.spec.maxBrakeDecelMs2
+              : computeIdmInteractionAccel(
+                  state.speedMs,
+                  desiredSpeed,
+                  netGap,
+                  0,
+                  internal.spec,
+                  1.4,
+                  1.1
+                );
           constraints.push({
             accelMs2: accel,
             reason: "player_obstacle",

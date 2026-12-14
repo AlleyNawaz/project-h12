@@ -203,9 +203,11 @@ async function main() {
     await page.keyboard.press("KeyM");
     log.push("Interactive Campus Map with South Ring Arena zone verified");
 
+    const buildIdentity = await page.evaluate(() => window.__H12_BUILD_IDENTITY__ ?? null);
     const report = {
       status: consoleErrors.length === 0 && httpErrors.length === 0 && pageErrors.length === 0 ? "PASS" : "FAIL",
       executablePath: executablePath ?? "playwright-bundled",
+      buildIdentity,
       telemetry,
       log,
       consoleErrors,

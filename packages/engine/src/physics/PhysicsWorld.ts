@@ -116,6 +116,8 @@ const ARCADE_FLOOR_BOUNDS = {
   minZ: ACTION_ARENA_BOUNDS.minZ - ARCADE_FLOOR_PADDING_M, // 4840
   maxZ: ACTION_ARENA_BOUNDS.maxZ + ARCADE_FLOOR_PADDING_M, // 5060
 } as const;
+const ARCADE_VEHICLE_CONTAINMENT_MARGIN_M = 3.5;
+const ARCADE_PLAYER_CONTAINMENT_MARGIN_M = 2.0;
 const ARCADE_FLOOR_HALF_THICKNESS_M = 2.0;
 const REVERSE_SPEED_THRESHOLD_MS = 0.35;
 const REVERSE_HOLD_DELAY_SEC = 0.18;
@@ -169,10 +171,10 @@ function isWithinPlayableBounds(x: number, z: number): boolean {
     return true;
   }
   return (
-    x >= ARCADE_FLOOR_BOUNDS.minX + 4 &&
-    x <= ARCADE_FLOOR_BOUNDS.maxX - 4 &&
-    z >= ARCADE_FLOOR_BOUNDS.minZ + 4 &&
-    z <= ARCADE_FLOOR_BOUNDS.maxZ - 4
+    x >= ACTION_ARENA_BOUNDS.minX + 1.5 &&
+    x <= ACTION_ARENA_BOUNDS.maxX - 1.5 &&
+    z >= ACTION_ARENA_BOUNDS.minZ + 1.5 &&
+    z <= ACTION_ARENA_BOUNDS.maxZ - 1.5
   );
 }
 
@@ -818,10 +820,18 @@ export class PhysicsWorld {
     let ny = cur.y + corrected.y;
     let nz = cur.z + corrected.z;
 
-    // Keep player inside playable H-12 campus or disconnected arcade bounds & snap cleanly to ground height
+    // Keep player strictly inside playable H-12 campus or disconnected arcade bounds (independent of floor padding)
     if (isInDisconnectedArcadeSector(cur.x, cur.z)) {
-      nx = clamp(nx, ARCADE_FLOOR_BOUNDS.minX + 4, ARCADE_FLOOR_BOUNDS.maxX - 4);
-      nz = clamp(nz, ARCADE_FLOOR_BOUNDS.minZ + 4, ARCADE_FLOOR_BOUNDS.maxZ - 4);
+      nx = clamp(
+        nx,
+        ACTION_ARENA_BOUNDS.minX + ARCADE_PLAYER_CONTAINMENT_MARGIN_M,
+        ACTION_ARENA_BOUNDS.maxX - ARCADE_PLAYER_CONTAINMENT_MARGIN_M
+      );
+      nz = clamp(
+        nz,
+        ACTION_ARENA_BOUNDS.minZ + ARCADE_PLAYER_CONTAINMENT_MARGIN_M,
+        ACTION_ARENA_BOUNDS.maxZ - ARCADE_PLAYER_CONTAINMENT_MARGIN_M
+      );
     } else {
       nx = Math.max(-505, Math.min(505, nx));
       nz = Math.max(-505, Math.min(505, nz));
@@ -1462,20 +1472,25 @@ export class PhysicsWorld {
         av = v.body.angvel();
       }
 
-      // Soft world boundary containment across both campus and disconnected arcade (instrumented, `PH-12`, `M34-T01`)
-      const inArcadeSector = isInDisconnectedArcadeSector(t.x, t.z);
+      // Hard world boundary containment across both campus and disconnected arcade (`PH-12`, `M34-T01`):
+      // Arcade vehicles are contained strictly inside ACTION_ARENA_BOUNDS (independent of static floor padding)
+      // so driving toward the proving-ground perimeter never exits ACTION_ARENA_BOUNDS or triggers campus wrap.
+      const inArcadeSector =
+        isInDisconnectedArcadeSector(t.x, t.z) ||
+        isInDisconnectedArcadeSector(spec.spawnPosition[0], spec.spawnPosition[2]);
+      const arcadeMinX = ACTION_ARENA_BOUNDS.minX + ARCADE_VEHICLE_CONTAINMENT_MARGIN_M;
+      const arcadeMaxX = ACTION_ARENA_BOUNDS.maxX - ARCADE_VEHICLE_CONTAINMENT_MARGIN_M;
+      const arcadeMinZ = ACTION_ARENA_BOUNDS.minZ + ARCADE_VEHICLE_CONTAINMENT_MARGIN_M;
+      const arcadeMaxZ = ACTION_ARENA_BOUNDS.maxZ - ARCADE_VEHICLE_CONTAINMENT_MARGIN_M;
       const outOfBounds = inArcadeSector
-        ? t.x < ARCADE_FLOOR_BOUNDS.minX + 5 ||
-          t.x > ARCADE_FLOOR_BOUNDS.maxX - 5 ||
-          t.z < ARCADE_FLOOR_BOUNDS.minZ + 5 ||
-          t.z > ARCADE_FLOOR_BOUNDS.maxZ - 5
+        ? t.x < arcadeMinX || t.x > arcadeMaxX || t.z < arcadeMinZ || t.z > arcadeMaxZ
         : Math.abs(t.x) > 495 || Math.abs(t.z) > 495;
       if (outOfBounds) {
         const clampedX = inArcadeSector
-          ? clamp(t.x, ARCADE_FLOOR_BOUNDS.minX + 8, ARCADE_FLOOR_BOUNDS.maxX - 8)
+          ? clamp(t.x, arcadeMinX + 1.5, arcadeMaxX - 1.5)
           : Math.max(-492, Math.min(492, t.x));
         const clampedZ = inArcadeSector
-          ? clamp(t.z, ARCADE_FLOOR_BOUNDS.minZ + 8, ARCADE_FLOOR_BOUNDS.maxZ - 8)
+          ? clamp(t.z, arcadeMinZ + 1.5, arcadeMaxZ - 1.5)
           : Math.max(-492, Math.min(492, t.z));
         v.body.setTranslation(
           {

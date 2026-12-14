@@ -207,6 +207,9 @@ export interface GameHudViewProps {
   shuttlePositions?: ReadonlyArray<MinimapShuttlePosition>;
   shuttleStops?: ReadonlyArray<MinimapShuttleStop>;
   onTravelToArcade?: () => void;
+  shuttleKeyLabel?: string;
+  mapKeyLabel?: string;
+  photoKeyLabel?: string;
 }
 
 const NEARBY_SHUTTLE_STOP_RADIUS_M = 28;
@@ -304,6 +307,9 @@ export function GameHud({
   shuttlePositions,
   shuttleStops,
   onTravelToArcade,
+  shuttleKeyLabel = "B",
+  mapKeyLabel = "M",
+  photoKeyLabel = "P",
 }: GameHudViewProps) {
   const effectiveHighContrast = accessibility?.highContrastHud ?? highContrast;
   const subtitlesEnabled = accessibility?.subtitles ?? true;
@@ -377,19 +383,27 @@ export function GameHud({
         return;
       }
 
-      if (
-        activeActivityPrompt &&
-        !isTextInput &&
-        onSubmitActivityChoice &&
-        event.key >= "1" &&
-        event.key <= "9"
-      ) {
-        const idx = Number(event.key) - 1;
-        if (idx >= 0 && idx < activeActivityPrompt.options.length) {
+      if (activeActivityPrompt) {
+        if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
           event.stopImmediatePropagation();
-          onSubmitActivityChoice(idx);
+          onCancelActivity?.();
+          return;
+        }
+        if (
+          !isTextInput &&
+          onSubmitActivityChoice &&
+          event.key >= "1" &&
+          event.key <= "9"
+        ) {
+          const idx = Number(event.key) - 1;
+          if (idx >= 0 && idx < activeActivityPrompt.options.length) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.stopImmediatePropagation();
+            onSubmitActivityChoice(idx);
+          }
         }
       }
     };
@@ -405,6 +419,7 @@ export function GameHud({
     onCloseFoodMenu,
     activeActivityPrompt,
     onSubmitActivityChoice,
+    onCancelActivity,
   ]);
 
   const resolvedVitals: PlayerVitalsSnapshot = vitals ?? {
@@ -688,11 +703,11 @@ export function GameHud({
                 <p className="pt-1 font-mono text-[11px] font-medium text-[#b8f3d2]">
                   {isRidingShuttle
                     ? shuttleService.stopRequested
-                      ? "Stop requested. Press B to Request Stop / Alight at doors."
-                      : "Press B to Request Stop / Alight"
+                      ? `Stop requested. Press ${shuttleKeyLabel} to Request Stop / Alight at doors.`
+                      : `Press ${shuttleKeyLabel} to Request Stop / Alight`
                     : shuttleService.canBoardNearbyShuttle
-                      ? "Press B to Board"
-                      : `${shuttleService.nextShuttleName} arriving. Press B to Board when docked.`}
+                      ? `Press ${shuttleKeyLabel} to Board`
+                      : `${shuttleService.nextShuttleName} arriving. Press ${shuttleKeyLabel} to Board when docked.`}
                 </p>
               </div>
             </section>
@@ -1620,14 +1635,14 @@ export function GameHud({
               onClick={onToggleMap}
               className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
             >
-              Map [M]
+              Map [{mapKeyLabel}]
             </button>
             <button
               type="button"
               onClick={onTogglePhotoMode}
               className={`min-h-[36px] cursor-pointer rounded border px-2.5 py-1.5 text-xs font-medium ${motionClass} hover:border-[#d4923a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4923a] ${panelBg}`}
             >
-              Photo [P]
+              Photo [{photoKeyLabel}]
             </button>
             <button
               type="button"

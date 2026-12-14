@@ -4,7 +4,12 @@ import { useEffect, useRef, useState } from "react";
 
 export function LiveHeroCanvas() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const engineRef = useRef<{ setPaused: (p: boolean) => void; dispose: () => void } | null>(null);
+  const engineRef = useRef<{
+    setPaused: (p: boolean) => void;
+    resize: (width: number, height: number) => void;
+    dispose: () => void;
+  } | null>(null);
+  const pausedRef = useRef(false);
   const [backend, setBackend] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -17,50 +22,74 @@ export function LiveHeroCanvas() {
     const prefersReduced =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (prefersReduced) setPaused(true);
+    if (prefersReduced) {
+      pausedRef.current = true;
+      setPaused(true);
+    }
 
+    let mounting = false;
     const mount = async () => {
+      if (mounting || !active || !canvasRef.current) return;
+      mounting = true;
       try {
         const { HeroPreviewEngine } = await import("@h12/engine");
-        if (!active) return;
+        if (!active || !canvasRef.current) return;
         const preview = new HeroPreviewEngine();
         engineRef.current = preview;
-        const activeBackend = await preview.mount(canvas, prefersReduced);
+        const activeBackend = await preview.mount(canvasRef.current, pausedRef.current || prefersReduced);
         if (!active) {
           preview.dispose();
+          if (engineRef.current === preview) {
+            engineRef.current = null;
+          }
           return;
         }
         setBackend(activeBackend);
-
-        const onResize = () => {
-          if (canvasRef.current) {
-            preview.resize(canvasRef.current.clientWidth, canvasRef.current.clientHeight);
-          }
-        };
-        const onPageHide = () => {
-          preview.dispose();
-        };
-        window.addEventListener("resize", onResize);
-        window.addEventListener("pagehide", onPageHide);
-        return () => {
-          window.removeEventListener("resize", onResize);
-          window.removeEventListener("pagehide", onPageHide);
-        };
       } catch (err) {
         if (active) {
           setErrorMsg(err instanceof Error ? err.message : "Live 3D preview unavailable.");
         }
+      } finally {
+        mounting = false;
       }
     };
 
-    let cleanupResize: (() => void) | undefined;
-    void mount().then((fn) => {
-      cleanupResize = fn;
-    });
+    const onResize = () => {
+      const preview = engineRef.current;
+      if (preview && canvasRef.current) {
+        preview.resize(canvasRef.current.clientWidth, canvasRef.current.clientHeight);
+      }
+    };
+    const onPageHide = (event: PageTransitionEvent) => {
+      const preview = engineRef.current;
+      if (!preview) return;
+      if (event.persisted) {
+        preview.setPaused(true);
+      } else {
+        preview.dispose();
+        engineRef.current = null;
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!active || !event.persisted) return;
+      const preview = engineRef.current;
+      if (preview) {
+        preview.setPaused(pausedRef.current || prefersReduced);
+      } else {
+        void mount();
+      }
+    };
+
+    window.addEventListener("resize", onResize);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    void mount();
 
     return () => {
       active = false;
-      cleanupResize?.();
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       engineRef.current?.dispose();
       engineRef.current = null;
     };
@@ -68,6 +97,7 @@ export function LiveHeroCanvas() {
 
   const togglePause = () => {
     const next = !paused;
+    pausedRef.current = next;
     setPaused(next);
     engineRef.current?.setPaused(next);
   };

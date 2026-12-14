@@ -906,11 +906,13 @@ describe("Wave 2 Shared-Dataset Campus Map, Shuttle HUD & Accessibility Remapper
     expect(minimapSrc).toContain("Visit Fictional Arcade District");
     expect(minimapSrc).not.toContain("SOUTH RING ARENA");
 
-    // GameHud Wave 2 shuttle, boundary, activity, route guidance, and subtitleScale markers
+    // GameHud Wave 2 shuttle, boundary, activity, route guidance, dynamic remapped key labels, and subtitleScale markers
     expect(gameHudSrc).toContain("shuttleService");
     expect(gameHudSrc).toContain("NUST Electric Shuttle");
-    expect(gameHudSrc).toContain("Press B to Board");
-    expect(gameHudSrc).toContain("Press B to Request Stop / Alight");
+    expect(gameHudSrc).toContain("shuttleKeyLabel");
+    expect(gameHudSrc).toContain("to Board");
+    expect(gameHudSrc).toContain("to Request Stop / Alight");
+    expect(gameHudSrc).toContain("onCancelActivity");
     expect(gameHudSrc).toContain("boundaryWarning");
     expect(gameHudSrc).toContain("Return to Campus");
     expect(gameHudSrc).toContain("campusActivity");

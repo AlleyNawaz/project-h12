@@ -74,6 +74,7 @@ export interface LivingStreetsSummary {
 export interface NpcTrafficUpdateOptions {
   readonly timeOfDayHours?: number;
   readonly rainIntensity?: number;
+  readonly externalBlockedZones?: ReadonlyArray<{ x: number; z: number; radiusM: number }>;
 }
 
 export interface NpcAndTrafficInitOptions {
@@ -2008,8 +2009,26 @@ export class NpcAndTrafficSystem {
     this.lastPlayerPos.copy(playerPos);
 
     this.updateStoryNpcs(clampedDt, playerPos);
-    this.updateTraffic(clampedDt, playerPos, daylightFactor);
+    this.updateTraffic(clampedDt, playerPos, daylightFactor, options?.externalBlockedZones);
     this.updatePedestrians(clampedDt, playerPos, daylightFactor, options);
+  }
+
+  /** Returns active autonomous traffic vehicle obstacle footprints for reciprocal shuttle coordination. */
+  public getTrafficVehicleObstacles(): Array<{ id: string; x: number; z: number; radiusM: number }> {
+    const out: Array<{ id: string; x: number; z: number; radiusM: number }> = [];
+    const simVehicles = this.trafficSim.getVehicles();
+    const activeCount = Math.min(this.activeTrafficCount, simVehicles.length);
+    for (let i = 0; i < activeCount; i++) {
+      const sv = simVehicles[i]!;
+      if (sv.offscreen || sv.parkingPhase === "parked") continue;
+      out.push({
+        id: `traffic_${sv.id}`,
+        x: sv.position[0],
+        z: sv.position[1],
+        radiusM: 2.35,
+      });
+    }
+    return out;
   }
 
   private updateStoryNpcs(dt: number, playerPos: THREE.Vector3): void {
@@ -2346,12 +2365,17 @@ export class NpcAndTrafficSystem {
     }
   }
 
-  private updateTraffic(dt: number, playerPos: THREE.Vector3, daylightFactor: number): void {
+  private updateTraffic(
+    dt: number,
+    playerPos: THREE.Vector3,
+    daylightFactor: number,
+    externalBlockedZones?: ReadonlyArray<{ x: number; z: number; radiusM: number }>
+  ): void {
     const visibleCount = Math.min(this.activeTrafficCount, this.traffic.length);
     const lowLightFactor = clamp((0.6 - daylightFactor) / 0.45, 0, 1);
 
     // Step authoritative left-hand lane-graph TrafficSimulation (pedestrian crossing yield,
-    // junction reservations, blocked-exit checks, queue draining, deadlock recovery & parking)
+    // junction reservations, blocked-exit checks, queue draining, deadlock recovery & shuttle yielding)
     const activePedObstacles: Array<{ x: number; z: number }> = [];
     for (let p = 0; p < this.pedestrians.length; p++) {
       const ped = this.pedestrians[p]!;
@@ -2362,6 +2386,7 @@ export class NpcAndTrafficSystem {
     this.trafficSim.step(dt, {
       pedestrians: activePedObstacles,
       playerPosition: [playerPos.x, playerPos.z],
+      blockedZones: externalBlockedZones,
       streetLightsOn: lowLightFactor > 0.15,
     });
     const simVehicles = this.trafficSim.getVehicles();

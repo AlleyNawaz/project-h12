@@ -11,6 +11,20 @@ import {
 
 export const DEFAULT_ANALOG_DEADZONE = 0.16;
 
+/** Formats a KeyboardEvent.code (e.g. "KeyE", "Digit1", "ShiftLeft", "Space") into a compact player-facing key label. */
+export function formatKeyCodeLabel(code: string | undefined | null): string {
+  if (!code || typeof code !== "string") return "";
+  const trimmed = code.trim();
+  if (trimmed.startsWith("Key") && trimmed.length === 4) return trimmed.slice(3).toUpperCase();
+  if (trimmed.startsWith("Digit") && trimmed.length === 6) return trimmed.slice(5);
+  if (trimmed === "Space") return "Space";
+  if (trimmed === "ShiftLeft" || trimmed === "ShiftRight") return "Shift";
+  if (trimmed === "ControlLeft" || trimmed === "ControlRight") return "Ctrl";
+  if (trimmed === "AltLeft" || trimmed === "AltRight") return "Alt";
+  if (trimmed.startsWith("Arrow")) return trimmed.slice(5);
+  return trimmed;
+}
+
 /**
  * Applies a symmetric analog deadzone with smooth linear rescaling to `[-1, 1]`.
  * Returns strictly `0` (never `-0`) for non-finite inputs or drift within `[-deadzone, deadzone]`.
@@ -150,9 +164,36 @@ function mergeInputKeyBindings(
   }
 
   const sanitized = sanitizeKeyBindings(nextRemappable);
-  const jump = readNonEmptyCode(patch.jump) ?? current.jump;
-  const crouch = readNonEmptyCode(patch.crouch) ?? current.crouch;
-  const recover = readNonEmptyCode(patch.recover) ?? current.recover;
+  let jump = readNonEmptyCode(patch.jump) ?? current.jump;
+  let crouch = readNonEmptyCode(patch.crouch) ?? current.crouch;
+  let recover = readNonEmptyCode(patch.recover) ?? current.recover;
+
+  // Resolve conflicts between remapped actions and legacy extras (jump, crouch, recover)
+  const usedRemappable = new Set<string>(Object.values(sanitized));
+  const legacyExtras: Array<{ key: "jump" | "crouch" | "recover"; fallback: string }> = [
+    { key: "jump", fallback: DEFAULT_KEY_BINDINGS.jump },
+    { key: "crouch", fallback: DEFAULT_KEY_BINDINGS.crouch },
+    { key: "recover", fallback: DEFAULT_KEY_BINDINGS.recover },
+  ];
+  const extraValues: Record<"jump" | "crouch" | "recover", string> = { jump, crouch, recover };
+  const extraFallbacks = ["Space", "ControlLeft", "KeyR", "KeyC", "KeyZ", "KeyX", "KeyQ"];
+  for (const item of legacyExtras) {
+    const val = extraValues[item.key];
+    if (usedRemappable.has(val)) {
+      const replacement =
+        extraFallbacks.find(
+          (cand) =>
+            !usedRemappable.has(cand) &&
+            !Object.entries(extraValues).some(([k, v]) => k !== item.key && v === cand)
+        ) ?? item.fallback;
+      extraValues[item.key] = replacement;
+    }
+    usedRemappable.add(extraValues[item.key]);
+  }
+  jump = extraValues.jump;
+  crouch = extraValues.crouch;
+  recover = extraValues.recover;
+
   return buildInputKeyBindings(sanitized, { jump, crouch, recover });
 }
 

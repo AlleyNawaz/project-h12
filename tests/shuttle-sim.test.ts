@@ -34,12 +34,12 @@ describe("CampusShuttleSystem — route geometry, closed loop traversal & headwa
     expect(stops).toHaveLength(6);
 
     const expectedStops: Array<{ id: string; name: string; pos: [number, number] }> = [
-      { id: "stop_central_library", name: "Central Library Stop", pos: [222.0, 290.0] },
-      { id: "stop_jinnah_auditorium", name: "Jinnah Auditorium Stop", pos: [232.0, 174.0] },
-      { id: "stop_sports_medical", name: "Sports Complex & Medical Stop", pos: [224.0, 24.0] },
-      { id: "stop_concordia_1", name: "Concordia 1 Dining Stop", pos: [-8.0, -148.0] },
+      { id: "stop_central_library", name: "Central Library Stop", pos: [240.0, 294.5] },
+      { id: "stop_jinnah_auditorium", name: "Jinnah Auditorium Stop", pos: [294.0, 174.0] },
+      { id: "stop_sports_medical", name: "Sports Complex & Medical Stop", pos: [294.0, 12.0] },
+      { id: "stop_concordia_1", name: "Concordia 1 Dining Stop", pos: [-18.0, -148.0] },
       { id: "stop_sada_igis", name: "SADA & IGIS Stop", pos: [-145.0, -48.0] },
-      { id: "stop_seecs_concordia2", name: "SEECS & Concordia 2 Stop", pos: [-38.0, 250.0] },
+      { id: "stop_seecs_concordia2", name: "SEECS & Concordia 2 Stop", pos: [-84.0, 274.0] },
     ];
 
     for (let i = 0; i < expectedStops.length; i++) {
@@ -260,7 +260,7 @@ describe("CampusShuttleSystem — FIFO queues, atomic capacity clamping & alight
     const fullBoard = sim.boardPlayer("shuttle_green_1");
     expect(fullBoard.ok).toBe(false);
     expect(fullBoard.reason).toBe("shuttle_full");
-    expect(sim.findBoardableShuttle(222.0, 290.0)).toBeNull();
+    expect(sim.findBoardableShuttle(240.0, 294.5)).toBeNull();
 
     // Enqueue 2 waiting riders at stop 1 (Jinnah Auditorium) heading to stop 2
     expect(sim.enqueueWaitingPassenger("stop_jinnah_auditorium", "jinnah_waiter_1", 2)).toBe(true);
@@ -292,7 +292,7 @@ describe("CampusShuttleSystem — player boarding, riding, stop request, alighti
     const occupancy = new OccupancyController(SHUTTLE_PLAYER_ACTOR_ID);
 
     // Player stands near Central Library Stop [222, 290]
-    const nearbyStop = sim.findNearbyStop(224.0, 293.0, 12);
+    const nearbyStop = sim.findNearbyStop(240.0, 294.5, 12);
     expect(nearbyStop).not.toBeNull();
     expect(nearbyStop!.stop.id).toBe("stop_central_library");
     expect(nearbyStop!.etaSec).toBeGreaterThan(0);
@@ -312,7 +312,7 @@ describe("CampusShuttleSystem — player boarding, riding, stop request, alighti
       }
     }
 
-    const boardable = sim.findBoardableShuttle(224.0, 293.0, 9);
+    const boardable = sim.findBoardableShuttle(240.0, 294.5, 9);
     expect(boardable).not.toBeNull();
     expect(boardable!.shuttle.id).toBe("shuttle_green_1");
     expect(boardable!.availableSeats).toBeGreaterThanOrEqual(1);
@@ -660,7 +660,7 @@ describe("CampusShuttleSystem — obstacle blocking, bounded recovery & live rea
     }
 
     const t0 = sim.getShuttle("shuttle_green_1")!;
-    const hud0 = sim.getServiceHudSnapshot(232.0, 174.0); // standing at Jinnah Auditorium Stop
+    const hud0 = sim.getServiceHudSnapshot(294.0, 174.0); // standing at Jinnah Auditorium Stop
     expect(hud0.nearestStopId).toBe("stop_jinnah_auditorium");
     expect(hud0.nextShuttleId).toBe("shuttle_green_1");
     expect(hud0.nextShuttleEtaSec).toBeCloseTo(t0.etaToNextStopSec, 1);
@@ -769,8 +769,8 @@ describe("CampusShuttleSystem — obstacle blocking, bounded recovery & live rea
 
     expect(runA.getShuttles()).toEqual(runB.getShuttles());
     expect(runA.getStops()).toEqual(runB.getStops());
-    expect(runA.getServiceHudSnapshot(222.0, 290.0)).toEqual(
-      runB.getServiceHudSnapshot(222.0, 290.0)
+    expect(runA.getServiceHudSnapshot(240.0, 294.5)).toEqual(
+      runB.getServiceHudSnapshot(240.0, 294.5)
     );
   });
 });

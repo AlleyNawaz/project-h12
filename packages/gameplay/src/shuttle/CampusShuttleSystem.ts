@@ -85,38 +85,38 @@ export const SHUTTLE_LOOP_STOPS: ReadonlyArray<ShuttleStopAuthoringSpec> = [
   {
     id: "stop_central_library",
     name: "Central Library Stop",
-    landmarkTag: "Knowledge Commons & Scholars Avenue",
-    position: [222.0, 290.0],
+    landmarkTag: "NUST Central Library & Main Office",
+    position: [240.0, 294.5],
   },
   {
     id: "stop_jinnah_auditorium",
     name: "Jinnah Auditorium Stop",
-    landmarkTag: "Grand Auditorium Promenade",
-    position: [232.0, 174.0],
+    landmarkTag: "Jinnah Auditorium East Promenade",
+    position: [294.0, 174.0],
   },
   {
     id: "stop_sports_medical",
     name: "Sports Complex & Medical Stop",
-    landmarkTag: "Athletics Pavilion & Medical Center",
-    position: [224.0, 24.0],
+    landmarkTag: "Sports Complex & S3H Boulevard",
+    position: [294.0, 12.0],
   },
   {
     id: "stop_concordia_1",
     name: "Concordia 1 Dining Stop",
     landmarkTag: "Concordia 1 Courtyard",
-    position: [-8.0, -148.0],
+    position: [-18.0, -148.0],
   },
   {
     id: "stop_sada_igis",
     name: "SADA & IGIS Stop",
-    landmarkTag: "Design Atelier & Geo-Sciences",
+    landmarkTag: "SADA & IGIS Corridor",
     position: [-145.0, -48.0],
   },
   {
     id: "stop_seecs_concordia2",
     name: "SEECS & Concordia 2 Stop",
-    landmarkTag: "Computing Hall & Concordia 2",
-    position: [-38.0, 250.0],
+    landmarkTag: "SEECS & Concordia 2 Promenade",
+    position: [-84.0, 274.0],
   },
 ];
 
@@ -127,31 +127,40 @@ interface RawControlWaypoint {
 
 /**
  * Closed-loop campus ring control waypoints passing directly through all 6 authored stops
- * along traversable campus avenues while staying outside the Knowledge Commons arrival bay
- * (X: [210..227], Z: [297..316]) and outside the South Ring Quarry Arena.
+ * along verified collider-free campus corridors (>= 5.3 m left-lane clearance from every
+ * Rapier building collider, 0 intersections with the Central Library arrival bay
+ * X: [210..227], Z: [297..316], and strictly inside the peaceful Sector H-12 campus).
  */
 const RAW_LOOP_CONTROL_WAYPOINTS: ReadonlyArray<RawControlWaypoint> = [
-  { point: [222.0, 290.0], stopIndex: 0 }, // Central Library Stop
-  { point: [230.0, 252.0] },
-  { point: [234.0, 212.0] },
-  { point: [232.0, 174.0], stopIndex: 1 }, // Jinnah Auditorium Stop
-  { point: [231.0, 124.0] },
-  { point: [229.0, 74.0] },
-  { point: [224.0, 24.0], stopIndex: 2 }, // Sports Complex & Medical Stop
-  { point: [202.0, -34.0] },
-  { point: [148.0, -90.0] },
-  { point: [76.0, -130.0] },
-  { point: [-8.0, -148.0], stopIndex: 3 }, // Concordia 1 Dining Stop
-  { point: [-80.0, -134.0] },
-  { point: [-130.0, -96.0] },
+  { point: [240.0, 294.5], stopIndex: 0 }, // Central Library Stop
+  { point: [272.0, 290.0] },
+  { point: [290.0, 264.0] },
+  { point: [294.0, 220.0] },
+  { point: [294.0, 174.0], stopIndex: 1 }, // Jinnah Auditorium Stop
+  { point: [294.0, 114.0] },
+  { point: [294.0, 56.0] },
+  { point: [294.0, 12.0], stopIndex: 2 }, // Sports Complex & Medical Stop
+  { point: [284.0, -52.0] },
+  { point: [220.0, -96.0] },
+  { point: [124.0, -124.0] },
+  { point: [44.0, -144.0] },
+  { point: [-18.0, -148.0], stopIndex: 3 }, // Concordia 1 Dining Stop
+  { point: [-62.0, -148.0] },
+  { point: [-102.0, -142.0] },
+  { point: [-106.0, -90.0] },
   { point: [-145.0, -48.0], stopIndex: 4 }, // SADA & IGIS Stop
-  { point: [-138.0, 34.0] },
-  { point: [-114.0, 122.0] },
-  { point: [-82.0, 198.0] },
-  { point: [-38.0, 250.0], stopIndex: 5 }, // SEECS & Concordia 2 Stop
-  { point: [34.0, 272.0] },
+  { point: [-152.0, 24.0] },
+  { point: [-140.0, 118.0] },
+  { point: [-116.0, 204.0] },
+  { point: [-84.0, 274.0], stopIndex: 5 }, // SEECS & Concordia 2 Stop
+  { point: [-74.0, 326.0] },
+  { point: [-14.0, 344.0] },
+  { point: [54.0, 344.0] },
+  { point: [84.0, 324.0] },
   { point: [110.0, 286.0] },
-  { point: [174.0, 292.0] },
+  { point: [158.0, 278.0] },
+  { point: [196.0, 279.0] },
+  { point: [213.0, 293.0] },
 ];
 
 const COMMUTER_NAMES: ReadonlyArray<string> = [
@@ -1005,25 +1014,33 @@ export class CampusShuttleSystem {
     let minClearanceM = Number.POSITIVE_INFINITY;
     let obstacleLateralOffsetM = 0;
 
+    const stoppingDistM = (shuttle.speedMs * shuttle.speedMs) / (2 * this.maxBrakeDecelMs2);
+    const dynamicLookaheadM = Math.max(this.obstacleStopDistanceM, stoppingDistM + 6.5);
+
     for (let i = 0; i < obstacles.length; i++) {
       const obs = obstacles[i]!;
       if (!Number.isFinite(obs.x) || !Number.isFinite(obs.z)) continue;
       const radiusM = Number.isFinite(obs.radiusM) && obs.radiusM > 0 ? obs.radiusM : 0.6;
+      const isVehicleObstacle = radiusM >= 1.5;
 
       const dx = obs.x - shuttle.position[0];
       const dz = obs.z - shuttle.position[1];
       const longDist = dx * pose.fwdX + dz * pose.fwdZ;
       const latDist = dx * pose.leftX + dz * pose.leftZ;
 
-      const clearanceM = longDist - radiusM;
+      const stopWindowM = isVehicleObstacle ? dynamicLookaheadM : this.obstacleStopDistanceM;
+      const corridorHalfM =
+        SHUTTLE_CORRIDOR_HALF_WIDTH_M + radiusM + (isVehicleObstacle ? 1.15 : 0);
+      const clearanceM = longDist - radiusM - (isVehicleObstacle ? 2.45 : 0);
       if (
-        longDist > 0.25 &&
-        clearanceM < this.obstacleStopDistanceM &&
-        Math.abs(latDist) < SHUTTLE_CORRIDOR_HALF_WIDTH_M + radiusM
+        longDist > (isVehicleObstacle ? -0.5 : 0.25) &&
+        clearanceM < stopWindowM &&
+        Math.abs(latDist) < corridorHalfM
       ) {
         blocked = true;
-        if (clearanceM < minClearanceM) {
-          minClearanceM = clearanceM;
+        const clampedClearance = Math.max(0.1, clearanceM);
+        if (clampedClearance < minClearanceM) {
+          minClearanceM = clampedClearance;
           obstacleLateralOffsetM = latDist;
         }
       }
