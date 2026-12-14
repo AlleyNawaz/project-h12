@@ -198,7 +198,14 @@ async function main() {
 
     // Mandatory T004 Motorcycle Mount, Sustained Drive & Clean Dismount Check
     await page.keyboard.down("KeyD");
-    await page.waitForTimeout(1400);
+    const bikeWalkStart = Date.now();
+    while (Date.now() - bikeWalkStart < 6000) {
+      await page.waitForTimeout(300);
+      const stepDiag = await readNormalDiagnostics(page);
+      if ((stepDiag.hud?.interactionPrompt ?? "").includes("Press F")) {
+        break;
+      }
+    }
     await page.keyboard.up("KeyD");
     await page.waitForTimeout(300);
     const nearBike = await readNormalDiagnostics(page);
@@ -218,7 +225,15 @@ async function main() {
     const mountStartPos = mountStart.hud?.playerPosition ?? [0, 0, 0];
 
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(1800);
+    const rideStart = Date.now();
+    while (Date.now() - rideStart < 6000) {
+      await page.waitForTimeout(350);
+      const cur = await readNormalDiagnostics(page);
+      const curPos = cur.hud?.playerPosition ?? mountStartPos;
+      if (Math.hypot(curPos[0] - mountStartPos[0], curPos[2] - mountStartPos[2]) >= 10) {
+        break;
+      }
+    }
     await page.keyboard.up("KeyW");
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(OUT_DIR, "recovery-normal-vehicle-ride.png") });
